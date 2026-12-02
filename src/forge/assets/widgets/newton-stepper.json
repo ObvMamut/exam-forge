@@ -1,0 +1,1 @@
+{"required": ["f", "x0"], "description": "Newton iteration: tangent lines walking to a root of f, or the quadratic model walking to a minimum via f'/f''."}

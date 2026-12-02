@@ -1,0 +1,1 @@
+{"required": ["f", "a", "b"], "description": "Bisection: halve the interval [a, b] on f to trap a root, step by step."}

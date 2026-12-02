@@ -1,0 +1,1 @@
+{"required": ["k"], "description": "K-means as alternating assign / update steps on seeded 2D data, with D_intra and D_total displayed."}

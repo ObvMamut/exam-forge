@@ -1,0 +1,1 @@
+{"required": ["f", "x0"], "description": "Gradient descent on a 1D curve or 2D contour map, with a step-size slider that shows divergence when gamma is too large."}
