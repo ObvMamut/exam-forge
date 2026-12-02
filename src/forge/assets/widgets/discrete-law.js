@@ -181,6 +181,7 @@
       if (cancel) cancel();
       if (ctl.reducedMotion) { growth = 1; redraw(); return; }
       growth = 0;
+      drawMoments(); // the readout follows `stage` now, not after the bars have grown
       cancel = tween(800, (k) => { growth = k; drawBars(); }, () => { cancel = null; redraw(); });
     }
 

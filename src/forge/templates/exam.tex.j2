@@ -1,0 +1,115 @@
+<# One template for the blank paper (sujet) and the correction (corrige). #>
+\documentclass[11pt,a4paper]{article}
+\usepackage{fontspec}
+\usepackage[<< babel >>]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage[a4paper,margin=2cm]{geometry}
+\usepackage{xcolor}
+\usepackage{lastpage}
+\usepackage{pdfpages}
+\usepackage{needspace}
+\usepackage{listings}
+\usepackage[most]{tcolorbox}
+
+\renewcommand{\familydefault}{\sfdefault}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\definecolor{navy}{RGB}{26,35,110}
+\IfFontExistsTF{DejaVu Sans}{\newfontfamily\warnfont{DejaVu Sans}\newcommand{\warnsign}{{\warnfont\char"26A0}}}{\newcommand{\warnsign}{\textbf{(!)}}}
+
+\lstset{
+  language=Python,
+  basicstyle=\ttfamily\small,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  frame=single,
+  rulecolor=\color{black!25},
+  backgroundcolor=\color{black!3},
+  breaklines=true,
+  xleftmargin=4pt,
+  xrightmargin=4pt,
+}
+\newtcolorbox{solutionbox}{breakable,colback=green!4!white,colframe=green!45!black,
+  boxrule=0.5pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt}
+\graphicspath{{../}}
+
+\begin{document}
+\raggedbottom
+
+\begin{flushright}
+  {\small << header.course_line >>}\\
+  {\scriptsize << header.year >>}
+\end{flushright}
+<% if header.id_line %>
+\vspace{-0.4em}
+\hfill\fbox{\parbox[t][2.2cm][t]{5.6cm}{\small << header.id_line >>}}
+<% endif %>
+
+\begin{center}
+  {\color{navy}\fontsize{22}{26}\selectfont << header.title >><% if corrige %> --- << labels.correction >><% endif %>}\\[6pt]
+  {\footnotesize\bfseries\color{navy} << header.duration_line >>}\\
+  {\footnotesize\bfseries\color{navy} << header.pages_line >>}\\
+  {\footnotesize\color{navy} << header.rules >>}
+\end{center}
+\vspace{1em}
+<% for ex in exercises %>
+
+\Needspace{6\baselineskip}
+\bigskip
+\noindent{\color{navy}\large << labels.exercise >> << ex.number >><< colon >> << ex.title >>\hfill\small\itshape << ex.points >> << labels.points >>}\\[-6pt]
+{\color{navy}\rule{\linewidth}{0.5pt}}
+
+<% if ex.intro %>
+<< ex.intro >>
+
+<% endif %>
+<% if ex.last and not ex.blocks %>
+\par\label{bodyend}
+<% endif %>
+<% for b in ex.blocks %>
+<% if b.kind == "text" %>
+<< b.body >>
+<% if b.last %>\par\label{bodyend}<% endif %>
+
+<% elif b.kind == "figure" %>
+\begin{center}
+  \includegraphics[width=<< b.width >>\linewidth]{<< b.path >>}\\[2pt]
+  {\small\itshape << b.caption >>}
+\end{center}
+<% if b.last %>\par\label{bodyend}<% endif %>
+
+<% else %>
+\noindent\textbf{\color{navy}<< b.head >>} << b.prompt >>\par
+<% if b.last and not corrige %>\par\label{bodyend}<% endif %>
+<% if corrige %>
+\begin{solutionbox}
+\textbf{<< labels.solution >><< colon >>} << b.solution >>
+<% if b.code %>
+
+\begin{lstlisting}
+<< b.code >>
+\end{lstlisting}
+<% endif %>
+
+\emph{<< labels.reference >><< colon >> << b.ref >>}<% if b.trap %>\\
+\warnsign\ << b.trap >><% endif %>
+
+\end{solutionbox}
+<% if b.last %>\par\label{bodyend}<% endif %>
+<% else %>
+<# Forbid a page break between the end of the prompt and its answer space (a break
+   there would discard the space); the penalty after it allows breaking before the
+   next item. If the last line of the prompt plus the space cannot fit, TeX moves
+   that line to the next page. #>
+\nobreak\vspace{<< b.space >>cm}\penalty0
+<% endif %>
+
+<% endif %>
+<% endfor %>
+<% endfor %>
+<% if refcard %>
+\includepdf[pages=-]{<< refcard >>}
+<% endif %>
+\end{document}

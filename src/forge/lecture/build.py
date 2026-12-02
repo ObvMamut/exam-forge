@@ -75,8 +75,14 @@ def _load_lecture(lecture_dir: Path) -> Lecture:
         raise LectureError(f"{path} is invalid:\n{exc}") from exc
 
 
-def _check_widgets(lecture: Lecture, widgets_dir: Path | Traversable) -> dict[str, str]:
-    """Validate every viz step against its sidecar; return ``{name: js source}`` in first-use order."""
+def _check_widgets(
+    lecture: Lecture, widgets_dir: Path | Traversable, check_required: bool = True
+) -> dict[str, str]:
+    """Validate every viz step against its sidecar; return ``{name: js source}`` in first-use order.
+
+    ``check_required=False`` skips only the required-params check (the gallery shows
+    each widget with its JS defaults); every other check still applies.
+    """
     used: dict[str, str] = {}
     for index, step in enumerate(lecture.steps):
         if not isinstance(step, VizStep):
@@ -89,7 +95,7 @@ def _check_widgets(lecture: Lecture, widgets_dir: Path | Traversable) -> dict[st
             required = json.loads(sidecar.read_text(encoding="utf-8"))["required"]
         except (ValueError, KeyError, TypeError) as exc:
             raise LectureError(f"widget {name!r}: {name}.json is malformed ({exc})") from exc
-        missing = [key for key in required if key not in step.params]
+        missing = [key for key in required if key not in step.params] if check_required else []
         if missing:
             raise LectureError(
                 f"step {index}: widget {name!r} is missing required params: {', '.join(missing)}"
@@ -204,11 +210,18 @@ def _externalize(value, batch: MathBatch, fragments: list[str]):
     return value
 
 
-def build_lecture(lecture_dir: Path, widgets_dir: Path | None = None) -> Path:
-    """Write ``<lecture_dir>/index.html``: one file, no network, widgets inlined."""
+def build_lecture(
+    lecture_dir: Path, widgets_dir: Path | None = None, *, check_required: bool = True
+) -> Path:
+    """Write ``<lecture_dir>/index.html``: one file, no network, widgets inlined.
+
+    ``check_required=False`` is for the widget gallery only; normal builds keep the check.
+    """
     lecture_dir = Path(lecture_dir)
     lecture = _load_lecture(lecture_dir)
-    widget_sources = _check_widgets(lecture, widgets_dir or _assets().joinpath("widgets"))
+    widget_sources = _check_widgets(
+        lecture, widgets_dir or _assets().joinpath("widgets"), check_required
+    )
     steps, fragments = _render_steps(lecture)
 
     data = {
@@ -244,6 +257,48 @@ def build_lecture(lecture_dir: Path, widgets_dir: Path | None = None) -> Path:
     return out
 
 
+def build_gallery(out_dir: Path, widgets_dir: Path | None = None) -> Path:
+    """Build a lecture showing every widget with its defaults; return ``<out_dir>/index.html``."""
+    out_dir = Path(out_dir)
+    widgets = widgets_dir or _assets().joinpath("widgets")
+    sidecars = sorted(
+        (f for f in widgets.iterdir() if f.name.endswith(".json")), key=lambda f: f.name
+    )
+    steps: list[dict] = [
+        {"type": "title", "title": "Galerie des widgets", "subtitle": f"{len(sidecars)} widgets, paramètres par défaut"}
+    ]
+    for sidecar in sidecars:
+        name = sidecar.name.removesuffix(".json")
+        try:
+            description = json.loads(sidecar.read_text(encoding="utf-8"))["description"]
+        except (ValueError, KeyError, TypeError) as exc:
+            raise LectureError(f"widget {name!r}: {sidecar.name} is malformed ({exc})") from exc
+        steps.append(
+            {"type": "viz", "title": name, "widget": name, "params": {}, "caption_md": description}
+        )
+    lecture = {
+        "chapter": 0,
+        "slug": "widget-gallery",
+        "title": "Galerie des widgets",
+        "lang": "fr",
+        "source_note": "Galerie de développement",
+        "steps": steps,
+    }
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "lecture.json").write_text(json.dumps(lecture, ensure_ascii=False, indent=1), encoding="utf-8")
+    return build_lecture(out_dir, widgets_dir, check_required=False)
+
+
+def _cmd_lecture_gallery(args: argparse.Namespace) -> int:
+    try:
+        out = build_gallery(Path(args.outdir))
+    except (LectureError, RuntimeError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(out)
+    return 0
+
+
 def _cmd_lecture_build(args: argparse.Namespace) -> int:
     try:
         out = build_lecture(Path(args.lecture_dir))
@@ -260,3 +315,6 @@ def register(sub: argparse._SubParsersAction) -> None:
     build = lec_sub.add_parser("build", help="build index.html from lecture.json")
     build.add_argument("lecture_dir", help="directory holding lecture.json")
     build.set_defaults(func=_cmd_lecture_build)
+    gallery = lec_sub.add_parser("gallery", help="build a page showing every widget with its defaults")
+    gallery.add_argument("outdir", help="directory to write lecture.json and index.html into")
+    gallery.set_defaults(func=_cmd_lecture_gallery)

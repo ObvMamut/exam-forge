@@ -142,6 +142,12 @@
       });
     }
 
+    function dimOthers() {
+      s.querySelectorAll("g[data-bin] > path").forEach((bar) => {
+        bar.style.opacity = hover === -1 || +bar.parentNode.getAttribute("data-bin") === hover ? "1" : "0.55";
+      });
+    }
+
     function render() {
       const h = histogram(data, bins);
       const vals = useDensity ? h.density : h.counts;
@@ -182,8 +188,10 @@
         }
         // generous hit target, above the mark
         const hit = svg("rect", { x: x0 - 1, y: M.t, width: x1 - x0 + 2, height: ph, style: "fill:transparent" }, g);
-        hit.addEventListener("mouseenter", () => { hover = i; readout.textContent = `[${fmt(h.edges[i])}, ${fmt(h.edges[i + 1])}${i === n - 1 ? "]" : "["} : effectif ${h.counts[i]}, densité ${fmt(h.density[i])}`; render(); });
-        hit.addEventListener("mouseleave", () => { hover = -1; readout.textContent = ""; render(); });
+        // Hover only restyles the existing bars. Re-rendering here would replace the hit
+        // rect under a still pointer, which fires mouseenter again: an endless render loop.
+        hit.addEventListener("mouseenter", () => { hover = i; readout.textContent = `[${fmt(h.edges[i])}, ${fmt(h.edges[i + 1])}${i === n - 1 ? "]" : "["} : effectif ${h.counts[i]}, densité ${fmt(h.density[i])}`; dimOthers(); });
+        hit.addEventListener("mouseleave", () => { hover = -1; readout.textContent = ""; dimOthers(); });
       });
       renderTable(h);
     }
@@ -197,6 +205,7 @@
 
     slider.addEventListener("input", () => {
       bins = +slider.value; binsOut.textContent = String(bins);
+      hover = -1; readout.textContent = "";
       if (cancel) { cancel(); cancel = null; }
       progress = 1; render();
     });

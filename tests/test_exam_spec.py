@@ -120,6 +120,23 @@ def test_tex_filter_escapes():
     assert out == "a\\textbackslash{}b\\{c\\}\\$\\textasciitilde{}\\textasciicircum{}"
 
 
+@pytest.mark.parametrize("char", ["%", "&", "#", "_"])
+def test_raw_latex_special_in_interpolated_string_raises(char):
+    with pytest.raises(ValueError, match=rf"LaTeX special '{char}': use \| tex"):
+        render_text("<< v.name >>", {"name": f"taux 50{char} fin"})
+
+
+def test_interpolation_guard_accepts_escaped_and_numeric_values():
+    assert render_text("<< v.s | tex >>", {"s": "50% d_x"}) == "50\\% d\\_x"
+    assert render_text("<< v.s >>", {"s": "50\\% d\\_x"}) == "50\\% d\\_x"  # already escaped
+    assert render_text("<< v.x | num(2) >> et << v.n >>", {"x": -1.5, "n": 3}) == "-1.50 et 3"
+    assert render_text("$x_1$ \\% ok << v.n >>", {"n": 3}) == "$x_1$ \\% ok 3"  # literal text
+
+
+def test_guard_can_be_disabled_for_the_template_environment():
+    assert make_env(guard=False).from_string("<< s >>").render(s="a_b") == "a_b"
+
+
 def test_num_and_int_filters():
     assert render_text("<< v.x | num >>", {"x": -0.001}) == "0.00"
     assert render_text("<< v.x | num(1) >>", {"x": -2.34}) == "-2.3"

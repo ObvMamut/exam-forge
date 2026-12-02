@@ -338,6 +338,8 @@
       if (NON_TEXT_INPUTS.indexOf(type) < 0) return true;
       if ((type === "range" || type === "radio") && ARROWS.indexOf(key) >= 0) return true;
     }
+    // custom sliders (e.g. a draggable SVG point) move with the arrows too
+    if (ARROWS.indexOf(key) >= 0 && target.getAttribute && target.getAttribute("role") === "slider") return true;
     return (key === " " || key === "Spacebar") && (tag === "BUTTON" || tag === "INPUT");
   }
 
