@@ -1,0 +1,250 @@
+# exam-forge
+
+Turn a course's PDFs into new practice exams with their corrections, step-by-step
+lecture pages, and narrated video lectures.
+
+exam-forge is a Claude Code plugin plus a small CLI, `forge`. Claude does the judgment:
+what a past paper tests, which questions to ask, how to explain a chapter. `forge` does
+the exact parts: it runs the exam's code, recomputes every number in the correction,
+typesets the PDFs and renders the lectures.
+
+| A generated exam paper (`sujet.pdf`) | Its correction (`corrige.pdf`) |
+|---|---|
+| ![First page of a generated exam paper for the toy course](docs/img/exam-sujet.png) | ![The same page in the correction, with a solution box under every question](docs/img/exam-corrige.png) |
+
+![A lecture page: a scatter plot with its least-squares line and squared residuals](docs/img/lecture-widget.png)
+
+*A lecture widget, from `forge lecture gallery`: drag a point and the line, R² and the
+squares follow.*
+
+The screenshots come from [`examples/toy-course/`](examples/toy-course/): STAT101 Basic
+Statistics, a small course written for this repository. It has three chapters and two past
+finals with corrections, and it is already ingested.
+
+## What it makes
+
+- **Exams.** `/exam-forge:exam final -d 3` writes a new paper in the style of the course's
+  past papers (the annales). It keeps their structure and their mix of written and code
+  questions, and draws themes and question patterns as often as they occur in the real
+  papers. The contexts and the data are new. You get `sujet.pdf`, the blank paper, and
+  `corrige.pdf`, which has a solution box under every question.
+- **Lectures.** `/exam-forge:lecture 2` turns chapter 2 into one self-contained HTML page.
+  You step through it with the arrow keys: definitions, derivations line by line, worked
+  exam questions, and interactive widgets such as the regression above. There are 15
+  widgets, from a boxplot to k-means.
+- **Videos.** `/exam-forge:video <topic>` makes an 8–12 minute narrated lecture: manim
+  animations timed to a piper voice, with subtitles.
+
+### What "checked" means
+
+Every number in a generated exam comes out of Python code. `forge verify` then recomputes
+each printed value by a second, independent route: a loop against a vectorised formula,
+a simulation against a closed form, pandas against NumPy. Every code answer is run on
+the exam data and on a hand-made edge case. `forge render` refuses an exam until those
+checks pass.
+
+This catches wrong arithmetic, mistyped numbers and broken reference code. It does not
+prove that the exam is good. Whether a question is clear, fair, at the right level and
+tests the right skill is Claude's judgment, not a proof. **Read the paper and the
+correction before you hand them out.**
+
+## Requirements
+
+- **Claude Code**, logged in with a Claude subscription.
+- **[uv](https://docs.astral.sh/uv/)**. It also installs Python 3.12 or later if needed.
+- **TeX Live** with XeLaTeX and latexmk, to typeset exams.
+- **poppler** (`pdftotext`, `pdftoppm`), to read PDFs and check exam layouts.
+- **Node.js 22 or later**, to render lecture maths and check lecture pages. The check
+  also needs **Chromium**.
+- For videos only: **ffmpeg**, **dvisvgm** and the `video` extra (manim, piper-tts).
+
+## Install
+
+```bash
+uv tool install git+https://github.com/ObvMamut/exam-forge
+```
+
+Then, in Claude Code:
+
+```
+/plugin marketplace add ObvMamut/exam-forge
+/plugin install exam-forge@exam-forge
+```
+
+On Claude Code 2.1.275 or later, `/plugin install exam-forge --marketplace ObvMamut/exam-forge`
+does both steps at once.
+
+For videos, install the extra and fetch a voice:
+
+```bash
+uv tool install --force 'exam-forge[video] @ git+https://github.com/ObvMamut/exam-forge'
+forge setup-video        # checks ffmpeg, LaTeX, dvisvgm, manim, piper; downloads the voice
+```
+
+The default voice is French (`fr_FR-siwis-medium`). For another language, pick a
+[piper voice](https://huggingface.co/rhasspy/piper-voices), run
+`forge setup-video --voice en_US-lessac-medium`, and set `voice: en_US-lessac-medium` in
+the video's `video.yaml`.
+
+## Try it on the toy course
+
+From a checkout of this repository:
+
+```bash
+cp -r examples/toy-course ~/toy-course && cd ~/toy-course
+forge run exam final -d 2
+```
+
+This writes `exams/<date>_final_d2/` with `sujet.pdf`, `corrige.pdf` and `verify.log`,
+which starts with `OK:`. On the toy course, one run took about 12 minutes.
+
+## Usage
+
+Work in a folder that holds your course PDFs. Claude writes everything there.
+
+| In Claude Code | What it does | Output |
+|---|---|---|
+| `/exam-forge:ingest` | reads the PDFs and notebooks, finds the chapters and past papers, maps every past question to a skill | `course/` |
+| `/exam-forge:exam final -d 3` | a new exam of kind `final` at difficulty 3; also `--seed N`, `--course <dir>` | `exams/<date>_final_d3/` |
+| `/exam-forge:lecture 2` | a lecture on chapter 2, or on a topic: `/exam-forge:lecture "linear regression"` | `lectures/02-<slug>/index.html` |
+| `/exam-forge:video <topic>` | a narrated video on a chapter, a lecture or a topic | `videos/NN-<slug>/lecture.mp4` and `.srt` |
+
+`/exam-forge:ingest` takes files too: `/exam-forge:ingest notes.pdf annales.pdf labs/`.
+Run it again after new past papers arrive. It keeps the pattern ids of unchanged skills,
+so the exam history stays valid.
+
+### From the terminal
+
+```bash
+forge run exam final -d 3
+```
+
+`forge run <skill> [args]` runs the same skill headless with `claude -p`, in the current
+folder. The run may use `forge` and `pdftoppm` commands and Claude's file tools. It may
+not run `forge run` again or skip the verify gate of `forge render`. This is enough for
+`exam`. The other skills also run `python3`, `node`, `grep` or `ffmpeg` for their checks,
+so run them interactively in Claude Code.
+
+### Difficulty
+
+`-d` goes from 1 to 5; the default is 3. The structure, the number of questions, the
+points and the written/code mix stay the same at every level. Only the questions change.
+
+| Level | The questions |
+|---|---|
+| 1 | One formula per question, heavy guidance, results given ("show that"); short code with the function signature given. |
+| 2 | Mostly direct application, light guidance, most intermediate results given. |
+| 3 | Like the real papers. |
+| 4 | Some multi-step questions with results not given, less scaffolding, code with a loop or an edge case. |
+| 5 | Multi-step derivations, results not given ("compute"), little scaffolding, harder code, plus one question from an adjacent chapter. |
+
+These definitions live in `course.yaml` under `difficulty`, so each course can word them
+its own way.
+
+### The `forge` CLI
+
+The skills call these commands. You can also run them yourself.
+
+| Command | What it does |
+|---|---|
+| `forge pages <pdf> <outdir>` | extract a PDF page by page, with an index |
+| `forge split <course>` | cut the sources into one text file per document, per `sources/manifest.yaml` |
+| `forge nb2txt <notebook.ipynb>` | a notebook as text, outputs dropped |
+| `forge course check <course>` | validate `course.yaml`, the manifest and `blueprint.json` |
+| `forge blueprint md <course>` | write `blueprint.md`, the readable version of the blueprint |
+| `forge exam stats <kind>` | the real papers of that kind: structure, written/code mix, themes, pattern frequencies |
+| `forge exam selfcheck <exam>` | static checks of an exam's `spec.yaml` and `exam.py`, before verify |
+| `forge verify <exam>` | run every check, write `verify.log`, exit 1 on errors |
+| `forge render <exam>` | compile `sujet.pdf` and `corrige.pdf`; refuses a missing, failing or stale `verify.log` |
+| `forge history add <exam>`, `forge history recent` | record generated exams, list the recent ones |
+| `forge run <skill> [args]` | run a skill headless with `claude -p` |
+| `forge lecture build <dir>` | build `index.html` from `lecture.json` |
+| `forge lecture gallery <outdir>` | a page showing every widget with its defaults |
+| `forge video tts\|render\|assemble\|frames\|build <dir>` | the video pipeline, step by step or all at once |
+| `forge setup-video` | check the video toolchain and download the voice |
+
+The exam commands take `--course <dir>`; the default is `./course`.
+
+## The course pack
+
+`/exam-forge:ingest` writes the course pack, the folder every other skill reads:
+
+```
+course/
+  course.yaml               # name, code, language, exam formats, difficulty, labels
+  sources/manifest.yaml     # every document: id, kind, PDF and pages (or notebook), meta
+  sources/pages/<pdf>/      # the PDFs page by page
+  sources/docs/<id>.txt     # one text file per document
+  refcard.pdf               # only if the exams come with a reference card
+  blueprint.json            # chapters, exercise themes, question patterns
+  blueprint.md              # the same, for people to read
+```
+
+Each document has a kind: `chapter`, `exam_subject`, `exam_correction`, `refcard`, `lab`
+or `other`. A past paper's meta gives its exam kind and year.
+
+`blueprint.json` maps every item of every past correction to a **pattern**: one skill,
+such as "least-squares coefficients" or "a confidence interval for a proportion". Each
+pattern records where it occurs, its pitfalls and where the course teaches it. Exams draw
+themes and patterns in proportion to how often they appear in the real papers.
+
+`course.yaml` of the toy course, shortened:
+
+```yaml
+name: Basic Statistics
+code: STAT101
+language: en
+formats:
+  final:
+    duration: 1h
+    total_points: 20
+    exercises: 2
+    header:
+      course_line: "STAT101 - Basic Statistics"
+      title: "Final examination"
+      rules: "Calculator allowed. No other documents except the reference card."
+difficulty:
+  1: One formula per question, heavy guidance, results given to the student ("show that") ...
+  3: Same as the real papers.
+```
+
+## Your course materials stay local
+
+The course pack, exams, lectures and videos are written in your working folder. The
+skills tell Claude never to copy any of it into this repository or any other git
+repository. `forge` makes no network calls, except `forge setup-video`, which
+downloads the voice from Hugging Face. The course text that Claude reads goes to Claude
+as part of your Claude Code session, like any file you open there.
+
+The skills tell Claude to keep personal data out of what it writes: no student names,
+numbers or e-mails from lab notebooks, and no teacher names in lectures.
+
+## Costs: none beyond your Claude subscription
+
+Every AI step is Claude Code. The slash commands run in your session, and `forge run`
+runs `claude -p`. Both use the account you are logged in with, within your
+subscription's usage limits. `forge run` removes the variables that would switch claude
+to API billing or another provider (`ANTHROPIC_*`, `CLAUDE_CODE_USE_*`,
+`CLAUDE_CODE_API_KEY_*`), so a key left in your shell is not used. It cannot change your
+settings files: if they set an `apiKeyHelper` or an API key, Claude Code uses it.
+
+Everything else is free and runs on your machine: the checks, XeLaTeX, the lecture
+build, manim and piper.
+
+## Development
+
+```bash
+uv run pytest                        # the slow video tests are skipped by default
+uv run pytest -m slow                # needs manim, piper, dvisvgm and ffmpeg
+node --test tests/js/*.test.mjs      # widget tests
+```
+
+On Node 25, `node --test tests/js/` fails: pass the files, as above.
+
+`tests/test_no_leak.py` guards the repository against course material. It reads the
+forbidden terms, one per line, from `.leak-terms` at the root. That file is gitignored,
+and the test skips without it.
+
+## License
+
+MIT
