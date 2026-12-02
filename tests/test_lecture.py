@@ -57,6 +57,7 @@ def test_build_minimal_lecture_is_self_contained(tmp_path):
     assert not re.search(r"""(?:src|href)\s*=\s*["']?(?:https?:)?//""", html)
     assert "url(http" not in html
     assert 'class="katex"' in html
+    assert "Écart quadratique moyen" in html
     assert "data:font/woff2;base64," in html
     assert "ForgeWidgets" in html
     assert 'type="application/json"' in html
@@ -146,7 +147,7 @@ def test_unknown_widget_rejected(tmp_path):
     data = minimal()
     data["steps"][4]["widget"] = "nope"
     d = write_lecture(tmp_path, data)
-    with pytest.raises(LectureError, match="nope"):
+    with pytest.raises(LectureError, match=r"step 4: unknown widget 'nope'"):
         build_lecture(d, widgets_dir=FIXTURE_WIDGETS)
 
 
@@ -154,7 +155,7 @@ def test_missing_required_widget_param_rejected(tmp_path):
     data = minimal()
     data["steps"][4]["params"] = {}
     d = write_lecture(tmp_path, data)
-    with pytest.raises(LectureError, match="n"):
+    with pytest.raises(LectureError, match=r"step 4: widget 'demo' is missing required params: n$"):
         build_lecture(d, widgets_dir=FIXTURE_WIDGETS)
 
 
@@ -163,7 +164,7 @@ def test_widget_without_js_rejected(tmp_path):
     wd.mkdir()
     (wd / "demo.json").write_text('{"required": [], "description": "x"}')
     d = write_lecture(tmp_path, minimal())
-    with pytest.raises(LectureError, match="demo"):
+    with pytest.raises(LectureError, match=r"widget 'demo': demo\.js not found"):
         build_lecture(d, widgets_dir=wd)
 
 
@@ -181,7 +182,7 @@ def test_spec_rejects_empty_steps():
         Lecture.model_validate(minimal(steps=[]))
 
 
-def test_cli_lecture_build(tmp_path, capsys, monkeypatch):
+def test_cli_lecture_build(tmp_path, capsys):
     d = write_lecture(tmp_path, {**minimal(), "steps": minimal()["steps"][:3]})
     assert main(["lecture", "build", str(d)]) == 0
     assert (d / "index.html").exists()
@@ -210,3 +211,39 @@ def test_player_js_parses_and_defines_registry():
     r = subprocess.run(["node", "-e", script], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout) == ["x"]
+
+
+def test_external_link_in_markdown_rejected(tmp_path):
+    data = minimal()
+    data["steps"][5]["md"] = "Voir [le site](https://example.invalid/page)."
+    d = write_lecture(tmp_path, data)
+    with pytest.raises(LectureError, match=r"https://example\.invalid/page"):
+        build_lecture(d, widgets_dir=FIXTURE_WIDGETS)
+
+
+@pytest.mark.parametrize("marker", ["</script>", "<!--"])
+def test_widget_js_with_html_markers_rejected(tmp_path, marker):
+    wd = tmp_path / "w"
+    wd.mkdir()
+    (wd / "demo.json").write_text('{"required": ["n"], "description": "x"}')
+    (wd / "demo.js").write_text(f'ForgeWidgets.register("demo", {{}}); // {marker}')
+    d = write_lecture(tmp_path, minimal())
+    with pytest.raises(LectureError, match=r"demo\.js contains"):
+        build_lecture(d, widgets_dir=wd)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_player_keys_ignore_buttons_but_not_text_entry():
+    harness = Path(__file__).parent / "fixtures" / "player_keys.cjs"
+    player = Path(__file__).parents[1] / "src" / "forge" / "assets" / "player.js"
+    r = subprocess.run(["node", str(harness), str(player)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    out = json.loads(r.stdout)
+    assert out["after_button"] == "#1.1"  # ArrowRight on a focused BUTTON navigates
+    assert out["after_page_button"] == "#1.2"
+    assert out["after_text_input"] == "#1.2"  # typing in a text field does not
+    assert out["after_range_arrow"] == "#1.2"  # arrows belong to a slider...
+    assert out["after_range_page"] == "#1.1"  # ...PageUp still navigates
+    assert out["after_space_on_button"] == "#1.1"  # Space activates the button
+    assert out["broken_widget_survives"] is True
+    assert out["broken_widget_message"] == "demo: boom"

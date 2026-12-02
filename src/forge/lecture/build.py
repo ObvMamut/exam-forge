@@ -32,6 +32,7 @@ class LectureError(Exception):
 
 
 _WIDGET_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+_EXTERNAL_REF = re.compile(r"""\b(?:src|href)\s*=\s*["']?((?:https?:)?//[^\s"'>]+)""", re.I)
 _FONT_FACE_SRC = re.compile(
     r"src:url\(fonts/([^)]+\.woff2)\) format\(\"woff2\"\)(?:,url\([^)]*\) format\(\"[^\"]*\"\))*"
 )
@@ -98,8 +99,9 @@ def _check_widgets(lecture: Lecture, widgets_dir: Path | Traversable) -> dict[st
             if not source.is_file():
                 raise LectureError(f"widget {name!r}: {name}.js not found next to {name}.json")
             code = source.read_text(encoding="utf-8")
-            if "</script" in code.lower():
-                raise LectureError(f"widget {name!r}: {name}.js contains '</script'")
+            for marker in ("</script", "<!--"):
+                if marker in code.lower():
+                    raise LectureError(f"widget {name!r}: {name}.js contains {marker!r}")
             used[name] = code
     return used
 
@@ -231,6 +233,12 @@ def build_lecture(lecture_dir: Path, widgets_dir: Path | None = None) -> Path:
         data_json=_json_for_script(data),
         fragments=fragments,
     )
+    external = _EXTERNAL_REF.search(html)
+    if external:
+        raise LectureError(
+            f"the page would load {external.group(1)!r} from the network; "
+            "lectures must be self-contained (remove that link or image)"
+        )
     out = lecture_dir / "index.html"
     out.write_text(html, encoding="utf-8")
     return out

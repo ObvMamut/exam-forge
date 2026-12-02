@@ -224,7 +224,13 @@
         if (frag < shownFrag) mountWidget(); // widgets only move forward: replay
         while (shownFrag < frag) {
           shownFrag += 1;
-          stepFns.forEach(function (fn) { fn(); });
+          try {
+            stepFns.forEach(function (fn) { fn(); });
+          } catch (err) {
+            stepFns = []; // the widget is broken: show why instead of drifting out of sync
+            fail(err);
+            break;
+          }
         }
       },
       activate: mountWidget,
@@ -316,14 +322,31 @@
     return m ? { index: parseInt(m[1], 10) - 1, frag: parseInt(m[2] || "0", 10) } : null;
   }
 
-  function isTyping(target) {
+  /* Which keys does the focused element need for itself? Text entry keeps every
+   * key; sliders and radios keep the arrows; buttons and checkboxes keep Space
+   * (their activation key). Everything else, buttons included, leaves
+   * navigation alone: after a click the focus stays on the button. */
+  var NON_TEXT_INPUTS = ["range", "checkbox", "radio", "button", "submit", "reset", "image", "file", "color"];
+  var ARROWS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+
+  function capturesKey(target, key) {
     if (!target || !target.tagName) return false;
     var tag = target.tagName;
-    return tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || tag === "BUTTON" || target.isContentEditable;
+    if (target.isContentEditable || tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (tag === "INPUT") {
+      var type = String(target.type || "text").toLowerCase();
+      if (NON_TEXT_INPUTS.indexOf(type) < 0) return true;
+      if ((type === "range" || type === "radio") && ARROWS.indexOf(key) >= 0) return true;
+    }
+    return (key === " " || key === "Spacebar") && (tag === "BUTTON" || tag === "INPUT");
+  }
+
+  function isFormControl(target) {
+    return Boolean(target && target.closest && target.closest("input, select, textarea, button, [contenteditable]"));
   }
 
   function onKey(event) {
-    if (event.altKey || event.ctrlKey || event.metaKey || isTyping(event.target)) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || capturesKey(event.target, event.key)) return;
     switch (event.key) {
       case "ArrowRight": case "PageDown": case "ArrowDown":
         event.preventDefault(); next(); break;
@@ -346,7 +369,7 @@
     var x0 = null;
     var y0 = null;
     document.addEventListener("touchstart", function (e) {
-      if (e.touches.length !== 1 || isTyping(e.target) || e.target.closest(".vizbox")) { x0 = null; return; }
+      if (e.touches.length !== 1 || isFormControl(e.target) || e.target.closest(".vizbox")) { x0 = null; return; }
       x0 = e.touches[0].clientX;
       y0 = e.touches[0].clientY;
     }, { passive: true });
@@ -373,8 +396,9 @@
     nextBtn = document.getElementById("next");
     prevBtn.setAttribute("aria-label", L.prev);
     nextBtn.setAttribute("aria-label", L.next);
-    prevBtn.addEventListener("click", prev);
-    nextBtn.addEventListener("click", next);
+    // blur after a click so the arrow keys keep navigating
+    prevBtn.addEventListener("click", function () { prevBtn.blur(); prev(); });
+    nextBtn.addEventListener("click", function () { nextBtn.blur(); next(); });
     document.addEventListener("keydown", onKey);
     window.addEventListener("hashchange", function () {
       var pos = fromHash();
