@@ -99,7 +99,11 @@
 \end{solutionbox}
 <% if b.last %>\par\label{bodyend}<% endif %>
 <% else %>
-\vspace{<< b.space >>cm}
+<# Forbid a page break between the end of the prompt and its answer space (a break
+   there would discard the space); the penalty after it allows breaking before the
+   next item. If the last line of the prompt plus the space cannot fit, TeX moves
+   that line to the next page. #>
+\nobreak\vspace{<< b.space >>cm}\penalty0
 <% endif %>
 
 <% endif %>
