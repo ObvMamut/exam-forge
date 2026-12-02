@@ -289,6 +289,27 @@ def test_gallery_builds_every_widget_self_contained(tmp_path, capsys):
     assert not re.search(r"""(?:src|href)\s*=\s*["']?(?:https?:)?//""", html)
 
 
+def test_gallery_is_english_by_default_and_french_on_request(tmp_path):
+    assert main(["lecture", "gallery", str(tmp_path / "en")]) == 0
+    en = json.loads((tmp_path / "en" / "lecture.json").read_text(encoding="utf-8"))
+    assert (en["lang"], en["title"], en["steps"][0]["subtitle"]) == ("en", "Widget gallery", "15 widgets, default parameters")
+    assert main(["lecture", "gallery", str(tmp_path / "fr"), "--lang", "fr"]) == 0
+    fr = json.loads((tmp_path / "fr" / "lecture.json").read_text(encoding="utf-8"))
+    assert (fr["lang"], fr["title"]) == ("fr", "Galerie des widgets")
+
+
+def test_gallery_lecture_json_rebuilds_with_lecture_build(tmp_path):
+    """The gallery writes each widget's defaults into its params: a normal build accepts it."""
+    out = tmp_path / "gallery"
+    assert main(["lecture", "gallery", str(out)]) == 0
+    steps = json.loads((out / "lecture.json").read_text(encoding="utf-8"))["steps"]
+    params = {s["widget"]: s["params"] for s in steps if s["type"] == "viz"}
+    assert params["histogram"]["data"][:3] == [2.1, 2.8, 3.0] and params["histogram"]["bins"] == 6
+    assert params["confusion-matrix"] == {"tp": 40, "fp": 10, "fn": 20, "tn": 130, "seed": 1}
+    assert not [name for name, p in params.items() if "lang" in p]  # the lecture's lang applies
+    assert main(["lecture", "build", str(out)]) == 0
+
+
 def test_gallery_does_not_weaken_normal_required_check(tmp_path):
     main(["lecture", "gallery", str(tmp_path / "gallery")])
     data = minimal()

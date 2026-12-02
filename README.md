@@ -164,7 +164,7 @@ The skills call these commands. You can also run them yourself.
 | `forge history add <exam>`, `forge history recent` | record generated exams, list the recent ones |
 | `forge run exam [args]` | run the exam skill headless with `claude -p` |
 | `forge lecture build <dir>` | build `index.html` from `lecture.json` |
-| `forge lecture gallery <outdir>` | a page showing every widget with its defaults |
+| `forge lecture gallery <outdir> [--lang en\|fr]` | a page showing every widget with its defaults (default: English) |
 | `forge video tts\|render\|assemble\|frames\|build <dir>` | the video pipeline, step by step or all at once |
 | `forge setup-video` | check the video toolchain and download the voice |
 
