@@ -20,6 +20,7 @@ COMMAND_MODULES: tuple[str, ...] = (
     "forge.sources.notebooks",
     "forge.blueprint",
     "forge.exam.verify",
+    "forge.exam.render",
 )
 
 
