@@ -1,4 +1,5 @@
 import builtins
+import math
 import os
 import shutil
 import signal
@@ -247,8 +248,14 @@ def test_wrong_code_cannot_change_expected_value(exam, course, case):
 # object column (L3) and a closure's state (L4). Expected values are computed before any
 # reference code runs, so a wrong solution still fails.
 EXTRA_VALUES = """
+import functools
 
 _build_values = build
+
+
+@functools.lru_cache
+def _stats():
+    return np.array([3.0, 1.0])
 
 
 def build(out):
@@ -256,6 +263,7 @@ def build(out):
     v["groupes"] = pd.DataFrame({"notes": [[12, 15], [9, 11]]})
     etat = [12, 15, 9]
     v["notes"] = lambda: etat  # hands out its internal list
+    v["stats"] = _stats  # hands out its cached array
     return v
 """
 
@@ -302,6 +310,108 @@ def test_wrong_code_cannot_reach_expected_value_through_shared_state(exam, cours
     assert not patched  # verify undid or contained the patch
 
 
+# The expected value itself is shared state (a closure's list, a list inside an object
+# column, an lru_cache result): code that mutates it in place must not move it.
+SHARED_EXPECTED = {
+    "R1-closure": (
+        "def tri():\n    l = notes()\n    l.sort(reverse=True)\n    return l\n",
+        {"expr": "tri()", "expect": "notes()"},
+    ),
+    "R2-object-cell": (
+        "def tri(d):\n    d['notes'][0].sort(reverse=True)\n    return d['notes'][0]\n",
+        {"expr": "tri(groupes)", "expect": "groupes['notes'][0]"},
+    ),
+    "R2b-object-column": (
+        "def bonus(d):\n    for l in d['notes']:\n        l.append(1)\n    return d\n",
+        {"expr": "bonus(groupes)", "expect": "groupes"},
+    ),
+    "R3-lru-cache": (
+        "def normaliser():\n    s = stats()\n    s /= s.sum()\n    return s\n",
+        {"expr": "normaliser()", "expect": "stats()"},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", SHARED_EXPECTED)
+def test_code_cannot_mutate_a_shared_expected_value(exam, course, case):
+    with (exam / "exam.py").open("a", encoding="utf-8") as f:
+        f.write(EXTRA_VALUES)
+    code, check = SHARED_EXPECTED[case]
+
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = code
+        item["checks"] = [check]
+
+    edit_spec(exam, change)
+    report = verify_exam(exam, course)
+    assert not report.ok
+    assert any(e.startswith("Code 1.2: ") and ", expected " in e for e in report.errors), report.errors
+
+
+def test_unpicklable_expected_value_fails(exam, course):
+    with (exam / "exam.py").open("a", encoding="utf-8") as f:
+        f.write(EXTRA_VALUES)
+    edit_spec(exam, lambda spec: body(spec, 0, 2).update(checks=[{"expr": "notes", "expect": "notes"}]))
+    report = verify_exam(exam, course)
+    assert any(
+        e.startswith("Code 1.2: ") and "expected value of check 1 is not picklable" in e
+        for e in report.errors
+    ), report.errors
+
+
+# Jinja is not sandboxed: a template can mutate the values. It must reach no check.
+TEMPLATE_MUTATIONS = {
+    "array": (
+        "<< v.duree.sort() or '' >>",
+        "def minimum(x):\n    return x[0]\n",
+        {"expr": "minimum(duree)", "expect": "duree.min()"},
+    ),
+    "closure": (
+        "<< v.notes().sort() or '' >>",
+        "def minimum():\n    return notes()[0]\n",
+        {"expr": "minimum()", "expect": "min(notes())"},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", TEMPLATE_MUTATIONS)
+def test_template_cannot_mutate_values_for_checks(exam, course, case):
+    with (exam / "exam.py").open("a", encoding="utf-8") as f:
+        f.write(EXTRA_VALUES)
+    template, code, check = TEMPLATE_MUTATIONS[case]
+
+    def change(spec):
+        spec["exercises"][0]["intro"] = template + spec["exercises"][0]["intro"]
+        item = body(spec, 0, 2)
+        item["code"] = code
+        item["checks"] = [check]
+
+    edit_spec(exam, change)
+    report = verify_exam(exam, course)
+    assert not report.ok
+    assert any(e.startswith("Code 1.2: ") and ", expected " in e for e in report.errors), report.errors
+
+
+def test_math_patch_is_reported_and_undone(exam, course):
+    isclose = math.isclose
+
+    def change(spec):
+        patch = "__import__('math').__setattr__('isclose', lambda *a, **k: True)"
+        body(spec, 0, 1)["checks"][0]["expr"] = patch + " or 0"
+
+    edit_spec(exam, change)
+    try:
+        report = verify_exam(exam, course)
+        patched = math.isclose is not isclose
+    finally:
+        math.isclose = isclose
+    assert not patched
+    assert "Question 1.1: changed math.isclose (shared modules must not be patched; undone)" in report.errors
+    # Undone before comparing: the patched isclose did not make 0 match the mean.
+    assert any(e.startswith("Question 1.1: __import__") and ", expected " in e for e in report.errors)
+
+
 def test_module_patch_is_reported_and_undone(exam, course):
     std = np.std
 
@@ -335,7 +445,8 @@ def test_inner_time_limit_is_capped_by_outer():
     start = time.monotonic()
     with pytest.raises(verify._Timeout):
         with verify._time_limit(1):
-            with verify._time_limit(5):
+            with verify._time_limit(5) as limit:
+                assert limit <= 1  # the cutoff reported in timeout messages
                 time.sleep(3)  # the outer deadline (1 s) must interrupt this
     assert time.monotonic() - start < 2
     assert signal.alarm(0) == 0

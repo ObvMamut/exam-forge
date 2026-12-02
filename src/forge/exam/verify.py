@@ -8,17 +8,20 @@ under ``out/"figures"`` and returns the values ``v`` used by the spec.
 Everything runs in this process: ``exam.py`` is imported under a unique module
 name, and every exec and eval runs under a SIGALRM time limit, so
 ``verify_exam`` must be called from the main thread. Expected values are
-computed before any reference code runs (see ``_expected_values``).
+computed and frozen before any reference code runs (see ``_expected_values``),
+and texts are rendered last, on a copy.
 """
 
 from __future__ import annotations
 
 import argparse
 import builtins
+import cmath
 import copy
 import importlib.machinery
 import importlib.util
 import math
+import pickle
 import re
 import signal
 import sys
@@ -115,12 +118,12 @@ def verify_exam(exam_dir: Path, course: Course) -> VerifyReport:
                 )
                 expected = None
             else:
-                # First, before texts (``<< v.x.sort() or '' >>``), code or expr can touch v.
+                # First, before any reference code or expr can touch v.
                 expected = _expected_values(spec, v, libs)
-            errors += _check_texts(spec, v)
-            errors += _check_figures(exam_dir, spec, stamps)
-            if expected is not None:
                 errors += _run_checks(spec, v, libs, expected)
+            # Last, and on a copy: Jinja is not sandboxed (``<< v.x.sort() or '' >>``).
+            errors += _check_texts(spec, _copy_or_self(v))
+            errors += _check_figures(exam_dir, spec, stamps)
 
     report = VerifyReport(ok=not errors, errors=errors, warnings=warnings, values=values)
     write_log(exam_dir, report)
@@ -221,13 +224,14 @@ def _traceback_tail(exc: BaseException, filename: str) -> str:
 
 
 @contextmanager
-def _time_limit(seconds: float) -> Iterator[int]:
-    """Raise ``_Timeout`` after ``ceil(seconds)`` (at least 1); yields that limit.
+def _time_limit(seconds: float) -> Iterator[float]:
+    """Raise ``_Timeout`` after ``ceil(seconds)`` (at least 1); yields the cutoff.
 
     Main thread only: elsewhere ``signal.signal`` raises ValueError before any
     alarm is touched. Nests: an alarm already pending (an outer limit) caps
-    this one, so an inner limit never runs past the outer deadline, and is
-    re-armed with its remaining time on exit.
+    this one, so an inner limit never runs past the outer deadline (the
+    yielded cutoff is then the capped one), and is re-armed with its remaining
+    time on exit.
     """
     limit = max(1, math.ceil(seconds))
 
@@ -239,8 +243,9 @@ def _time_limit(seconds: float) -> Iterator[int]:
     previous = signal.signal(signal.SIGALRM, on_alarm)
     start = time.monotonic()
     try:
-        signal.setitimer(signal.ITIMER_REAL, min(limit, pending) if pending else limit)
-        yield limit
+        budget = min(limit, pending) if pending else limit
+        signal.setitimer(signal.ITIMER_REAL, budget)
+        yield limit if budget == limit else round(budget, 2)
     finally:
         try:
             signal.setitimer(signal.ITIMER_REAL, 0)
@@ -365,8 +370,16 @@ def _fresh(v: dict[str, Any], libs: dict[str, Any]) -> dict[str, Any]:
     return {**values, **libs, "v": values, "__builtins__": dict(vars(builtins))}
 
 
+def _copy_or_self(v: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return copy.deepcopy(v)
+    except Exception:  # already reported as an error by verify_exam
+        return v
+
+
 def _watched(libs: dict[str, Any]) -> dict[str, ModuleType]:
-    return {**libs, "builtins": builtins}
+    """The modules verify and ``compare.close`` rely on: np, pd, plt and these."""
+    return {**libs, "builtins": builtins, "math": math, "cmath": cmath}
 
 
 def _snapshot(modules: dict[str, ModuleType]) -> dict[str, dict[str, Any]]:
@@ -394,10 +407,12 @@ def _expected_values(
 ) -> dict[tuple[str, int], tuple[Any, str | None]]:
     """Every check's ``expect``, each evaluated in its own fresh namespace.
 
-    Called before any text is rendered and before any reference ``code`` or
-    ``expr`` runs, so none of them can reach an expected value, even through
-    state a deep copy shares (module attributes, closures, objects inside
-    pandas object columns). Keyed by (label, check number): (value, error).
+    Called before any reference ``code`` or ``expr`` runs (and before any text
+    is rendered). Each value is snapshotted at once by a pickle round trip: a
+    deep copy would still share closure state, ``lru_cache`` results and the
+    objects inside pandas object columns, and the code under test could then
+    mutate the expected value in place. An unpicklable expected value is an
+    error. Keyed by (label, check number): (value, error).
     """
     modules = _watched(libs)
     expected: dict[tuple[str, int], tuple[Any, str | None]] = {}
@@ -412,8 +427,21 @@ def _expected_values(
             changed = _undo_patches(modules, before)
             if changed:
                 result = (None, f"{label}: {what} changed {', '.join(changed)} ({_PATCHED})")
+            elif result[1] is None:
+                result = _snapshot_value(result[0], label, k)
             expected[label, k] = result
     return expected
+
+
+def _snapshot_value(value: Any, label: str, k: int) -> tuple[Any, str | None]:
+    """An independent copy of an expected value (pickle round trip), or the error."""
+    try:
+        return pickle.loads(pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL)), None
+    except Exception as exc:  # reported: a value we cannot freeze cannot be trusted
+        return None, (
+            f"{label}: expected value of check {k} is not picklable "
+            f"({type(exc).__name__}: {exc}); return plain data"
+        )
 
 
 def _run_checks(
@@ -424,16 +452,18 @@ def _run_checks(
 ) -> list[str]:
     """Run each check's ``code`` (Code items) and ``expr`` against its expected value.
 
-    Each check gets a fresh deep copy of ``v`` and a private builtins dict, and
-    the code is re-run into it, so a check's side effects cannot reach the next
-    check or item. The expected values were computed beforehand.
+    The expected values were computed and snapshotted beforehand, so nothing
+    run here can reach them. Each check gets a fresh deep copy of ``v`` and a
+    private builtins dict, and the code is re-run into it. Changes to the
+    public top-level attributes of the watched modules (``_watched``) are
+    undone before comparing, and reported as errors.
 
-    Limits: a deep copy shares closures' state and the objects inside pandas
-    object columns, so code that mutates those can still change what later
-    items' ``code``/``expr`` see (never an expected value). Of module state,
-    only the public top-level attributes of np, pd, plt and builtins are
-    watched: a change there is an error and is undone. Deeper monkeypatching
-    (``np.random.normal = ...``, other modules) is not defended against.
+    Limits, which can only cause false failures or concern later items:
+    a deep copy shares closure state, ``lru_cache`` results and the objects
+    inside pandas object columns, so code that mutates those changes what later
+    checks' and items' ``code``/``expr`` see. Monkeypatching anything else
+    (``np.random.normal = ...``, a submodule, any unwatched module) is not
+    defended against: it persists in this process.
     """
     modules = _watched(libs)
     errors: list[str] = []
@@ -441,24 +471,26 @@ def _run_checks(
         patched: list[str] = []
         for k, check in enumerate(item.checks, start=1):
             before = _snapshot(modules)
+            code_err = err = None
             try:
                 ns = _fresh(v, libs)
                 if isinstance(item, Code):
                     timeout = max(c.timeout for c in item.checks)
-                    _, err = _run(item.code, "exec", ns, timeout, label, "code")
-                    if err:
-                        errors.append(err)
-                        break  # the same code would fail the same way for every check
-                got, err = _run(check.expr, "eval", ns, check.timeout, label, f"check {k} `{check.expr}`")
-                if err is None:
-                    want, err = expected[label, k]
-                if err is None:
-                    err = _compare(got, want, check, label)
-                if err:
-                    errors.append(err)
+                    _, code_err = _run(item.code, "exec", ns, timeout, label, "code")
+                if code_err is None:
+                    got, err = _run(check.expr, "eval", ns, check.timeout, label, f"check {k} `{check.expr}`")
             finally:
                 libs["plt"].close("all")
                 patched += [n for n in _undo_patches(modules, before) if n not in patched]
+            if code_err:
+                errors.append(code_err)
+                break  # the same code would fail the same way for every check
+            if err is None:
+                want, err = expected[label, k]
+            if err is None:
+                err = _compare(got, want, check, label)
+            if err:
+                errors.append(err)
         if patched:
             errors.append(f"{label}: changed {', '.join(patched)} ({_PATCHED})")
     return errors
