@@ -28,7 +28,7 @@ def close(a: Any, b: Any, rel: float, abs: float) -> bool:
     numerically, but exactly when both sides are integer-typed. When both sides
     are a Series or DataFrame, the index labels (and the columns) must match
     too, by value. Lists and tuples compare elementwise; bools and strings
-    exactly; anything else with ``==``.
+    exactly; anything else with the expected value's own ``__eq__``, which must answer a real bool.
     """
     if not (0 <= rel < math.inf and 0 <= abs < math.inf):
         raise ValueError(f"tolerances must be finite and non-negative, got rel={rel}, abs={abs}")
@@ -36,6 +36,8 @@ def close(a: Any, b: Any, rel: float, abs: float) -> bool:
 
 
 def _plain(x: Any) -> Any:
+    if isinstance(x, np.ma.MaskedArray):
+        x = np.ma.getdata(x)  # masked elements were refused by _close
     if isinstance(x, (pd.Series, pd.DataFrame, pd.Index)):
         x = x.to_numpy()
     if isinstance(x, np.ndarray) and x.ndim == 0:
@@ -52,6 +54,8 @@ def _same_labels(a: Any, b: Any, rel: float, atol: float) -> bool:
 
 
 def _close(a: Any, b: Any, rel: float, atol: float) -> bool:
+    if np.ma.is_masked(a) or np.ma.is_masked(b):
+        return False  # a masked element is hidden from .all(), so it cannot be compared
     if isinstance(a, _LABELLED) and isinstance(b, _LABELLED) and not _same_labels(a, b, rel, atol):
         return False
     a, b = _plain(a), _plain(b)
@@ -69,8 +73,20 @@ def _close(a: Any, b: Any, rel: float, atol: float) -> bool:
         return bool(a == b)
     if isinstance(a, Number) and isinstance(b, Number):
         return _close_numbers(a, b, rel, atol)
-    result = a == b
-    return isinstance(result, (bool, np.bool_)) and bool(result)
+    # The expected value's own __eq__ decides (``b`` is the expected side). A plain ``a == b`` falls
+    # back to the reflected ``a.__eq__`` when ``b`` answers NotImplemented, which lets a lax ``got``
+    # (unittest.mock.ANY) match anything. dict.__eq__, frozenset.__eq__ and Timestamp.__eq__ accept
+    # their usual peers. Counter.__eq__ does not accept a plain dict, so a got of a builtin, numpy
+    # or pandas type may answer in its place: those types are not written by the code under test.
+    return _true(type(b).__eq__(b, a)) or (_is_library_type(a) and _true(type(a).__eq__(a, b)))
+
+
+def _true(result: Any) -> bool:
+    return result is True or (isinstance(result, np.bool_) and bool(result))
+
+
+def _is_library_type(x: Any) -> bool:
+    return type(x).__module__.partition(".")[0] in ("builtins", "numpy", "pandas")
 
 
 def _is_sequence(x: Any) -> bool:
