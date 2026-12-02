@@ -54,6 +54,8 @@ correction before you hand them out.**
 
 ## Requirements
 
+- **Linux or macOS.** `forge verify` times the exam's code with Unix signals, so native
+  Windows is not supported (WSL is Linux).
 - **Claude Code**, logged in with a Claude subscription.
 - **[uv](https://docs.astral.sh/uv/)**. It also installs Python 3.12 or later if needed.
 - **TeX Live** with XeLaTeX and latexmk, to typeset exams.
@@ -93,10 +95,11 @@ runs `forge setup-video --voice <voice>` and writes `voice:` into the video's
 
 ## Try it on the toy course
 
-From a checkout of this repository:
+Clone the repository, then copy the toy course out of the checkout and run an exam:
 
 ```bash
-cp -r examples/toy-course ~/toy-course && cd ~/toy-course
+git clone https://github.com/ObvMamut/exam-forge
+cp -r exam-forge/examples/toy-course ~/toy-course && cd ~/toy-course
 forge run exam final -d 2
 ```
 
@@ -168,7 +171,8 @@ The skills call these commands. You can also run them yourself.
 | `forge video tts\|render\|assemble\|frames\|build <dir>` | the video pipeline, step by step or all at once |
 | `forge setup-video` | check the video toolchain and download the voice |
 
-The exam commands take `--course <dir>`; the default is `./course`.
+`forge exam stats`, `forge verify` and `forge render` take `--course <dir>`; the default
+is `./course`.
 
 ## The course pack
 
