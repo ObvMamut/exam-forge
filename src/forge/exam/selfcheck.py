@@ -11,6 +11,9 @@ It reads ``spec.yaml`` and ``exam.py`` and runs nothing; it reports:
   or iterating a set (``for x in set(...)``, ``list({...})``), whose order follows
   string hashing. ``forge render`` runs ``build()`` again and refuses other values;
 - a ``<< >>`` value without a ``num(d)``, ``int`` or ``tex`` filter;
+- a number typed inside ``<< >>`` (``<< 21.63 | num(2) >>``): only a filter's
+  integer argument (``num(2)``), an integer index (``v.x[0]``) and an integer
+  combined with a value (``v.n - 1``, ``100 * v.p``) are not reported;
 - a Question that prints a value but is not ``numeric: true``;
 - a printed value that no check takes as its *target*: alone on one side of a
   check (``x``, ``v.x``, ``v["x"]``, or an element of a list or tuple of these).
@@ -30,7 +33,11 @@ from __future__ import annotations
 import ast
 import builtins
 import re
+from collections.abc import Iterator
 from pathlib import Path
+
+import jinja2
+from jinja2 import nodes
 
 from forge.exam.spec import Code, ExamSpec, Figure, Question, Text, item_numbers, load_spec
 
@@ -62,6 +69,73 @@ def printed(text: str | None) -> set[str]:
 
 def unfiltered(text: str | None) -> list[str]:
     return [m.group(1).strip() for m in _INTERP.finditer(text or "") if not _FILTERED.search(m.group(1))]
+
+
+def typed_numbers(text: str | None) -> list[tuple[str, str]]:
+    """(expression, literal) for every number typed inside a ``<< >>`` of ``text``."""
+    from forge.exam.textfmt import make_env
+
+    env = make_env()
+    found: list[tuple[str, str]] = []
+    for m in _INTERP.finditer(text or ""):
+        try:
+            tree = env.parse("<<" + m.group(1) + ">>")
+        except jinja2.TemplateSyntaxError:
+            continue  # forge verify reports it when it renders the text
+        found += [(m.group(1).strip(), lit) for lit in _typed(tree)]
+    return found
+
+
+def _number(node: nodes.Node, kinds: tuple[type, ...] = (int, float)) -> bool:
+    if isinstance(node, nodes.Neg):
+        node = node.node
+    return isinstance(node, nodes.Const) and isinstance(node.value, kinds) and not isinstance(node.value, bool)
+
+
+def _reads_data(node: nodes.Node) -> bool:
+    return isinstance(node, nodes.Name) or any(True for _ in node.find_all(nodes.Name))
+
+
+def _typed(node: nodes.Node, allowed: bool = False) -> Iterator[str]:
+    """The numeric literals of a template expression, except the legitimate ones.
+
+    Legitimate: a filter's integer argument (``num(2)``), an integer index or slice
+    bound (``v.x[0]``), an integer operand of arithmetic on a value (``v.n - 1``).
+    """
+    if _number(node):
+        if not allowed:
+            value = node.node.value if isinstance(node, nodes.Neg) else node.value  # type: ignore[attr-defined]
+            yield repr(value)
+        return
+    if isinstance(node, nodes.Filter):
+        if node.node is not None:
+            yield from _typed(node.node)
+        for arg in node.args:
+            yield from _typed(arg, allowed=_number(arg, (int,)))
+        for kw in node.kwargs:
+            yield from _typed(kw.value, allowed=_number(kw.value, (int,)))
+        return
+    if isinstance(node, nodes.Getitem):
+        yield from _typed(node.node)
+        index = node.arg
+        parts = [index.start, index.stop, index.step] if isinstance(index, nodes.Slice) else [index]
+        for part in parts:
+            if part is not None:
+                yield from _typed(part, allowed=_number(part, (int,)))
+        return
+    if isinstance(node, nodes.BinExpr):
+        for side, other in ((node.left, node.right), (node.right, node.left)):
+            yield from _typed(side, allowed=_number(side, (int,)) and _reads_data(other))
+        return
+    for child in node.iter_child_nodes():
+        yield from _typed(child)
+
+
+def _typed_problems(where: str, text: str | None) -> list[str]:
+    return [
+        f"{where}: << {expr} >> types the number {lit}: return it from build() and print it from v"
+        for expr, lit in typed_numbers(text)
+    ]
 
 
 def _v_key(node: ast.AST) -> str | None:
@@ -254,6 +328,7 @@ def check_spec(spec: ExamSpec) -> list[str]:
                 fields.append((f"Exercise {i} figure {it.path} caption", it.caption))
         for where, text in fields:
             problems += [f"{where}: << {s} >> has no | num(d), | int or | tex filter" for s in unfiltered(text)]
+            problems += _typed_problems(where, text)
             missing = printed(text) - covered[i]
             if missing:
                 problems.append(f"{where}: printed {_fmt(missing)} not covered by any check of exercise {i}")
@@ -265,6 +340,7 @@ def _check_item(label: str, it: Question | Code, code_funcs: dict[str, str], cov
     texts = {"prompt": it.prompt, "solution": it.solution, "ref": it.ref, "trap": it.trap}
     for name, text in texts.items():
         problems += [f"{label} {name}: << {s} >> has no | num(d), | int or | tex filter" for s in unfiltered(text)]
+        problems += _typed_problems(f"{label} {name}", text)
     if not (it.trap or "").strip():
         problems.append(f"{label}: no trap")
 

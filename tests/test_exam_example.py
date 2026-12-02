@@ -38,6 +38,16 @@ def test_example_verifies_without_warnings(exam):
     assert report.warnings == []
 
 
+def test_example_with_a_number_typed_in_a_template_fails_verify(exam):
+    """The final review's probe: << 21.63 | num(2) >> in place of << v.sd_a | num(2) >>."""
+    spec = exam / "spec.yaml"
+    text = spec.read_text(encoding="utf-8")
+    spec.write_text(text.replace("\\approx << v.sd_a | num(2) >>", "\\approx << 21.63 | num(2) >>"), encoding="utf-8")
+    report = verify_exam(exam, load_course(COURSE))
+    assert not report.ok
+    assert any("<< 21.63 | num(2) >> types the number 21.63" in e for e in report.errors), report.errors
+
+
 def test_example_solution_steps_reproduce_printed_values(exam):
     """Each printed intermediate, rounded as printed, gives the next printed value."""
     values = run_build(exam)

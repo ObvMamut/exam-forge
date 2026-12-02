@@ -271,6 +271,9 @@ Where each part prints (both PDFs unless stated):
     `int` refuses a value with a fractional part (`0.4`): print it with `num(d)`.
   - Every `<< >>` ends with `num(d)`, `int` or `tex`. Expressions are fine:
     `<< (100 * v.p) | num(1) >>\,\%`, `<< (v.n - 1) | int >>`.
+  - Never type a number inside `<< >>` (`<< 21.63 | num(2) >>`, `<< 37 | int >>`,
+    `v.p > 0.5`): selfcheck refuses it. Only a filter's argument (`num(2)`), an index
+    (`v.x[0]`) and an integer combined with a value (`v.n - 1`) are allowed.
   - A table from data: `<% for r in v.rows %><< r.name | tex >> & << r.x | num(1) >> \\ <% endfor %>`
     with `rows` a list of dicts (`df.iloc[...].to_dict("records")`).
   - An undefined name is an error.
@@ -388,7 +391,8 @@ forge exam selfcheck <exam_dir>
 ```
 
 It checks the mechanical part of the hard rules and of 5a-5d, without running anything:
-`SEED` against `seed`, randomness outside `default_rng(SEED)`, unfiltered `<< >>`,
+`SEED` against `seed`, randomness outside `default_rng(SEED)`, the clock, `uuid` or set
+iteration in `exam.py`, unfiltered `<< >>`, numbers typed inside `<< >>`,
 Questions printing values without `numeric: true`, printed values that no check
 targets, checks whose sides are the same expression or where one side reads the
 other's target, an `expect` using what a Code item defines, an `expr` not calling the

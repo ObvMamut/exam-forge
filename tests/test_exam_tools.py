@@ -143,6 +143,37 @@ def test_selfcheck_allows_sorted_sets_and_membership(exam):
     assert selfcheck(exam) == []
 
 
+@pytest.mark.parametrize(
+    ("expr", "literal"),
+    [
+        ("21.63 | num(2)", "21.63"),
+        ("37 | int", "37"),
+        ("(v.moyenne + 0.5) | num(2)", "0.5"),
+        ("(21 + 16) | int", "21"),
+        ("'oui' if v.moyenne > 20 else 'non'", "20"),
+    ],
+    ids=["decimal", "integer", "float-in-arithmetic", "literal-arithmetic", "threshold"],
+)
+def test_selfcheck_flags_a_number_typed_inside_a_template(exam, expr, literal):
+    def change(spec):
+        item(spec, 0, 1)["solution"] += f" Soit << {expr} >>."
+
+    edit_spec(exam, change)
+    out = [p for p in selfcheck(exam) if "types the number" in p]
+    assert f"Question 1.1 solution: << {expr} >> types the number {literal}: return it from build()" in out[0], out
+
+
+def test_selfcheck_allows_format_arguments_and_arithmetic_on_values(exam):
+    def change(spec):
+        item(spec, 0, 1)["solution"] += (
+            " << v.moyenne | num(3) >>, << (v.n - 1) | int >>, << (100 * v.moyenne) | num(1) >>,"
+            " << v.duree[0] | num(1) >>, << v.duree[:2] | length >>, << (v.n ** 2) | int >>."
+        )
+
+    edit_spec(exam, change)
+    assert not [p for p in selfcheck(exam) if "types the number" in p]
+
+
 def test_selfcheck_expect_must_not_use_the_code(exam):
     def change(spec):
         item(spec, 0, 2)["checks"][0]["expect"] = "centrer(duree)"
