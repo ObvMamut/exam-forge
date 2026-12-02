@@ -5,6 +5,10 @@ import shutil
 import signal
 import threading
 import time
+import unittest.mock
+from collections import Counter, defaultdict, deque
+from types import SimpleNamespace
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -648,6 +652,176 @@ def test_close_series_vs_array():
     assert not close(s, np.array([1.0, 2.0, 3.1]), rel=1e-6, abs=1e-9)
     df = pd.DataFrame({"a": [1, 2], "b": [0.5, 1.5]})
     assert close(df, np.array([[1, 0.5], [2, 1.5]]), rel=1e-6, abs=1e-9)
+
+
+def test_close_masked_elements_never_match():
+    a = np.array([10.0, 30.0, 40.0, 20.0])
+    capped = np.minimum(a, 25)
+    masked = np.ma.masked_greater(a, 25)  # "exclude" instead of "cap"
+    assert np.ma.is_masked(masked)
+    assert not close(masked, capped, rel=1e-6, abs=1e-9)
+    assert not close(capped, masked, rel=1e-6, abs=1e-9)
+    assert not close(masked, masked, rel=1e-6, abs=1e-9)
+    assert not close(np.ma.masked_greater(a.astype(int), 25), np.minimum(a, 25).astype(int), rel=1e-6, abs=1e-9)
+    assert not close(np.ma.array(["a", "b"], mask=[0, 1]), np.array(["a", "b"]), rel=1e-6, abs=1e-9)
+
+
+def test_close_unmasked_masked_array_compares_by_value():
+    a = np.array([10.0, 20.0])
+    assert close(np.ma.array(a), a, rel=1e-6, abs=1e-9)
+    assert close(a, np.ma.array(a, mask=[False, False]), rel=1e-6, abs=1e-9)
+    assert not close(np.ma.array(a), np.array([10.0, 21.0]), rel=1e-6, abs=1e-9)
+
+
+def test_close_pandas_nan_from_masking_never_matches():
+    a = pd.Series([10.0, 30.0, 20.0])
+    masked = a.mask(a > 25)
+    assert not close(masked, a.clip(upper=25), rel=1e-6, abs=1e-9)
+    assert not close(a.clip(upper=25), masked, rel=1e-6, abs=1e-9)
+
+
+def test_masked_array_result_fails_verification(exam, course):
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["checks"] = [{"expr": "np.ma.masked_greater(duree, 25)", "expect": "np.minimum(duree, 25)"}]
+
+    edit_spec(exam, change)
+    report = verify_exam(exam, course)
+    assert not report.ok
+    assert any(e.startswith("Code 1.2: ") and ", expected " in e for e in report.errors), report.errors
+
+
+def test_unmasked_masked_array_result_passes_verification(exam, course):
+    edit_spec(
+        exam,
+        lambda spec: body(spec, 0, 2).update(
+            checks=[{"expr": "np.ma.masked_greater(duree, 1000)", "expect": "duree"}]
+        ),
+    )
+    assert verify_exam(exam, course).errors == []
+
+
+def test_close_lax_eq_got_never_matches():
+    assert not close(unittest.mock.ANY, 1.5, rel=1e-6, abs=1e-9)
+    assert not close(unittest.mock.ANY, "abc", rel=1e-6, abs=1e-9)
+    assert not close(unittest.mock.ANY, {"a": 1}, rel=1e-6, abs=1e-9)
+    assert not close(unittest.mock.ANY, None, rel=1e-6, abs=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("got", "want"),
+    [
+        (Counter("abca"), {"a": 2, "b": 1, "c": 1}),
+        (defaultdict(int, {"a": 1}), {"a": 1}),
+        ({1, 2}, frozenset({1, 2})),
+        (pd.Timestamp("2024-03-01 12:00"), datetime(2024, 3, 1, 12, 0)),
+        ({"a": 1}, Counter("a")),
+        (frozenset({1, 2}), {1, 2}),
+        (datetime(2024, 3, 1, 12, 0), pd.Timestamp("2024-03-01 12:00")),
+    ],
+)
+def test_close_library_pairs_still_match(got, want):
+    assert close(got, want, rel=1e-6, abs=1e-9)
+
+
+def test_registered_lax_eq_class_fails_verification(exam, course):
+    # Code registers its class in builtins so that it pickles: its __eq__ must still not decide.
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = (
+            "import builtins\nclass Toujours:\n    def __eq__(self, autre):\n        return True\n"
+            "    __hash__ = None\nbuiltins.Toujours = Toujours\nr = Toujours()\n"
+        )
+        item["checks"] = [{"expr": "r", "expect": "moyenne"}]
+
+    edit_spec(exam, change)
+    assert not verify_exam(exam, course).ok
+
+
+def test_close_reflected_eq_only_within_the_expected_type():
+    class Toujours:
+        __module__ = "builtins"
+
+        def __eq__(self, other):
+            return True
+
+        __hash__ = None
+
+    assert not close(Toujours(), 1.5, rel=1e-6, abs=1e-9)
+    assert not close(Toujours(), {"a": 1}, rel=1e-6, abs=1e-9)
+
+
+def test_close_mappings_compare_values_with_tolerance():
+    tol = {"rel": 1e-6, "abs": 1e-9}
+    assert close({"moyenne": 0.1 + 0.2}, {"moyenne": 0.3}, **tol)
+    assert not close({"moyenne": 0.31}, {"moyenne": 0.3}, **tol)
+    assert not close({"a": 1.0}, {"b": 1.0}, **tol)  # same size, other keys
+    assert not close({"a": 1.0, "b": 2.0}, {"a": 1.0}, **tol)
+    assert close({"a": np.array([1.0, 2.0])}, {"a": np.array([1.0, 2.0 + 1e-12])}, **tol)
+    assert not close({"a": np.array([1.0, 2.0])}, {"a": np.array([1.0, 2.5])}, **tol)
+    assert close({"a": {"b": [1.0, 0.1 + 0.2]}}, {"a": {"b": [1.0, 0.3]}}, **tol)
+    assert not close({"a": 1}, [("a", 1)], **tol)
+    assert not close({"a": unittest.mock.ANY}, {"a": 1}, **tol)
+    assert close({"a": 1}, {"a": unittest.mock.ANY}, **tol)  # the expected side is trusted
+    assert close(Counter("aab"), {"a": 2, "b": 1}, **tol)
+    assert close({"a": 2, "b": 1}, Counter("aab"), **tol)
+    assert not close(Counter("aab"), {"a": 2, "b": 2}, **tol)
+
+
+@pytest.mark.parametrize(
+    ("base", "make", "expect"),
+    [
+        ("set", "S({'train'})", "set(df['mode'])"),
+        ("float", "S(0.0)", "moyenne"),
+        ("dict", "S({})", "{'bus': 1}"),
+    ],
+)
+def test_registered_subclass_with_lax_eq_fails_verification(exam, course, base, make, expect):
+    # A subclass of the expected type, registered in builtins so that it pickles.
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = (
+            f"import builtins\nclass S({base}):\n    def __eq__(self, autre):\n        return True\n"
+            f"    __hash__ = None\nbuiltins.S = S\nr = {make}\n"
+        )
+        item["checks"] = [{"expr": "r", "expect": expect}]
+
+    edit_spec(exam, change)
+    assert not verify_exam(exam, course).ok
+
+
+def test_close_subclass_of_the_expected_type_does_not_decide():
+    class S(set):
+        __module__ = "builtins"
+
+        def __eq__(self, other):
+            return True
+
+        __hash__ = None
+
+    assert not close(S({"train"}), {"bus"}, rel=1e-6, abs=1e-9)
+    assert close(S({"bus"}), {"bus"}, rel=1e-6, abs=1e-9)  # set.__eq__ itself reads the contents
+
+
+def test_close_sequences_and_namespaces_compare_element_wise():
+    tol = {"rel": 1e-6, "abs": 1e-9}
+    assert not close(deque([unittest.mock.ANY]), deque([1]), **tol)
+    assert not close(SimpleNamespace(m=unittest.mock.ANY), SimpleNamespace(m=1), **tol)
+    assert close(deque([0.1 + 0.2, 1]), deque([0.3, 1]), **tol)
+    assert close(deque([0.1 + 0.2]), [0.3], **tol)
+    assert close(SimpleNamespace(m=0.1 + 0.2), SimpleNamespace(m=0.3), **tol)
+    assert not close(SimpleNamespace(m=1), SimpleNamespace(n=1), **tol)
+    assert not close(SimpleNamespace(m=1), {"m": 1}, **tol)
+    assert not close("abc", ["a", "b", "c"], **tol)
+
+
+def test_close_mapping_keys_keep_bool_and_int_apart():
+    tol = {"rel": 1e-6, "abs": 1e-9}
+    assert not close({True: 5}, {1: 5}, **tol)
+    assert not close({1: 5}, {True: 5}, **tol)
+    assert not close({np.bool_(True): 5}, {1: 5}, **tol)
+    assert close({True: 5, "a": 1}, {True: 5, "a": 1}, **tol)
+    assert close({1: 5}, {1.0: 5}, **tol)
 
 
 def test_close_integers_are_exact():
