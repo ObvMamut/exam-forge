@@ -245,5 +245,35 @@ def test_player_keys_ignore_buttons_but_not_text_entry():
     assert out["after_range_arrow"] == "#1.2"  # arrows belong to a slider...
     assert out["after_range_page"] == "#1.1"  # ...PageUp still navigates
     assert out["after_space_on_button"] == "#1.1"  # Space activates the button
+    assert out["after_aria_slider_arrow"] == "#1.1"  # arrows belong to a role="slider" element...
+    assert out["after_aria_slider_page"] == "#1"  # ...PageUp navigates
     assert out["broken_widget_survives"] is True
     assert out["broken_widget_message"] == "demo: boom"
+
+
+REAL_WIDGETS = Path(__file__).parent.parent / "src" / "forge" / "assets" / "widgets"
+
+
+def test_gallery_builds_every_widget_self_contained(tmp_path, capsys):
+    out_dir = tmp_path / "gallery"
+    assert main(["lecture", "gallery", str(out_dir)]) == 0
+    assert "index.html" in capsys.readouterr().out
+    html = (out_dir / "index.html").read_text(encoding="utf-8")
+    names = sorted(p.stem for p in REAL_WIDGETS.glob("*.json"))
+    assert len(names) == 15
+    for name in names:
+        assert f'"widget":"{name}"' in html
+        description = json.loads((REAL_WIDGETS / f"{name}.json").read_text(encoding="utf-8"))["description"]
+        assert description[:30] in html
+    assert 'src="http' not in html
+    assert 'href="http' not in html
+    assert not re.search(r"""(?:src|href)\s*=\s*["']?(?:https?:)?//""", html)
+
+
+def test_gallery_does_not_weaken_normal_required_check(tmp_path):
+    main(["lecture", "gallery", str(tmp_path / "gallery")])
+    data = minimal()
+    data["steps"] = [{"type": "viz", "title": "H", "widget": "histogram", "params": {}}]
+    d = write_lecture(tmp_path, data)
+    with pytest.raises(LectureError, match="missing required params: data"):
+        build_lecture(d)

@@ -59,10 +59,11 @@ function run(steps, setup) {
   vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), ctx);
   if (setup) setup(ctx.window.ForgeWidgets); // widgets register before the player starts
   docListeners.DOMContentLoaded.forEach((f) => f());
-  const key = (k, tagName, type) => {
+  const key = (k, tagName, type, role) => {
     let prevented = false;
+    const getAttribute = (name) => (name === "role" ? role || null : null);
     docListeners.keydown.forEach((f) =>
-      f({ key: k, target: { tagName, type, isContentEditable: false }, preventDefault() { prevented = true; } }));
+      f({ key: k, target: { tagName, type, isContentEditable: false, getAttribute }, preventDefault() { prevented = true; } }));
     return prevented;
   };
   return { key, location, ids, errors };
@@ -85,6 +86,11 @@ const out = {};
   out.after_range_page = t.location.hash;
   t.key(" ", "BUTTON");
   out.after_space_on_button = t.location.hash;
+  // an SVG element with role="slider" (draggable point) keeps the arrows too
+  t.key("ArrowRight", "circle", undefined, "slider");
+  out.after_aria_slider_arrow = t.location.hash;
+  t.key("PageUp", "circle", undefined, "slider");
+  out.after_aria_slider_page = t.location.hash;
 }
 {
   // widget whose onStep callback throws: the player reports it and keeps working

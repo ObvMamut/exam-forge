@@ -195,6 +195,8 @@
       dots.forEach((c, i) => {
         c.setAttribute("cx", X(pts[i][0])); c.setAttribute("cy", Y(pts[i][1]));
         c.setAttribute("aria-label", `Point ${i + 1} : x = ${tickFmt(pts[i][0])}, y = ${tickFmt(pts[i][1])}`);
+        c.setAttribute("aria-valuemin", String(ylo)); c.setAttribute("aria-valuemax", String(yhi));
+        c.setAttribute("aria-valuenow", String(+pts[i][1].toFixed(4)));
         c.setAttribute("aria-valuetext", `x ${tickFmt(pts[i][0])}, y ${tickFmt(pts[i][1])}`);
       });
     }
