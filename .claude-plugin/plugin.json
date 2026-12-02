@@ -1,0 +1,9 @@
+{
+  "name": "exam-forge",
+  "version": "0.1.0",
+  "description": "Forge exams, lectures and videos from course material with the forge CLI.",
+  "author": {
+    "name": "ObvMamut"
+  },
+  "license": "MIT"
+}

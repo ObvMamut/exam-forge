@@ -1,0 +1,16 @@
+{
+  "name": "exam-forge",
+  "owner": {
+    "name": "ObvMamut"
+  },
+  "metadata": {
+    "description": "Marketplace for the exam-forge plugin."
+  },
+  "plugins": [
+    {
+      "name": "exam-forge",
+      "source": "./",
+      "description": "Forge exams, lectures and videos from course material with the forge CLI."
+    }
+  ]
+}
