@@ -1,5 +1,4 @@
 import json
-import os
 import shutil
 from pathlib import Path
 
@@ -104,8 +103,8 @@ def test_cli_history_add_requires_verify_log(tmp_path, capsys):
 
 def test_cli_history_add_refuses_stale_verify_log(tmp_path, capsys):
     exam_dir = verified_exam(tmp_path / "exams" / "x")
-    later = (exam_dir / "verify.log").stat().st_mtime + 10
-    os.utime(exam_dir / "spec.yaml", (later, later))
+    with (exam_dir / "spec.yaml").open("a", encoding="utf-8") as f:
+        f.write("\n# edited after verify\n")
 
     assert main(["history", "add", str(exam_dir)]) == 1
     assert "changed after verify.log" in capsys.readouterr().err

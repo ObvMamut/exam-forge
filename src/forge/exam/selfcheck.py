@@ -6,6 +6,10 @@ It reads ``spec.yaml`` and ``exam.py`` and runs nothing; it reports:
 
 - ``SEED`` in exam.py differs from ``seed`` in spec.yaml, or randomness that does
   not come from ``np.random.default_rng(SEED)``;
+- a source of values that change between runs of ``build()``: the clock (the
+  ``time`` module, ``.now()``, ``.today()``), ``os.urandom``, ``uuid``, ``secrets``,
+  or iterating a set (``for x in set(...)``, ``list({...})``), whose order follows
+  string hashing. ``forge render`` runs ``build()`` again and refuses other values;
 - a ``<< >>`` value without a ``num(d)``, ``int`` or ``tex`` filter;
 - a Question that prints a value but is not ``numeric: true``;
 - a printed value that no check takes as its *target*: alone on one side of a
@@ -39,6 +43,13 @@ _V_NAME = re.compile(r"\bv\.([A-Za-z_]\w*)")
 _SEED_LINE = re.compile(r"^SEED\s*=\s*(-?\d+)\s*(#.*)?$", re.MULTILINE)
 _NP_RANDOM = re.compile(r"np\.random\.(\w+)\s*\(([^)]*)\)")
 _PY_RANDOM = re.compile(r"^\s*(import\s+random\b|from\s+random\s+import\b)")
+_VARYING_MODULES = {"time": "the time module (the clock)", "uuid": "the uuid module", "secrets": "the secrets module"}
+_CLOCK_CALLS = frozenset({"now", "today", "utcnow"})
+# Calls whose result keeps the iteration order of their argument.
+_ORDERED_FROM = frozenset({
+    "list", "tuple", "enumerate", "iter", "zip", "map", "filter", "array", "asarray", "fromiter",
+    "Series", "Index", "DataFrame", "Categorical", "choice", "permutation", "join",
+})
 
 
 def printed(text: str | None) -> set[str]:
@@ -160,6 +171,11 @@ def check_exam_py(exam_dir: Path, seed: int) -> list[str]:
         problems.append("exam.py: no `SEED = <integer>` line at module level")
     elif int(m.group(1)) != seed:
         problems.append(f"exam.py: SEED = {m.group(1)} but spec.yaml seed = {seed}")
+    problems += [
+        f"exam.py line {lineno}: {what}: build() would give other values between runs, "
+        "and forge render runs it again"
+        for lineno, what in _varying(text)
+    ]
     for lineno, line in enumerate(text.splitlines(), start=1):
         code = line.split("#", 1)[0]
         if _PY_RANDOM.search(code):
@@ -171,6 +187,46 @@ def check_exam_py(exam_dir: Path, seed: int) -> list[str]:
                     "np.random.default_rng(SEED)"
                 )
     return problems
+
+
+def _is_set(node: ast.AST) -> bool:
+    if isinstance(node, (ast.Set, ast.SetComp)):
+        return True
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("set", "frozenset")
+
+
+def _call_name(node: ast.Call) -> str | None:
+    func = node.func
+    return func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else None
+
+
+def _varying(text: str) -> list[tuple[int, str]]:
+    """(line, what) for every source in ``text`` of values that change between runs."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []  # forge verify reports it when it imports exam.py
+    found: list[tuple[int, str]] = []
+    set_order = "iterating a set (its order follows string hashing: use sorted(...) or a list)"
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            roots = [a.name.split(".")[0] for a in node.names]
+            found += [(node.lineno, _VARYING_MODULES[r]) for r in roots if r in _VARYING_MODULES]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            root = node.module.split(".")[0]
+            if root in _VARYING_MODULES:
+                found.append((node.lineno, _VARYING_MODULES[root]))
+            elif root == "os" and any(a.name == "urandom" for a in node.names):
+                found.append((node.lineno, "os.urandom"))
+        elif isinstance(node, ast.Attribute) and node.attr == "urandom":
+            found.append((node.lineno, "os.urandom"))
+        elif isinstance(node, ast.Attribute) and node.attr in _CLOCK_CALLS:
+            found.append((node.lineno, f".{node.attr}() (the clock)"))
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)) and _is_set(node.iter):
+            found.append((node.iter.lineno, set_order))
+        elif isinstance(node, ast.Call) and _call_name(node) in _ORDERED_FROM:
+            found += [(arg.lineno, set_order) for arg in node.args if _is_set(arg)]
+    return sorted(set(found))
 
 
 def check_spec(spec: ExamSpec) -> list[str]:

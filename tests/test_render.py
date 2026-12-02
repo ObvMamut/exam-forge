@@ -465,15 +465,66 @@ def test_cli_render_refuses_without_verify_log(exam, course_dir, capsys):
     assert not (exam / "sujet.pdf").exists()
 
 
-def test_cli_render_refuses_stale_verify_log(exam, course_dir, capsys):
+@pytest.mark.parametrize("name", ["spec.yaml", "exam.py"])
+def test_cli_render_refuses_stale_verify_log(exam, course_dir, capsys, name):
     verified(exam, course_dir)
-    log = exam / "verify.log"
-    later = log.stat().st_mtime + 10
-    for name in ("spec.yaml", "exam.py"):  # either edit makes the log stale
-        os.utime(exam / name, (later, later))
-        assert main(["render", str(exam), "--course", str(course_dir)]) == 1
-        assert "run forge verify first" in capsys.readouterr().err
-        os.utime(exam / name, (log.stat().st_mtime - 10,) * 2)
+    with (exam / name).open("a", encoding="utf-8") as f:
+        f.write("\n# edited after verify\n")
+    assert main(["render", str(exam), "--course", str(course_dir)]) == 1
+    err = capsys.readouterr().err
+    assert f"{name} changed after verify.log" in err and "run forge verify first" in err
+
+
+def test_cli_render_ignores_a_touch_without_an_edit(exam, course_dir, monkeypatch):
+    """The log is bound to the sources' content, not to their mtimes."""
+    verified(exam, course_dir)
+    later = (exam / "verify.log").stat().st_mtime + 10
+    os.utime(exam / "spec.yaml", (later, later))
+    monkeypatch.setattr(render_mod, "render_exam", lambda *a, **k: exam / "x.pdf")
+    monkeypatch.setattr(render_mod, "sujet_page_count", lambda d: 1)
+    assert main(["render", str(exam), "--course", str(course_dir)]) == 0
+
+
+def test_cli_render_refuses_values_other_than_verified(exam, course_dir, monkeypatch, capsys):
+    """render typesets a second build(): it must give exactly the values verify checked."""
+    verified(exam, course_dir)
+    real = render_mod.run_build
+
+    def shifted(d):
+        v = real(d)
+        return {**v, "moyenne": v["moyenne"] + 1e-12}
+
+    monkeypatch.setattr(render_mod, "run_build", shifted)
+    assert main(["render", str(exam), "--course", str(course_dir)]) == 1
+    err = capsys.readouterr().err
+    assert "build() is not deterministic" in err and "moyenne" in err
+    assert not (exam / "sujet.pdf").exists()
+
+
+@pytest.mark.parametrize("name", ["course.yaml", "blueprint.json"])
+def test_cli_render_refuses_course_changed_after_verify(exam, course_dir, capsys, name):
+    verified(exam, course_dir)
+    with (course_dir / name).open("a", encoding="utf-8") as f:
+        f.write("\n")
+    assert main(["render", str(exam), "--course", str(course_dir)]) == 1
+    err = capsys.readouterr().err
+    assert f"{name} changed after verify.log" in err and "run forge verify first" in err
+
+
+def test_cli_render_refuses_another_course(exam, course_dir, tmp_path, capsys):
+    verified(exam, course_dir)
+    other = tmp_path / "other-course"
+    shutil.copytree(course_dir, other)
+    assert main(["render", str(exam), "--course", str(other)]) == 1
+    err = capsys.readouterr().err
+    assert "verified against" in err and str(course_dir.resolve()) in err
+
+
+def test_cli_render_refuses_a_hand_written_verify_log(exam, course_dir, capsys):
+    (exam / "verify.log").write_text("OK: 0 errors, 0 warnings\n", encoding="utf-8")
+    assert main(["render", str(exam), "--course", str(course_dir)]) == 1
+    err = capsys.readouterr().err
+    assert "verify.state" in err and "run forge verify first" in err
 
 
 def test_cli_render_refuses_failing_verify_log(exam, course_dir, capsys):

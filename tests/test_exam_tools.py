@@ -112,6 +112,37 @@ def test_selfcheck_unseeded_randomness(exam):
     assert any(p.startswith("exam.py line") and "np.random.seed" in p for p in out), out
 
 
+@pytest.mark.parametrize(
+    ("code", "word"),
+    [
+        ("import time\n    t0 = time.time()", "clock"),
+        ("from datetime import datetime\n    t0 = datetime.now()", "clock"),
+        ("import os\n    t0 = os.urandom(4)", "os.urandom"),
+        ("import uuid\n    t0 = uuid.uuid4()", "uuid"),
+        ("t0 = [x for x in set(duree.tolist())]", "set"),
+        ("t0 = list({'bus', 'vélo'})", "set"),
+        ("for t0 in {1, 2}:\n        pass", "set"),
+    ],
+    ids=["time", "datetime-now", "urandom", "uuid", "set-call", "set-literal", "for-set"],
+)
+def test_selfcheck_flags_nondeterminism(exam, code, word):
+    """build() runs again at render: anything that changes between runs is refused."""
+    path = exam / "exam.py"
+    text = path.read_text(encoding="utf-8").replace("    n = len(duree)", f"    {code}\n    n = len(duree)")
+    path.write_text(text, encoding="utf-8")
+    out = [p for p in selfcheck(exam) if p.startswith("exam.py line")]
+    assert len(out) == 1 and word in out[0] and "between runs" in out[0], out
+
+
+def test_selfcheck_allows_sorted_sets_and_membership(exam):
+    path = exam / "exam.py"
+    text = path.read_text(encoding="utf-8").replace(
+        "    n = len(duree)", "    modes = sorted(set(['bus', 'vélo']))\n    ok = 'bus' in {'bus'}\n    n = len(duree)"
+    )
+    path.write_text(text, encoding="utf-8")
+    assert selfcheck(exam) == []
+
+
 def test_selfcheck_expect_must_not_use_the_code(exam):
     def change(spec):
         item(spec, 0, 2)["checks"][0]["expect"] = "centrer(duree)"

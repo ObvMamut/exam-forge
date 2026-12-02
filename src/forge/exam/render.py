@@ -5,6 +5,10 @@ The exam directory holds ``exam.py`` and ``spec.yaml`` (see ``forge verify``).
 ``templates/exam.tex.j2`` and runs ``latexmk`` in ``exam_dir/build/``; the PDF is
 copied to ``exam_dir/<which>.pdf``.
 
+``forge render`` (the CLI) first checks that the last ``forge verify`` passed on these
+very sources and course (``check_verified``), then builds once and refuses values that
+differ from the ones verify checked.
+
 Spec text is LaTeX already and is rendered as is. Plain strings (course header,
 labels, the ``tex`` filter on data values) are escaped.
 """
@@ -25,7 +29,16 @@ import jinja2
 from forge.course import exam_labels
 from forge.exam.spec import Code, ExamSpec, Figure, Question, Text, item_numbers, load_spec
 from forge.exam.textfmt import make_env, tex
-from forge.exam.verify import LOG_NAME, BuildError, run_build
+from forge.exam.verify import (
+    EXAM_FILES,
+    LOG_NAME,
+    STATE_NAME,
+    BuildError,
+    changed_values,
+    load_state,
+    run_build,
+    source_hashes,
+)
 
 if TYPE_CHECKING:
     from forge.course import Course
@@ -190,8 +203,14 @@ def build_tex(
     )
 
 
-def check_verified(exam_dir: Path) -> None:
-    """Raise ``RenderError`` unless ``verify.log`` is clean and newer than the sources."""
+def check_verified(exam_dir: Path, course_dir: Path | None = None) -> dict[str, Any]:
+    """The state of the last verify; ``RenderError`` unless it is OK and still holds.
+
+    ``verify.log`` must report OK, and ``verify.state`` (written only by an OK verify)
+    must exist. Every source verify read (exam.py, spec.yaml, then course.yaml and
+    blueprint.json of the course it checked) must hash as it did then, and
+    ``course_dir``, when given, must be that course.
+    """
     exam_dir = Path(exam_dir)
     log = exam_dir / LOG_NAME
     if not log.is_file():
@@ -199,10 +218,27 @@ def check_verified(exam_dir: Path) -> None:
     lines = log.read_text(encoding="utf-8").splitlines()
     if not (lines and lines[0].startswith("OK:")):
         raise RenderError(f"{log} reports errors: fix them and run forge verify first")
-    for name in ("exam.py", "spec.yaml"):
-        src = exam_dir / name
-        if src.is_file() and src.stat().st_mtime > log.stat().st_mtime:
+    try:
+        state = load_state(exam_dir)
+    except FileNotFoundError:
+        raise RenderError(
+            f"{exam_dir / STATE_NAME} not found: {LOG_NAME} was not written by an OK "
+            "forge verify; run forge verify first"
+        ) from None
+    except ValueError as exc:
+        raise RenderError(f"{exc}: run forge verify first") from None
+    checked = Path(state["course_dir"])
+    if course_dir is not None and Path(course_dir).resolve() != checked:
+        raise RenderError(
+            f"{exam_dir} was verified against the course {checked}, not {Path(course_dir).resolve()}: "
+            "run forge verify with this --course first"
+        )
+    now = source_hashes(exam_dir, checked)
+    for name, digest in state["hashes"].items():
+        if now.get(name) != digest:
+            src = (exam_dir if name in EXAM_FILES else checked) / name
             raise RenderError(f"{src} changed after {LOG_NAME}: run forge verify first")
+    return state
 
 
 def render_exam(
@@ -291,9 +327,16 @@ def _cmd_render(args: argparse.Namespace) -> int:
         print(f"error: {exam_dir} is not a directory", file=sys.stderr)
         return 1
     try:
-        check_verified(exam_dir)
+        state = check_verified(exam_dir, Path(args.course))
         course = load_course(Path(args.course))
         values = run_build(exam_dir)  # one build, shared by both PDFs
+        changed = changed_values(state, values)
+        if changed:
+            raise RenderError(
+                "build() is not deterministic: render got other values than verify for "
+                f"{', '.join(changed)}. Draw all randomness from np.random.default_rng(SEED), "
+                "read no clock, never iterate a set; then run forge verify again"
+            )
         print(render_exam(exam_dir, course, "sujet", values=values))
         pages = sujet_page_count(exam_dir)  # the corrigé states the sujet's count
         print(render_exam(exam_dir, course, "corrige", values=values, sujet_pages=pages))

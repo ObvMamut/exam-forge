@@ -19,6 +19,7 @@ import argparse
 import builtins
 import cmath
 import copy
+import hashlib
 import importlib.machinery
 import importlib.util
 import math
@@ -44,6 +45,10 @@ if TYPE_CHECKING:
 
 BUILD_TIMEOUT = 120.0  # seconds, for importing exam.py and running build()
 LOG_NAME = "verify.log"
+STATE_NAME = "verify.state"  # what an OK verify checked: source hashes, course dir, values
+EXAM_FILES = ("exam.py", "spec.yaml")
+COURSE_FILES = ("course.yaml", "blueprint.json")
+_STATE_VERSION = 1
 RESERVED = ("np", "pd", "plt", "v")
 _DECIMAL = re.compile(r"\d+[.,]\d+")
 # Printed values and comments; ``<% %>`` statements are scanned (``<% set m = 21.63 %>``).
@@ -89,9 +94,13 @@ def verify_exam(exam_dir: Path, course: Course) -> VerifyReport:
     check code could save over them), the expected values, the checks, then the
     texts, on a copy. ``_run_checks`` states what that order leaves open.
     Always writes ``exam_dir/verify.log``; ``ok`` is false if there is any error.
+    When ``ok``, also writes ``exam_dir/verify.state`` (see ``write_state``):
+    ``forge render`` typesets only what this run checked.
     """
     exam_dir = Path(exam_dir).resolve()
-    (exam_dir / LOG_NAME).unlink(missing_ok=True)  # a crash must not leave a stale OK behind
+    for name in (LOG_NAME, STATE_NAME):  # a crash must not leave a stale OK behind
+        (exam_dir / name).unlink(missing_ok=True)
+    hashes = source_hashes(exam_dir, course.dir)  # before anything is read
     errors: list[str] = []
     warnings: list[str] = []
     try:
@@ -133,6 +142,8 @@ def verify_exam(exam_dir: Path, course: Course) -> VerifyReport:
             errors += _check_texts(spec, _copy_or_self(v))
 
     report = VerifyReport(ok=not errors, errors=errors, warnings=warnings, values=values)
+    if report.ok and v is not None:
+        write_state(exam_dir, hashes, course.dir, v)
     write_log(exam_dir, report)
     return report
 
@@ -141,6 +152,91 @@ def write_log(exam_dir: Path, report: VerifyReport) -> Path:
     path = Path(exam_dir) / LOG_NAME
     path.write_text(report.text(), encoding="utf-8")
     return path
+
+
+# --- the state an OK verify leaves for render -------------------------------------
+
+
+def _sha256(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except FileNotFoundError:
+        return None
+
+
+def source_hashes(exam_dir: Path, course_dir: Path) -> dict[str, str | None]:
+    """sha256 of every file verify reads (``None`` for a missing one), by file name."""
+    exam_dir, course_dir = Path(exam_dir), Path(course_dir)
+    files = [exam_dir / n for n in EXAM_FILES] + [course_dir / n for n in COURSE_FILES]
+    return {path.name: _sha256(path) for path in files}
+
+
+def write_state(exam_dir: Path, hashes: dict[str, str | None], course_dir: Path, v: dict[str, Any]) -> Path:
+    """Save what verify checked: the source hashes, the course dir and the values.
+
+    Each value is kept as the pickle that ``_freeze`` round-trips. A value that
+    cannot be pickled (a function or class defined in exam.py, say) keeps only its
+    type name, so render can compare nothing more than that.
+    """
+    values: dict[str, bytes | None] = {}
+    for name, value in v.items():
+        try:
+            values[name] = _pickled(value)
+        except Exception:  # recorded: only its type is compared at render
+            values[name] = None
+    state = {
+        "version": _STATE_VERSION,
+        "course_dir": str(Path(course_dir).resolve()),
+        "hashes": hashes,
+        "values": values,
+        "types": {name: type(value).__qualname__ for name, value in v.items()},
+    }
+    path = Path(exam_dir) / STATE_NAME
+    path.write_bytes(_pickled(state))
+    return path
+
+
+def load_state(exam_dir: Path) -> dict[str, Any]:
+    """The state of the last OK verify; FileNotFoundError or ValueError if there is none."""
+    path = Path(exam_dir) / STATE_NAME
+    try:
+        state = pickle.loads(path.read_bytes())
+    except FileNotFoundError:
+        raise
+    except Exception as exc:  # reported by the caller: an unreadable state verifies nothing
+        raise ValueError(f"{path} is unreadable ({type(exc).__name__})") from None
+    if not (isinstance(state, dict) and state.get("version") == _STATE_VERSION):
+        raise ValueError(f"{path} is not a verify state of this forge version")
+    return state
+
+
+def changed_values(state: dict[str, Any], v: dict[str, Any]) -> list[str]:
+    """Names whose value in ``v`` is not exactly the value verify checked (``state``).
+
+    Equal pickles are equal values. Otherwise ``compare.close`` decides with no
+    tolerance (a set pickles in hash order, yet compares equal). A value that verify
+    could not pickle is compared by its type name only.
+    """
+    from forge.exam.compare import close  # numpy and pandas: not at CLI startup
+
+    saved: dict[str, bytes | None] = state["values"]
+    changed = [name for name in saved if name not in v]
+    for name, value in v.items():
+        if name not in saved:
+            changed.append(name)
+            continue
+        blob = saved[name]
+        if blob is None:
+            if type(value).__qualname__ != state["types"].get(name):
+                changed.append(name)
+            continue
+        try:
+            same = _pickled(value) == blob or close(value, pickle.loads(blob), rel=0, abs=0)
+        except Exception:  # an unpicklable or uncomparable value is not the one verified
+            same = False
+        if not same:
+            changed.append(name)
+    return changed
 
 
 # --- running exam.py ------------------------------------------------------------
@@ -447,9 +543,13 @@ def _expected_values(
     return expected
 
 
+def _pickled(value: Any) -> bytes:
+    return pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL)
+
+
 def _freeze(value: Any) -> Any:
     """An independent copy by pickle round trip; only importable types survive it."""
-    return pickle.loads(pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL))
+    return pickle.loads(_pickled(value))
 
 
 def _snapshot_value(value: Any, label: str, k: int) -> tuple[Any, str | None]:

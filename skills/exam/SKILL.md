@@ -38,7 +38,7 @@ exams/                           # in the current directory
   history.json                   # forge history add
   <YYYY-MM-DD>_<kind>_d<N>[_k]/
     exam.py  spec.yaml           # you write these
-    figures/  verify.log  build/  sujet.pdf  corrige.pdf   # forge writes these
+    figures/  verify.log  verify.state  build/  sujet.pdf  corrige.pdf   # forge writes these
 ```
 
 ## Hard rules
@@ -58,8 +58,8 @@ exams/                           # in the current directory
 5. **No exam leaves unverified.** Render only after `forge verify` prints `OK` with no
    warning left, except one for a constant the statement itself sets (5c). Any edit
    afterwards means verify again: `forge render` and `forge history add` refuse a failing
-   or stale `verify.log`. There is no way around the gate: never write `verify.log`
-   yourself.
+   or stale `verify.log`. There is no way around the gate: render also needs the
+   `verify.state` that only an OK verify writes, so never write either file yourself.
 6. **Write only inside the new exam directory**, plus `exams/history.json` through
    `forge history add`. Never modify the course pack.
 7. **Never quote personal data** (names, student numbers, e-mails) from lab docs: student
@@ -184,8 +184,10 @@ Start from the shape of the worked example (see Example at the end).
 - `SEED = <seed>` at module level, equal to `seed` in `spec.yaml`.
 - `build(out: Path) -> dict` generates the data, writes the figures and returns the values
   `v`. Draw everything from one `rng = np.random.default_rng(SEED)`. No `np.random.seed`,
-  no `np.random.rand`, no `random` module, no clock, no files: `forge verify` and
-  `forge render` each call `build()`, and both calls must give the same values.
+  no `np.random.rand`, no `random` module, no clock, no `uuid`, no files, and never
+  iterate a set (`for x in set(...)`, `list({...})`): its order changes from run to run.
+  `forge verify` and `forge render` each call `build()`, and render refuses values that
+  differ from the ones verify checked.
 - Installed: NumPy, pandas, matplotlib and the standard library. No SciPy, no
   scikit-learn: fit with NumPy (`np.polyfit` or the normal equations, a few Newton steps
   for a logistic regression, `np.argmax` on a fine grid for a maximum likelihood).
@@ -429,8 +431,11 @@ itself sets (5c).
 forge render <exam_dir> --course <course>
 ```
 
-XeLaTeX compiles both PDFs (up to a minute). It refuses unless `verify.log` is clean and
-newer than `exam.py` and `spec.yaml`: verify again (hard rule 5). On a
+XeLaTeX compiles both PDFs (up to a minute). It refuses unless the last `forge verify`
+passed on these very `exam.py` and `spec.yaml` and this course (`course.yaml`,
+`blueprint.json`, the same `--course`): verify again (hard rule 5). It also refuses when
+`build()` gives other values than at verify: remove the source of change (5a), then
+verify again. On a
 LaTeX error it prints the end of the log: fix the text (an unescaped `_ % & #`, an
 unbalanced `$` or brace), then verify, then render.
 
@@ -460,8 +465,8 @@ After any fix: verify, render, read the changed pages again.
 forge history add <exam_dir>
 ```
 
-It refuses an exam whose `verify.log` is missing, failing or older than `exam.py` or
-`spec.yaml`, so record after the last verify. It appends the exam to `history.json` next
+It refuses an exam whose `verify.log` is missing or failing, or whose sources changed
+since, so record after the last verify. It appends the exam to `history.json` next
 to the exam directory (re-adding a directory replaces its entry).
 
 ### 10. Report

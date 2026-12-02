@@ -43,7 +43,9 @@ a simulation against a closed form, pandas against NumPy. `forge verify` runs ev
 and enforces the rules mechanically: every printed value is the target of a check, no
 check compares a value with itself, every code answer is checked on the exam data and on
 a hand-made edge case, and all randomness comes from one seed. `forge render` refuses an
-exam until `forge verify` passes, and has no option to skip that.
+exam until `forge verify` passes, and has no option to skip that. It typesets only what
+verify checked: it refuses if `exam.py`, `spec.yaml` or the course changed since, and if
+the exam's code gives other values the second time it runs.
 
 This catches wrong arithmetic, mistyped numbers and broken reference code. It does not
 prove that the exam is good. Whether a question is clear, fair, at the right level and
@@ -157,7 +159,7 @@ The skills call these commands. You can also run them yourself.
 | `forge exam stats <kind>` | the real papers of that kind: structure, written/code mix, themes, pattern frequencies |
 | `forge exam selfcheck <exam>` | static checks of an exam's `spec.yaml` and `exam.py`, before verify |
 | `forge verify <exam>` | run every check, write `verify.log`, exit 1 on errors |
-| `forge render <exam>` | compile `sujet.pdf` and `corrige.pdf`; refuses a missing, failing or stale `verify.log` |
+| `forge render <exam>` | compile `sujet.pdf` and `corrige.pdf`; refuses an exam unless the last `forge verify` passed on the same sources, course and values |
 | `forge history add <exam>`, `forge history recent` | record generated exams, list the recent ones |
 | `forge run <skill> [args]` | run a skill headless with `claude -p` |
 | `forge lecture build <dir>` | build `index.html` from `lecture.json` |
