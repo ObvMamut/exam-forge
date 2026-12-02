@@ -145,7 +145,7 @@ def tts(project: Path) -> int:
     spec = load_spec(project)
     onnx, config = voice_paths(spec.voice)
     if not (onnx.exists() and config.exists()):
-        print(f"voice {spec.voice} not found: run `forge setup-video`", file=sys.stderr)
+        print(f"voice {spec.voice} not found: run `forge setup-video --voice {spec.voice}`", file=sys.stderr)
         return 1
     from piper import PiperVoice, SynthesisConfig
 

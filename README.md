@@ -85,10 +85,11 @@ uv tool install --force 'exam-forge[video] @ git+https://github.com/ObvMamut/exa
 forge setup-video        # checks ffmpeg, LaTeX, dvisvgm, manim, piper; downloads the voice
 ```
 
-The default voice is French (`fr_FR-siwis-medium`). For another language, pick a
-[piper voice](https://huggingface.co/rhasspy/piper-voices), run
-`forge setup-video --voice en_US-lessac-medium`, and set `voice: en_US-lessac-medium` in
-the video's `video.yaml`.
+`/exam-forge:video` picks the voice from the course's language: `fr_FR-siwis-medium` for
+French, `en_US-lessac-medium` for English, and a medium
+[piper voice](https://huggingface.co/rhasspy/piper-voices) of the language otherwise. It
+runs `forge setup-video --voice <voice>` and writes `voice:` into the video's
+`video.yaml`. `forge setup-video` alone fetches the French voice.
 
 ## Try it on the toy course
 

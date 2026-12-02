@@ -34,10 +34,18 @@ another directory. Output: `videos/NN-slug/` in the current directory.
   correction is itself wrong (its pattern's `pitfalls` flag it), teach the right version.
 - **No report before every keyframe has been viewed** (step 6).
 
-## 0. Toolchain
+## 0. Toolchain and voice
+
+The narrator speaks the course's language. Pick the voice from `course.yaml` `language`:
+
+| `language` | voice |
+|---|---|
+| `fr` | `fr_FR-siwis-medium` |
+| `en` | `en_US-lessac-medium` |
+| any other | a `medium` voice of that language from the piper voice list (`voices.json` of `rhasspy/piper-voices` on Hugging Face), named `<locale>-<name>-medium`, e.g. `de_DE-thorsten-medium` |
 
 ```bash
-forge setup-video        # must exit 0; it downloads the voice once
+forge setup-video --voice <voice>   # must exit 0; it downloads the voice once
 ```
 
 If a tool is missing, stop and tell the user the command it prints (some need root).
@@ -80,6 +88,7 @@ list of scenes (one idea each) before writing any narration.
 
 ```yaml
 title: <topic title>
+voice: <voice>         # the voice of step 0, from course.yaml language
 quality: m             # 720p; h = 1080p
 length_scale: 1.25     # speaking pace: > 1 is slower (1.0 = the voice's default)
 scenes:

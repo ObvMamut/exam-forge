@@ -145,6 +145,16 @@ def test_voice_url():
     )
 
 
+def test_tts_names_the_voice_to_fetch(monkeypatch, tmp_path, capsys):
+    """A missing voice tells the exact setup command, voice included."""
+    from forge.video import pipeline
+
+    monkeypatch.setattr(pipeline, "voice_paths", lambda name: (tmp_path / "v.onnx", tmp_path / "v.onnx.json"))
+    (tmp_path / "video.yaml").write_text("title: T\nvoice: en_US-lessac-medium\nscenes: []\n", encoding="utf-8")
+    assert pipeline.tts(tmp_path) == 1
+    assert "run `forge setup-video --voice en_US-lessac-medium`" in capsys.readouterr().err
+
+
 def test_setup_video_reports_missing_dvisvgm(monkeypatch, tmp_path, capsys):
     from forge.video import setup
 
