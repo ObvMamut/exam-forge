@@ -19,6 +19,8 @@ COMMAND_MODULES: tuple[str, ...] = (
     "forge.sources.pdfsplit",
     "forge.sources.notebooks",
     "forge.blueprint",
+    "forge.video.pipeline",
+    "forge.video.setup",
 )
 
 

@@ -1,0 +1,84 @@
+"""``forge setup-video``: check the toolchain and fetch the piper voice."""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+import shutil
+import sys
+import urllib.request
+from pathlib import Path
+
+DEFAULT_VOICE = "fr_FR-siwis-medium"
+_HF_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
+_TOOLS = ("ffmpeg", "latex", "dvisvgm")
+
+
+def voice_dir() -> Path:
+    return Path.home() / ".cache" / "exam-forge" / "voices"
+
+
+def voice_paths(voice: str) -> tuple[Path, Path]:
+    """Local ``(.onnx, .onnx.json)`` paths for a piper voice name."""
+    d = voice_dir()
+    return d / f"{voice}.onnx", d / f"{voice}.onnx.json"
+
+
+def voice_url(voice: str, suffix: str) -> str:
+    """URL in ``rhasspy/piper-voices`` for e.g. ``fr_FR-siwis-medium``."""
+    try:
+        locale, name, quality = voice.split("-")
+    except ValueError:
+        raise ValueError(f"unexpected voice name: {voice!r}") from None
+    lang = locale.split("_")[0]
+    return f"{_HF_BASE}/{lang}/{locale}/{name}/{quality}/{voice}{suffix}"
+
+
+def _download(url: str, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".part")
+    with urllib.request.urlopen(url, timeout=60) as resp, tmp.open("wb") as out:
+        shutil.copyfileobj(resp, out)
+    tmp.replace(dest)
+
+
+def setup_video(voice: str = DEFAULT_VOICE) -> int:
+    missing = False
+    for tool in _TOOLS:
+        if shutil.which(tool):
+            print(f"ok       {tool}")
+            continue
+        missing = True
+        print(f"MISSING  {tool}")
+        if tool == "dvisvgm":
+            print("         sudo xbps-install -S dvisvgm")
+    for mod in ("manim", "piper"):
+        try:
+            importlib.import_module(mod)
+            print(f"ok       python module {mod}")
+        except ImportError as exc:
+            missing = True
+            print(f"MISSING  python module {mod} ({exc})")
+            print("         uv sync --extra video")
+    for path, suffix in zip(voice_paths(voice), (".onnx", ".onnx.json")):
+        if path.exists():
+            print(f"ok       {path}")
+            continue
+        url = voice_url(voice, suffix)
+        print(f"fetching {url}")
+        try:
+            _download(url, path)
+        except OSError as exc:
+            missing = True
+            print(f"MISSING  {path} ({exc})", file=sys.stderr)
+        else:
+            print(f"ok       {path}")
+    return 1 if missing else 0
+
+
+def register(sub: argparse._SubParsersAction) -> None:
+    p = sub.add_parser(
+        "setup-video", help="check the video toolchain and download the piper voice"
+    )
+    p.add_argument("--voice", default=DEFAULT_VOICE)
+    p.set_defaults(func=lambda a: setup_video(a.voice))
