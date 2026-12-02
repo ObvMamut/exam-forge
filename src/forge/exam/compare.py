@@ -1,0 +1,88 @@
+"""Tolerant equality for ``forge verify`` checks.
+
+``close`` is strict wherever a lenient answer could hide a wrong correction:
+nan and infinities never match, shapes must agree (no broadcasting), a bool
+only matches a bool, and a string only matches an equal string.
+"""
+
+from __future__ import annotations
+
+import cmath
+import math
+from numbers import Number
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+_NUMERIC_KINDS = "iufc"  # signed, unsigned, float, complex
+
+
+def close(a: Any, b: Any, rel: float, abs: float) -> bool:
+    """True if ``a`` matches ``b`` within ``rel`` and ``abs``, as ``math.isclose``.
+
+    Numbers, numpy arrays and pandas Series/DataFrames (via ``.to_numpy()``,
+    ignoring the index) compare numerically; lists and tuples elementwise;
+    bools and strings exactly; anything else with ``==``.
+    """
+    if not (rel >= 0 and abs >= 0):
+        raise ValueError(f"tolerances must be non-negative, got rel={rel}, abs={abs}")
+    return _close(_plain(a), _plain(b), rel, abs)
+
+
+def _plain(x: Any) -> Any:
+    if isinstance(x, (pd.Series, pd.DataFrame, pd.Index)):
+        x = x.to_numpy()
+    if isinstance(x, np.ndarray) and x.ndim == 0:
+        x = x[()]
+    return x
+
+
+def _close(a: Any, b: Any, rel: float, atol: float) -> bool:
+    if isinstance(a, np.ndarray) and isinstance(b, np.ndarray):
+        return _close_arrays(a, b, rel, atol)
+    if _is_sequence(a) or _is_sequence(b):
+        if not (_is_sequence(a) and _is_sequence(b)) or len(a) != len(b):
+            return False
+        return all(_close(_plain(x), _plain(y), rel, atol) for x, y in zip(a, b))
+    if isinstance(a, (bool, np.bool_)) or isinstance(b, (bool, np.bool_)):
+        return isinstance(a, (bool, np.bool_)) and isinstance(b, (bool, np.bool_)) and bool(a) == bool(b)
+    if isinstance(a, str) or isinstance(b, str):
+        return isinstance(a, str) and isinstance(b, str) and a == b
+    if isinstance(a, Number) and isinstance(b, Number):
+        return _close_numbers(a, b, rel, atol)
+    result = a == b
+    return isinstance(result, (bool, np.bool_)) and bool(result)
+
+
+def _is_sequence(x: Any) -> bool:
+    return isinstance(x, (list, tuple, np.ndarray))
+
+
+def _close_numbers(a: Number, b: Number, rel: float, atol: float) -> bool:
+    x, y = complex(a), complex(b)  # type: ignore[arg-type]
+    if not (cmath.isfinite(x) and cmath.isfinite(y)):
+        return False
+    if x.imag == 0 and y.imag == 0:
+        return math.isclose(x.real, y.real, rel_tol=rel, abs_tol=atol)
+    return cmath.isclose(x, y, rel_tol=rel, abs_tol=atol)
+
+
+def _close_arrays(a: np.ndarray, b: np.ndarray, rel: float, atol: float) -> bool:
+    if a.shape != b.shape:
+        return False
+    ka, kb = a.dtype.kind, b.dtype.kind
+    if ka in _NUMERIC_KINDS and kb in _NUMERIC_KINDS:
+        dtype = np.complex128 if "c" in (ka, kb) else np.float64  # no unsigned wrap-around
+        x, y = a.astype(dtype), b.astype(dtype)
+        if not (np.isfinite(x).all() and np.isfinite(y).all()):
+            return False
+        # math.isclose, elementwise: |x - y| <= max(rel * max(|x|, |y|), abs).
+        tol = np.maximum(rel * np.maximum(np.abs(x), np.abs(y)), atol)
+        return bool((np.abs(x - y) <= tol).all())
+    exact = "bmM"  # bool, timedelta, datetime
+    if ka == kb and ka in exact:
+        return bool(np.array_equal(a, b))
+    if "O" not in (ka, kb) and (ka in exact or kb in exact):
+        return False  # e.g. bool against int
+    return all(_close(x, y, rel, atol) for x, y in zip(a.ravel().tolist(), b.ravel().tolist()))

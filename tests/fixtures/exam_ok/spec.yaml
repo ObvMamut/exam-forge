@@ -1,0 +1,83 @@
+# Fictional exam for the fictional TEST101 course (fixture for forge verify and render).
+course: TEST101
+kind: final
+difficulty: 3
+seed: 7
+context_summary: Durées de trajet domicile-université de 40 étudiants fictifs.
+exercises:
+  - title: Durées de trajet
+    points: 10
+    intro: >-
+      On a relevé la durée (en minutes) du trajet domicile-université de
+      << v.n >> étudiants. Les durées sont dans le tableau \texttt{duree} et
+      dans la colonne \texttt{duree} du DataFrame \texttt{df}.
+    body:
+      - kind: figure
+        path: figures/fig1.pdf
+        caption: Histogramme des durées de trajet.
+        width: 0.7
+      - kind: question
+        points: 1
+        pattern: mean-variance
+        numeric: true
+        prompt: Calculer la moyenne et l'écart-type corrigé des durées.
+        solution: >-
+          $\bar{x} = << v.moyenne | num(2) >>$ min et
+          $s = << v.ecart_type | num(2) >>$ min, en divisant par
+          $n - 1 = << v.n - 1 >>$.
+        checks:
+          - expr: duree.sum() / n
+            expect: moyenne
+          - expr: np.sqrt(((duree - duree.mean()) ** 2).sum() / (n - 1))
+            expect: ecart_type
+        ref: TEST101 ch1
+        trap: Diviser par $n$ au lieu de $n - 1$.
+        space: S
+      - kind: code
+        points: 9
+        pattern: histogram-code
+        prompt: >-
+          Écrire une fonction \texttt{centrer(x)} qui renvoie les écarts à la
+          moyenne de \texttt{x}, puis tracer l'histogramme de
+          \texttt{centrer(duree)} avec des étiquettes d'axes.
+        solution: >-
+          On soustrait la moyenne $<< v.moyenne | num(2) >>$ à chaque durée ;
+          la série centrée a une moyenne nulle.
+        code: |
+          def centrer(x):
+              return x - np.mean(x)
+
+          plt.hist(centrer(duree), bins=8)
+          plt.xlabel("écart à la moyenne (min)")
+          plt.ylabel("effectif")
+        checks:
+          - expr: centrer(duree)
+            expect: duree - moyenne
+          - expr: centrer(df["duree"])
+            expect: df["duree"] - df["duree"].mean()
+        ref: TEST101 ch1
+        trap: Oublier les étiquettes d'axes.
+        space: L
+  - title: Estimation
+    points: 10
+    intro: On suppose les durées indépendantes et de même loi.
+    body:
+      - kind: text
+        body: >-
+          On utilise le quantile $z = << v.z | num(2) >>$ de la loi normale
+          centrée réduite.
+      - kind: question
+        points: 10
+        pattern: confidence-interval
+        prompt: >-
+          Donner un intervalle de confiance à 95 \% pour la durée moyenne. Peut-on
+          affirmer que la durée moyenne dépasse 20 minutes ?
+        solution: >-
+          $I = [<< v.ic_bas | num(2) >> \,;\, << v.ic_haut | num(2) >>]$. La valeur
+          20 n'appartient pas à $I$ et lui est inférieure : au niveau 95 \%, la
+          durée moyenne dépasse 20 minutes.
+        checks:
+          - expr: duree.mean() - z * duree.std(ddof=1) / np.sqrt(n) > 20
+            expect: "True"
+        ref: TEST101 ch2
+        space: M

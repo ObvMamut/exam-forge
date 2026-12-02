@@ -1,0 +1,292 @@
+import os
+import shutil
+import time
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+import yaml
+
+from forge.cli import main
+from forge.course import load_course
+from forge.exam import verify
+from forge.exam.compare import close
+from forge.exam.verify import verify_exam
+
+FIXTURES = Path(__file__).parent / "fixtures"
+COURSE = FIXTURES / "course_min"
+
+
+@pytest.fixture
+def course():
+    return load_course(COURSE)
+
+
+@pytest.fixture
+def exam(tmp_path: Path) -> Path:
+    dest = tmp_path / "exam"
+    shutil.copytree(FIXTURES / "exam_ok", dest)
+    return dest
+
+
+def edit_spec(exam_dir: Path, change) -> None:
+    path = exam_dir / "spec.yaml"
+    spec = yaml.safe_load(path.read_text(encoding="utf-8"))
+    change(spec)
+    path.write_text(yaml.safe_dump(spec, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+
+def body(spec, ex: int, pos: int):
+    return spec["exercises"][ex]["body"][pos]
+
+
+def test_ok_exam_passes(exam, course):
+    report = verify_exam(exam, course)
+    assert report.errors == []
+    assert report.warnings == []
+    assert report.ok
+    assert (exam / "figures" / "fig1.pdf").exists()
+    log = (exam / "verify.log").read_text(encoding="utf-8")
+    assert log.startswith("OK")
+    assert report.values["n"] == "40"
+    assert report.values["moyenne"].startswith("21.627")
+
+
+def test_wrong_numeric_answer_fails(exam, course):
+    def change(spec):
+        check = body(spec, 0, 1)["checks"][0]
+        check["expect"] = f"({check['expect']}) + 1"
+
+    edit_spec(exam, change)
+    report = verify_exam(exam, course)
+    assert not report.ok
+    assert any(e.startswith("Question 1.1:") and "expected" in e for e in report.errors)
+    assert "FAIL" in (exam / "verify.log").read_text(encoding="utf-8")
+
+
+def test_wrong_reference_code_fails(exam, course):
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = item["code"].replace("np.mean", "np.median")
+
+    edit_spec(exam, change)
+    report = verify_exam(exam, course)
+    assert not report.ok
+    errors = [e for e in report.errors if e.startswith("Code 1.2:")]
+    assert len(errors) == 2  # both checks catch it
+    assert "centrer(duree) = " in errors[0]
+
+
+def test_points_mismatch_fails(exam, course):
+    edit_spec(exam, lambda spec: body(spec, 0, 1).update(points=2))
+    report = verify_exam(exam, course)
+    assert not report.ok
+    assert any("Exercise 1" in e and "11" in e and "10" in e for e in report.errors)
+
+
+def test_total_points_mismatch_fails(exam, course):
+    def change(spec):
+        spec["exercises"][1]["points"] = 11
+        body(spec, 1, 1)["points"] = 11
+
+    edit_spec(exam, change)
+    report = verify_exam(exam, course)
+    assert not report.ok
+    assert len(report.errors) == 1
+    assert "21" in report.errors[0] and "20" in report.errors[0]
+
+
+def test_unknown_placeholder_fails(exam, course):
+    edit_spec(exam, lambda spec: body(spec, 0, 1).update(prompt="Calculer << v.nope >>."))
+    report = verify_exam(exam, course)
+    assert not report.ok
+    assert any(e.startswith("Question 1.1") and "nope" in e for e in report.errors)
+
+
+def test_unknown_pattern_fails(exam, course):
+    edit_spec(exam, lambda spec: body(spec, 1, 1).update(pattern="no-such-pattern"))
+    report = verify_exam(exam, course)
+    assert not report.ok
+    assert any(e.startswith("Question 2.1") and "no-such-pattern" in e for e in report.errors)
+
+
+def test_missing_figure_fails(exam, course):
+    edit_spec(exam, lambda spec: body(spec, 0, 0).update(path="figures/absent.pdf"))
+    report = verify_exam(exam, course)
+    assert not report.ok
+    assert any("figures/absent.pdf" in e for e in report.errors)
+
+
+def test_stale_figure_fails(exam, course):
+    assert verify_exam(exam, course).ok
+    code = (exam / "exam.py").read_text(encoding="utf-8")
+    (exam / "exam.py").write_text(code.replace("fig.savefig(", "0 and fig.savefig("), encoding="utf-8")
+    report = verify_exam(exam, course)
+    assert not report.ok
+    assert any("figures/fig1.pdf" in e and "not written" in e for e in report.errors)
+
+
+def test_check_timeout(exam, course):
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = "def f():\n    while True: pass\n"
+        item["checks"] = [{"expr": "f()", "expect": "0", "timeout": 1}]
+
+    edit_spec(exam, change)
+    start = time.monotonic()
+    report = verify_exam(exam, course)
+    assert time.monotonic() - start < 5
+    assert not report.ok
+    assert any(e.startswith("Code 1.2") and "timeout after 1s" in e for e in report.errors)
+
+
+def test_timeout_not_swallowed_by_except_exception(exam, course):
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = (
+            "import time\n"
+            "def f():\n"
+            "    try:\n"
+            "        time.sleep(3)\n"
+            "    except Exception:\n"
+            "        return 'swallowed'\n"
+        )
+        item["checks"] = [{"expr": "f()", "expect": "0", "timeout": 1}]
+
+    edit_spec(exam, change)
+    report = verify_exam(exam, course)
+    code_errors = [e for e in report.errors if e.startswith("Code 1.2")]
+    assert code_errors == ["Code 1.2: check 1 `f()` timeout after 1s"]
+
+
+def test_build_timeout(exam, course, monkeypatch):
+    monkeypatch.setattr(verify, "BUILD_TIMEOUT", 1)
+    (exam / "exam.py").write_text(
+        "SEED = 7\n\ndef build(out):\n    while True:\n        pass\n", encoding="utf-8"
+    )
+    start = time.monotonic()
+    report = verify_exam(exam, course)
+    assert time.monotonic() - start < 5
+    assert any("build" in e and "timeout after 1s" in e for e in report.errors)
+
+
+def test_build_error_reports_traceback(exam, course):
+    (exam / "exam.py").write_text(
+        "SEED = 7\n\ndef build(out):\n    return helper()\n\n"
+        "def helper():\n    raise ValueError('bad data')\n",
+        encoding="utf-8",
+    )
+    report = verify_exam(exam, course)
+    assert not report.ok
+    [error] = report.errors
+    assert "ValueError: bad data" in error
+    assert "helper()" in error  # the traceback tail points into exam.py
+    assert "verify.py" not in error
+
+
+def test_code_cannot_mutate_data_for_other_items(exam, course):
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = "duree[:] = 0\ndf['duree'] = 0\nk = 1\n"
+        item["checks"] = [{"expr": "k", "expect": "1"}]
+        # Question 2.1's check only holds on the original data.
+
+    edit_spec(exam, change)
+    report = verify_exam(exam, course)
+    assert report.errors == []
+
+
+def test_decimal_literal_warns(exam, course):
+    def change(spec):
+        q = body(spec, 0, 1)
+        q["prompt"] = "Arrondir à 0.01 près, sachant que << v.z | num(2) >> vaut 1,96."
+        q["solution"] = q["solution"] + " Soit environ 21.63 min (<% if v.n > 0.5 %>ok<% endif %>)."
+
+    edit_spec(exam, change)
+    report = verify_exam(exam, course)
+    assert report.ok
+    assert report.warnings == [
+        "Question 1.1: literal 0.01 not templated",
+        "Question 1.1: literal 1,96 not templated",
+        "Question 1.1: literal 21.63 not templated",
+    ]
+    assert "21.63 not templated" in (exam / "verify.log").read_text(encoding="utf-8")
+
+
+def test_spec_error_reported(exam, course):
+    edit_spec(exam, lambda spec: body(spec, 0, 1).update(nummeric=True))
+    report = verify_exam(exam, course)
+    assert not report.ok
+    assert any("spec.yaml" in e and "nummeric" in e for e in report.errors)
+
+
+def test_cli_verify(exam, tmp_path, monkeypatch, capsys):
+    shutil.copytree(COURSE, tmp_path / "course")
+    monkeypatch.chdir(tmp_path)  # --course defaults to ./course
+    assert main(["verify", str(exam)]) == 0
+    assert (exam / "verify.log").read_text(encoding="utf-8").startswith("OK")
+    edit_spec(exam, lambda spec: body(spec, 1, 1).update(pattern="ghost"))
+    assert main(["verify", str(exam), "--course", str(COURSE)]) == 1
+    assert "ghost" in capsys.readouterr().out
+    assert (exam / "verify.log").read_text(encoding="utf-8").startswith("FAIL")
+
+
+def test_cli_verify_bad_course_writes_failing_log(exam, tmp_path):
+    assert main(["verify", str(exam), "--course", str(tmp_path / "nowhere")]) == 1
+    assert (exam / "verify.log").read_text(encoding="utf-8").startswith("FAIL")
+
+
+def test_close_series_vs_array():
+    s = pd.Series([1.0, 2.0, 3.0], index=[10, 20, 30])
+    assert close(s, np.array([1.0, 2.0, 3.0 + 1e-12]), rel=1e-6, abs=1e-9)
+    assert not close(s, np.array([1.0, 2.0, 3.1]), rel=1e-6, abs=1e-9)
+    df = pd.DataFrame({"a": [1, 2], "b": [0.5, 1.5]})
+    assert close(df, np.array([[1, 0.5], [2, 1.5]]), rel=1e-6, abs=1e-9)
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [
+        (0.1 + 0.2, 0.3, True),
+        (1.0, 1.001, False),
+        (np.float64(2.0), 2, True),
+        (1e-12, 0.0, True),  # abs tolerance
+        (float("nan"), float("nan"), False),  # never trust nan
+        (np.array([1.0, np.nan]), np.array([1.0, np.nan]), False),
+        (float("inf"), float("inf"), False),
+        (np.array([1.0, 2.0]), np.array([[1.0, 2.0]]), False),  # no broadcasting
+        (np.array([1.0, 1.0]), 1.0, False),
+        ([1, 2.0], (1.0, 2), True),
+        ([1, 2], np.array([1, 2]), True),
+        ([1, 2], [1, 2, 3], False),
+        (True, True, True),
+        (np.bool_(True), True, True),
+        (True, 1, False),
+        (np.array([True, False]), np.array([1, 0]), False),
+        ("abc", "abc", True),
+        ("abc", "abd", False),
+        ("1", 1, False),
+        (pd.Series(["a", "b"]), ["a", "b"], True),
+        ([[1.0, 2.0], [3.0]], [[1.0, 2.0], [3.0]], True),
+        (None, None, True),
+    ],
+)
+def test_close_cases(a, b, expected):
+    assert close(a, b, rel=1e-6, abs=1e-9) is expected
+    assert close(b, a, rel=1e-6, abs=1e-9) is expected
+
+
+def test_edit_in_same_second_is_not_hidden_by_bytecode_cache(exam, course):
+    path = exam / "exam.py"
+    assert verify_exam(exam, course).ok
+    stat = path.stat()
+    code = path.read_text(encoding="utf-8")
+    edited = code.replace("loc=24", "loc=25")  # same size; Question 2.1's claim still holds
+    assert len(edited) == len(code)
+    path.write_text(edited, encoding="utf-8")
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))  # as if edited in the same second
+    report = verify_exam(exam, course)
+    assert report.ok
+    assert not report.values["moyenne"].startswith("21.627")
+    assert not (exam / "__pycache__").exists()
