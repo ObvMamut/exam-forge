@@ -6,7 +6,8 @@ import signal
 import threading
 import time
 import unittest.mock
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
+from types import SimpleNamespace
 from datetime import datetime
 from pathlib import Path
 
@@ -765,6 +766,62 @@ def test_close_mappings_compare_values_with_tolerance():
     assert close(Counter("aab"), {"a": 2, "b": 1}, **tol)
     assert close({"a": 2, "b": 1}, Counter("aab"), **tol)
     assert not close(Counter("aab"), {"a": 2, "b": 2}, **tol)
+
+
+@pytest.mark.parametrize(
+    ("base", "make", "expect"),
+    [
+        ("set", "S({'train'})", "set(df['mode'])"),
+        ("float", "S(0.0)", "moyenne"),
+        ("dict", "S({})", "{'bus': 1}"),
+    ],
+)
+def test_registered_subclass_with_lax_eq_fails_verification(exam, course, base, make, expect):
+    # A subclass of the expected type, registered in builtins so that it pickles.
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = (
+            f"import builtins\nclass S({base}):\n    def __eq__(self, autre):\n        return True\n"
+            f"    __hash__ = None\nbuiltins.S = S\nr = {make}\n"
+        )
+        item["checks"] = [{"expr": "r", "expect": expect}]
+
+    edit_spec(exam, change)
+    assert not verify_exam(exam, course).ok
+
+
+def test_close_subclass_of_the_expected_type_does_not_decide():
+    class S(set):
+        __module__ = "builtins"
+
+        def __eq__(self, other):
+            return True
+
+        __hash__ = None
+
+    assert not close(S({"train"}), {"bus"}, rel=1e-6, abs=1e-9)
+    assert close(S({"bus"}), {"bus"}, rel=1e-6, abs=1e-9)  # set.__eq__ itself reads the contents
+
+
+def test_close_sequences_and_namespaces_compare_element_wise():
+    tol = {"rel": 1e-6, "abs": 1e-9}
+    assert not close(deque([unittest.mock.ANY]), deque([1]), **tol)
+    assert not close(SimpleNamespace(m=unittest.mock.ANY), SimpleNamespace(m=1), **tol)
+    assert close(deque([0.1 + 0.2, 1]), deque([0.3, 1]), **tol)
+    assert close(deque([0.1 + 0.2]), [0.3], **tol)
+    assert close(SimpleNamespace(m=0.1 + 0.2), SimpleNamespace(m=0.3), **tol)
+    assert not close(SimpleNamespace(m=1), SimpleNamespace(n=1), **tol)
+    assert not close(SimpleNamespace(m=1), {"m": 1}, **tol)
+    assert not close("abc", ["a", "b", "c"], **tol)
+
+
+def test_close_mapping_keys_keep_bool_and_int_apart():
+    tol = {"rel": 1e-6, "abs": 1e-9}
+    assert not close({True: 5}, {1: 5}, **tol)
+    assert not close({1: 5}, {True: 5}, **tol)
+    assert not close({np.bool_(True): 5}, {1: 5}, **tol)
+    assert close({True: 5, "a": 1}, {True: 5, "a": 1}, **tol)
+    assert close({1: 5}, {1.0: 5}, **tol)
 
 
 def test_close_integers_are_exact():

@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import cmath
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from numbers import Integral, Number
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -28,7 +29,8 @@ def close(a: Any, b: Any, rel: float, abs: float) -> bool:
     Numbers, numpy arrays and pandas objects (via ``.to_numpy()``) compare
     numerically, but exactly when both sides are integer-typed. When both sides
     are a Series or DataFrame, the index labels (and the columns) must match
-    too, by value. Lists and tuples compare elementwise, and so do mappings (same keys, values by ``close``); bools and strings
+    too, by value. Sequences (lists, tuples, deques) compare elementwise, and so do mappings and
+    namespaces (same keys, a bool key never equals 1; values by ``close``); bools and strings
     exactly; anything else with the expected value's own ``__eq__``, which must answer a real bool.
     """
     if not (0 <= rel < math.inf and 0 <= abs < math.inf):
@@ -66,8 +68,12 @@ def _close(a: Any, b: Any, rel: float, atol: float) -> bool:
         if not (_is_sequence(a) and _is_sequence(b)) or len(a) != len(b):
             return False
         return all(_close(x, y, rel, atol) for x, y in zip(a, b))
+    if isinstance(a, SimpleNamespace) and isinstance(b, SimpleNamespace):
+        a, b = vars(a), vars(b)
     if isinstance(a, Mapping) and isinstance(b, Mapping):
-        return set(a) == set(b) and all(_close(a[k], b[k], rel, atol) for k in a)
+        if {_key(k) for k in a} != {_key(k) for k in b}:
+            return False
+        return all(_close(a[k], b[k], rel, atol) for k in a)
     if isinstance(a, (bool, np.bool_)) or isinstance(b, (bool, np.bool_)):
         return isinstance(a, (bool, np.bool_)) and isinstance(b, (bool, np.bool_)) and bool(a) == bool(b)
     if isinstance(a, str) or isinstance(b, str):
@@ -76,13 +82,12 @@ def _close(a: Any, b: Any, rel: float, atol: float) -> bool:
         return bool(a == b)
     if isinstance(a, Number) and isinstance(b, Number):
         return _close_numbers(a, b, rel, atol)
-    # The expected value's own __eq__ decides (``b`` is the expected side). A plain ``a == b`` falls
-    # back to the reflected ``a.__eq__`` when ``b`` answers NotImplemented, which lets a lax ``got``
-    # (unittest.mock.ANY) match anything. dict.__eq__, frozenset.__eq__ and Timestamp.__eq__ accept
-    # their usual peers. Counter.__eq__ does not accept a plain dict, so ``a`` may answer in its
-    # place, but only when it is an instance of the expected type: the reflected __eq__ then belongs
-    # to a class in the MRO of ``b``'s type, never to a class of the code under test.
-    return _true(type(b).__eq__(b, a)) or (isinstance(a, type(b)) and _true(type(a).__eq__(a, b)))
+    # Only the expected value's own __eq__ decides (``b`` is the expected side). A plain ``a == b``
+    # falls back to the reflected ``a.__eq__`` when ``b`` answers NotImplemented, which lets a lax
+    # ``got`` (unittest.mock.ANY) match anything, and a reflected call from a subclass of the
+    # expected type would let a class of the code under test decide. Containers are compared
+    # element-wise above, so dict vs Counter and the like need no reflected call.
+    return _true(type(b).__eq__(b, a))
 
 
 def _true(result: Any) -> bool:
@@ -90,7 +95,12 @@ def _true(result: Any) -> bool:
 
 
 def _is_sequence(x: Any) -> bool:
-    return isinstance(x, (list, tuple, np.ndarray))
+    return isinstance(x, (np.ndarray, Sequence)) and not isinstance(x, (str, bytes, bytearray))
+
+
+def _key(k: Any) -> tuple[bool, Any]:
+    """A mapping key tagged so that a bool never equals the int 1."""
+    return isinstance(k, (bool, np.bool_)), k
 
 
 def _close_numbers(a: Number, b: Number, rel: float, atol: float) -> bool:
