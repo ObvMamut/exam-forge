@@ -1,0 +1,30 @@
+name: Basic Statistics
+code: STAT101
+language: en
+formats:
+  final:
+    duration: 1h
+    total_points: 20
+    exercises: 2
+    header:
+      course_line: "STAT101 - Basic Statistics"
+      year_label: "Academic year {year}"
+      title: "Final examination"
+      rules: "Calculator allowed. No other documents except the reference card."
+labels:
+  question: "Question"
+  code: "Code"
+  exercise: "Exercise"
+  points: "pts"
+  solution: "Solution"
+  reference: "Reference"
+  pages_line: "This paper has {n} pages."
+difficulty:
+  1: One formula per question, heavy guidance, results given to the student ("show that"); short code with the function signature given.
+  2: Mostly direct application, light guidance, most intermediate results given.
+  3: Same as the real papers.
+  4: Some multi-step questions with results not given, less scaffolding, code with a loop or an edge case.
+  5: Multi-step derivations, results not given ("compute"), little scaffolding, harder code (loops, edge cases), plus one question from an adjacent chapter.
+sources:
+  - ../course.pdf
+  - ../annales.pdf

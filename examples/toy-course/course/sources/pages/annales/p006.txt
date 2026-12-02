@@ -1,0 +1,18 @@
+Exercise 2 (10 pts) – Bike-share rides and rainfall
+For the same company, on five other days, the rainfall x (in mm) and the number of rides y (in
+hundreds) are:
+
+                              Rainfall x   0    2    4    6    8
+                              Rides y      50   41   40   33   26
+
+
+Question 2.1 (3 pts). Compute x̄, ȳ, Sxx and Sxy , then the slope b and the intercept a of the
+least-squares line.
+
+Question 2.2 (2 pts). Interpret the slope, then predict the number of rides on a day with 5 mm
+of rain.
+
+Question 2.3 (2 pts). Given Syy = 326, compute R2 and say what it means.
+
+Code 2.4 (3 pts). The data are in the NumPy arrays rain and rides. Write code that fits the
+least-squares line with NumPy and computes R2 from the correlation coeﬀicient.

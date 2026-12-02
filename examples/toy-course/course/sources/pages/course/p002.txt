@@ -1,0 +1,43 @@
+Chapter 1 – Mean and variance
+Let x1 , . . . , xn be a sample of n numbers.
+                  1 ∑n
+Mean. x̄ =                xi . The deviations xi − x̄ always sum to 0.
+                  n i=1
+Sample variance and standard deviation.
+
+                                   1 ∑                            √
+                                        n
+                              2
+                             s =           (xi − x̄)2 ,      s=       s2 .
+                                 n − 1 i=1
+
+We divide by n − 1, not n, because x̄ was estimated from the same data: this makes s2
+an unbiased estimator of the population variance. The variance is in squared units; the
+standard deviation s is in the units of the data.
+Effect of a change of scale. If yi = axi + b, then ȳ = ax̄ + b and s2y = a2 s2x . Adding a
+constant moves the mean but does not change the spread.
+Worked example. A bakery sells 30, 34, 28, 36, 32 loaves on five days. Then x̄ = 160/5 =
+32, the squared deviations are 4, 4, 16, 16, 0, so s2 = 40/4 = 10 and s ≈ 3.16 loaves.
+In Python.
+import numpy as np
+import pandas as pd
+
+x = np.array([30, 34, 28, 36, 32])
+x.mean()               # np.mean(x): 32.0
+np.var(x, ddof=1)      # sample variance: 10.0
+np.std(x, ddof=1)      # sample standard deviation: 3.162...
+
+df = pd.DataFrame({"shop": ["A", "A", "B", "B"], "sold": [30, 34, 28, 36]})
+df["sold"].describe()                          # count, mean, std, quartiles
+df.groupby("shop")["sold"].agg(["mean", "std"])   # one row per shop
+
+Key points.
+   • The mean locates the data; s2 and s measure the spread.
+   • Sample variance divides by n − 1.
+Pitfall: np.var and np.std divide by n by default; pass ddof=1 for the sample versions.
+The pandas methods .var() and .std() already divide by n − 1.
+
+
+
+
+                                                 2

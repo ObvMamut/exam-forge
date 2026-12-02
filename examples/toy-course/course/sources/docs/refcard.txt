@@ -1,0 +1,47 @@
+                         STAT101 – Basic Statistics
+               Reference card: NumPy, pandas and matplotlib
+NumPy (import numpy as np)
+
+ Function                              What it does
+ np.array(list)                        build an array
+ np.mean(x)                            mean x̄
+ np.var(x, ddof=1)                     sample variance (divides by n − 1; the default
+                                       ddof=0 divides by n)
+ np.std(x, ddof=1)                     sample standard deviation
+ np.sum(x), len(x)                     sum, number of values
+ np.sqrt(x), np.ceil(x)                square root, round up
+ np.polyfit(x, y, 1)                   least-squares line, returns (slope, intercept)
+ np.polyval([b, a], x0)                evaluate b x0 + a
+ np.corrcoef(x, y)[0, 1]               correlation r (so R2 = r2 )
+
+pandas (import pandas as pd)
+
+ Function                              What it does
+ df["col"]                             one column, as a Series
+ s.mean(), s.std()                     mean, sample standard deviation (divides by n − 1)
+ s.describe()                          count, mean, std, min, quartiles, max
+ df.groupby("k")["col"]                group the values of col by key k
+ .agg(["mean", "std"])                 several statistics per group, one row each
+ s.idxmax()                            index label of the largest value
+
+matplotlib (import matplotlib.pyplot as plt)
+
+ Function                              What it does
+ plt.scatter(x, y)                     scatter plot
+ plt.plot(x, y)                        line through the points
+ plt.xlabel("..."),                    axis labels
+ plt.ylabel("...")
+ plt.show()                            display the figure
+
+Formulas and values
+           1 ∑
+  • s2 =          (xi − x̄)2
+         n−1 i
+                                      2
+                                    Sxy
+        Sxy
+  • b=      , a = ȳ − bx̄, R2 =
+        Sxx
+          √                       Sxx Syy
+  • SE = p̂(1 − p̂)/n, interval p̂ ± z SE, n ≥ (z/2m)2
+  • z = 1.645 (90%), 1.96 (95%), 2.576 (99%)

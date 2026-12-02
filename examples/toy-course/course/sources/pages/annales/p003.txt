@@ -1,0 +1,46 @@
+                               STAT101 – Basic Statistics
+                                      Academic year 2023-2024
+                            Final examination – Solution
+                               Duration: 1 hour. Total: 20 points.
+
+Calculator allowed. No other documents except the reference card.
+
+Exercise 1 (10 pts) – Coffee-shop sales
+A coffee shop records the number of cups sold on six consecutive days:
+
+                          Day            1     2     3     4     5     6
+                          Cups sold     120   135   150   128   142   165
+
+
+Question 1.1 (2 pts). Compute the mean number of cups sold per day.
+                 120 + 135 + 150 + 128 + 142 + 165   840
+Solution. x̄ =                                     =     = 140 cups per day.
+                                 6                    6
+Question 1.2 (3 pts). Compute the sample variance and the sample standard deviation of the
+series.
+Solution. The deviations from 140 are −20, −5, 10, −12, 2, 25, with squares 400, 25, 100, 144, 4, 625,
+whose sum is 1298.
+     1298                        √
+s2 =      = 259.6 cups2 and s = 259.6 ≈ 16.11 cups.
+       5
+Dividing by n = 6 instead of n − 1 = 5 would give 216.3: this is the population formula, not the
+sample variance.
+
+Code 1.3 (2 pts). The series is stored in a NumPy array cups. Write the two lines of code that
+compute its mean and its sample variance.
+Solution.
+m = np.mean(cups)               # 140.0
+v = np.var(cups, ddof=1)        # 259.6
+
+Without ddof=1, NumPy divides by n and returns 216.33.
+
+Code 1.4 (3 pts). The chain stores the daily sales of all its shops in a DataFrame df with
+columns shop, weekday and cups. Write code that computes the mean and the standard deviation
+of cups for each shop, and prints the name of the shop with the highest mean.
+Solution.
+stats = df.groupby("shop")["cups"].agg(["mean", "std"])
+print(stats)
+print(stats["mean"].idxmax())
+
+The agg call returns one row per shop; idxmax gives the shop name because the shops form the
+index.

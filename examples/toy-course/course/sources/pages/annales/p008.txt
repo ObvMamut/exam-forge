@@ -1,0 +1,40 @@
+Exercise 2 (10 pts) – Bike-share rides and rainfall
+For the same company, on five other days, the rainfall x (in mm) and the number of rides y (in
+hundreds) are:
+
+                                Rainfall x   0    2    4    6    8
+                                Rides y      50   41   40   33   26
+
+
+Question 2.1 (3 pts). Compute x̄, ȳ, Sxx and Sxy , then the slope b and the intercept a of the
+least-squares line.
+Solution. x̄ = 4 and ȳ = 190/5 = 38.
+Sxx = 16 + 4 + 0 + 4 + 16 = 40 and Sxy = (−4)(12) + (−2)(3) + 0 · 2 + 2(−5) + 4(−12) =
+−48 − 6 + 0 − 10 − 48 = −112.
+    −112
+b=       = −2.8 and a = 38 − (−2.8) · 4 = 49.2.
+     40
+Question 2.2 (2 pts). Interpret the slope, then predict the number of rides on a day with 5 mm
+of rain.
+Solution. Each additional millimetre of rain is associated with 2.8 fewer hundred rides, that is
+about 280 fewer rides.
+ŷ = 49.2 − 2.8 · 5 = 35.2 hundred, about 3520 rides. The value 5 lies inside the observed range
+[0, 8].
+
+Question 2.3 (2 pts). Given Syy = 326, compute R2 and say what it means.
+                   2
+                 Sxy       1122      12544
+Solution. R2 =          =          =       ≈ 0.962.
+                Sxx Syy   40 · 326   13040
+About 96% of the
+               √ variance of the number of rides is explained by the rainfall. The correlation is
+negative: r = − R2 ≈ −0.981.
+
+Code 2.4 (3 pts). The data are in the NumPy arrays rain and rides. Write code that fits the
+least-squares line with NumPy and computes R2 from the correlation coeﬀicient.
+Solution.
+b, a = np.polyfit(rain, rides, 1)            # -2.8, 49.2
+r = np.corrcoef(rain, rides)[0, 1]           # -0.981
+r2 = r ** 2                                  # 0.962
+
+The coeﬀicient r carries the sign of the slope; R2 = r2 does not.

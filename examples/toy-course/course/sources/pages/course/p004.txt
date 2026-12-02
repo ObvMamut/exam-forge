@@ -1,0 +1,48 @@
+Chapter 3 – Estimating a proportion
+Among n independent units, k have a given property. The unknown population proportion
+is p, estimated by
+                                                k
+                                            p̂ = .
+                                                n
+                                         p(1 − p)
+p̂ is unbiased, E(p̂) = p, and Var(p̂) =          .
+                                             n     √
+                                                     p̂(1 − p̂)
+Standard error. Replacing p by p̂ gives SE =                    .
+                                                         n
+Confidence interval. When np̂ ≥ 10 and n(1 − p̂) ≥ 10, an approximate interval is
+
+               p̂ ± z · SE,    z = 1.645 (90%),     1.96 (95%),    2.576 (99%).
+
+The half-width z · SE is the margin of error. A higher confidence
+                                                           √      level gives a wider interval;
+a larger n gives a narrower one (the width shrinks like 1/ n).
+Sample size. Since p(1 − p) ≤ 1/4 for every p, a margin of error of at most m at the level
+with quantile z is guaranteed as soon as
+                                              ( z )2
+                                        n ≥          .
+                                                2m
+Always round n up to the next integer.
+Worked example. In a batch of n = 200 parts, k = 48 are defective: p̂ = 0.24, SE =
+√
+  0.24 · 0.76/200 ≈ 0.0302, and the 95% interval is 0.24 ± 1.96 · 0.0302, that is [0.181, 0.299].
+To get a margin of 0.02 whatever p, we need n ≥ (1.96/0.04)2 = 2401 parts.
+In Python.
+import numpy as np
+import pandas as pd
+
+defect = pd.Series([True, False, False, True, False])    # one row per part
+p_hat = defect.mean()                           # proportion of True
+se = np.sqrt(p_hat * (1 - p_hat) / len(defect))
+low, high = p_hat - 1.96 * se, p_hat + 1.96 * se
+n_needed = int(np.ceil((1.96 / (2 * 0.02)) ** 2))    # 2401
+
+Key points.
+                  √
+  • p̂ = k/n, SE = p̂(1 − p̂)/n, interval p̂ ± z SE.
+  • Worst-case sample size: n ≥ (z/2m)2 , rounded up.
+
+
+
+
+                                               4

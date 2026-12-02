@@ -1,0 +1,41 @@
+                               STAT101 – Basic Statistics
+                                   Academic year 2024-2025
+                                    Final examination
+                              Duration: 1 hour. Total: 20 points.
+                                   This paper has 2 pages.
+
+Calculator allowed. No other documents except the reference card.
+
+Exercise 1 (10 pts) – Oat-milk survey
+A café asks n = 250 randomly chosen customers whether they would choose oat milk for their
+coffee. Of them, k = 160 answer yes. Let p be the proportion of all customers who would choose
+oat milk.
+
+Question 1.1 (2 pts). Give the estimate p̂ of p and its standard error.
+
+Question 1.2 (3 pts). Give a 95% confidence interval for p, after checking that the approximation
+is valid.
+
+Code 1.3 (2 pts). The answers are stored in a pandas Series oat of booleans (True for yes).
+Write code that computes p̂, its standard error and the 95% confidence interval.
+
+Question 1.4 (3 pts). Before a new survey, the café wants a margin of error of at most 0.03 at
+the 95% level, whatever the true p. How many customers must be surveyed?
+Exercise 2 (10 pts) – Bike-share rides and rainfall
+For the same company, on five other days, the rainfall x (in mm) and the number of rides y (in
+hundreds) are:
+
+                              Rainfall x   0    2    4    6    8
+                              Rides y      50   41   40   33   26
+
+
+Question 2.1 (3 pts). Compute x̄, ȳ, Sxx and Sxy , then the slope b and the intercept a of the
+least-squares line.
+
+Question 2.2 (2 pts). Interpret the slope, then predict the number of rides on a day with 5 mm
+of rain.
+
+Question 2.3 (2 pts). Given Syy = 326, compute R2 and say what it means.
+
+Code 2.4 (3 pts). The data are in the NumPy arrays rain and rides. Write code that fits the
+least-squares line with NumPy and computes R2 from the correlation coeﬀicient.
