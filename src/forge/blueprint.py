@@ -154,29 +154,34 @@ def _fmt_points(value: float) -> str:
     return f"{value:.1f}".rstrip("0").rstrip(".")
 
 
+def exam_kinds(course: Course) -> list[str]:
+    """The ``exam_kind`` values of the corrections: most papers first, then manifest order."""
+    kinds = [k for k in _corrections(course).values() if k]
+    return sorted(dict.fromkeys(kinds), key=lambda k: -kinds.count(k))
+
+
 def render_markdown(bp: Blueprint, course: Course) -> str:
-    """Patterns grouped by chapter, most frequent in finals first."""
+    """Patterns grouped by chapter, with a column per exam kind of the manifest.
+
+    Within a chapter, patterns are ranked by their frequency in the kind with the
+    most papers (``exam_kinds``).
+    """
     titles = {c.n: c.title for c in bp.chapters}
     by_chapter: dict[int, list[Pattern]] = defaultdict(list)
     for p in bp.patterns:
         by_chapter[p.chapter].append(p)
+    kinds = exam_kinds(course)
 
     out = [f"# Blueprint — {bp.course}", ""]
     for n in sorted(set(titles) | set(by_chapter)):
         patterns = by_chapter.get(n, [])
         heading = f"## Chapter {n}" + (f" — {titles[n]}" if n in titles else "")
         out += [heading, ""]
-        ranked = sorted(
-            patterns,
-            key=lambda p: (-frequency(bp, course, p.id, "final")[0], p.id),
-        )
+        counts = {p.id: [frequency(bp, course, p.id, k) for k in kinds] for p in patterns}
+        ranked = sorted(patterns, key=lambda p: (-counts[p.id][0][0] if kinds else 0, p.id))
         for p in ranked:
-            fk, fn = frequency(bp, course, p.id, "final")
-            mk, mn = frequency(bp, course, p.id, "midterm")
-            line = (
-                f"- **{p.title}** ({p.kind.capitalize()}) "
-                f"final {fk}/{fn} · midterm {mk}/{mn}"
-            )
+            columns = " · ".join(f"{k} {hits}/{total}" for k, (hits, total) in zip(kinds, counts[p.id]))
+            line = f"- **{p.title}** ({p.kind.capitalize()})" + (f" {columns}" if columns else "")
             if p.occurrences:
                 mean = sum(o.points for o in p.occurrences) / len(p.occurrences)
                 line += f" · ~{_fmt_points(mean)} pt"

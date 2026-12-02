@@ -174,6 +174,31 @@ def test_markdown_sorted_by_final_frequency():
     assert "- **Intervalle de confiance** (Question) final 1/2 · midterm 0/1 · ~4 pt" in lines
 
 
+def test_markdown_columns_are_the_manifest_exam_kinds(course_dir):
+    """Exam kinds are the papers' own words: columns and ranking follow them."""
+    manifest = course_dir / "sources" / "manifest.yaml"
+    text = manifest.read_text(encoding="utf-8")
+    manifest.write_text(
+        text.replace("exam_kind: final", "exam_kind: examen").replace("exam_kind: midterm", "exam_kind: partiel"),
+        encoding="utf-8",
+    )
+    course = load_course(course_dir)
+    md = render_markdown(course.blueprint, course)
+    lines = md.splitlines()
+    mean = "- **Moyenne et variance** (Question) examen 2/2 · partiel 1/1 · ~2.3 pt — diviser par n au lieu de n-1"
+    hist = "- **Tracer un histogramme** (Code) examen 1/2 · partiel 0/1 · ~4 pt — oublier les étiquettes d'axes"
+    assert mean in lines and hist in lines
+    assert lines.index(mean) < lines.index(hist)  # ranked by the kind with the most papers
+    assert "final" not in md and "midterm" not in md
+
+
+def test_markdown_shows_only_the_kinds_present():
+    toy = Path(__file__).parent.parent / "examples" / "toy-course" / "course"
+    course = load_course(toy)
+    md = render_markdown(course.blueprint, course)
+    assert "final 2/2" in md and "midterm" not in md
+
+
 def test_header_check_reports_missing_keys_and_year_placeholder(course_dir):
     path = course_dir / "course.yaml"
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
