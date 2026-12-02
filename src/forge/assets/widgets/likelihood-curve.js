@@ -49,7 +49,8 @@
       return xlog(s, theta) + xlog(n - s, 1 - theta);
     }
     if (family === "poisson") {
-      if (theta <= 0) return -Infinity;
+      if (theta < 0) return -Infinity;
+      if (theta === 0) return s === 0 ? 0 : -Infinity; // boundary: all-zero sample has likelihood 1 at theta = 0
       let lf = 0; // sum of ln(x_i!)
       for (const x of data) for (let j = 2; j <= x; j++) lf += Math.log(j);
       return s * Math.log(theta) - n * theta - lf;
@@ -63,10 +64,19 @@
     for (const x of data) s += x;
     return s / data.length;
   }
-  function thetaRange(family, theta) {
+  // Plotted range of theta. `hats` (optional) are the estimates that will be drawn; the range is widened so
+  // every one of them stays inside it (matters for the normal mean at small n, where x-bar can stray past theta +- 3).
+  function thetaRange(family, theta, hats) {
     if (family === "bernoulli") return [0.001, 0.999];
-    if (family === "poisson") return [0.05, 2 * theta + 3];
-    return [theta - 3, theta + 3];
+    let lo = family === "poisson" ? 0 : theta - 3;
+    let hi = family === "poisson" ? 2 * theta + 3 : theta + 3;
+    if (hats && hats.length) {
+      const span = hi - lo;
+      const mn = Math.min(...hats), mx = Math.max(...hats);
+      if (mn < lo) lo = family === "poisson" ? 0 : mn - 0.05 * span;
+      if (mx > hi) hi = mx + 0.05 * span;
+    }
+    return [lo, hi];
   }
   // values of theta whose log-likelihood is within `drop` of the maximum (1.92 ~ 95% LR interval)
   function supportInterval(family, data, lo, hi, drop = 1.92, steps = 2000) {
@@ -148,7 +158,10 @@
         theta = keepTheta && typeof params.theta === "number" ? params.theta : DEFAULT_THETA[family];
         if (family !== params.family) theta = DEFAULT_THETA[family];
         data = sample(family, theta, nMax, mulberry32(params.seed));
-        range = thetaRange(family, theta);
+        const hats = [];
+        let run = 0;
+        for (let i = 0; i < data.length; i++) { run += data[i]; hats.push(run / (i + 1)); }
+        range = thetaRange(family, theta, hats);
       }
 
       function draw() {
