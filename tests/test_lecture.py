@@ -1,0 +1,212 @@
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from forge.cli import main
+from forge.lecture.build import LectureError, build_lecture
+from forge.lecture.katex import TexError, md_to_html, render_tex
+from forge.lecture.spec import Lecture
+
+FIXTURE_WIDGETS = Path(__file__).parent / "fixtures" / "widgets"
+
+
+def minimal(**over) -> dict:
+    data = {
+        "chapter": 1,
+        "slug": "ch1-demo",
+        "title": "Moyennes fictives",
+        "lang": "fr",
+        "source_note": "Cours fictif, chapitre 1",
+        "steps": [
+            {"type": "title", "title": "Moyennes", "subtitle": "Un cours imaginaire"},
+            {"type": "text", "kind": "definition", "title": "Moyenne", "md": "La moyenne vaut $\\bar{x} = \\frac{1}{n}\\sum x_i$."},
+            {"type": "formula", "title": "Variance", "parts": ["s^2", "= \\frac{1}{n}\\sum (x_i-\\bar x)^2"], "caption_md": "Écart quadratique moyen."},
+            {"type": "derivation", "title": "Dérivation", "lines": [{"tex": "a+b", "why_md": "on part de $a$"}, {"tex": "b+a"}]},
+            {"type": "viz", "title": "Démo", "widget": "demo", "params": {"n": 4}, "caption_md": "Un widget."},
+            {"type": "trap", "md": "Ne pas confondre $s$ et $\\sigma$."},
+            {"type": "exam", "source": "Annale fictive 2099", "prompt_md": "Calculer $2+2$.", "steps_md": ["On additionne.", "Donc $4$."]},
+        ],
+    }
+    data.update(over)
+    return data
+
+
+def write_lecture(tmp_path: Path, data: dict) -> Path:
+    d = tmp_path / "lec"
+    d.mkdir()
+    (d / "lecture.json").write_text(json.dumps(data), encoding="utf-8")
+    return d
+
+
+def build(tmp_path: Path, data: dict) -> str:
+    d = write_lecture(tmp_path, data)
+    out = build_lecture(d, widgets_dir=FIXTURE_WIDGETS)
+    assert out == d / "index.html"
+    return out.read_text(encoding="utf-8")
+
+
+def test_build_minimal_lecture_is_self_contained(tmp_path):
+    html = build(tmp_path, minimal())
+    assert 'src="http' not in html
+    assert 'href="http' not in html
+    assert not re.search(r"""(?:src|href)\s*=\s*["']?(?:https?:)?//""", html)
+    assert "url(http" not in html
+    assert 'class="katex"' in html
+    assert "data:font/woff2;base64," in html
+    assert "ForgeWidgets" in html
+    assert 'type="application/json"' in html
+    assert "Cours fictif, chapitre 1" in html
+
+
+def test_only_used_widgets_are_inlined(tmp_path):
+    data = minimal()
+    data["steps"] = [s for s in data["steps"] if s["type"] != "viz"]
+    assert 'register("demo"' not in build(tmp_path, data)
+
+
+def test_used_widget_is_inlined_with_params(tmp_path):
+    html = build(tmp_path, minimal())
+    assert html.count('register("demo"') == 1
+    blob = re.search(r'<script type="application/json" id="lecture-data">(.*?)</script>', html, re.S)
+    data = json.loads(blob.group(1))
+    viz = [s for s in data["steps"] if s["type"] == "viz"][0]
+    assert viz["widget"] == "demo" and viz["params"] == {"n": 4}
+    assert data["title"] == "Moyennes fictives"
+
+
+def test_json_blob_cannot_close_script(tmp_path):
+    data = minimal()
+    data["steps"][5]["md"] = "a </script><b>x</b>"
+    html = build(tmp_path, data)
+    blob = re.search(r'id="lecture-data">(.*?)</script>', html, re.S).group(1)
+    assert "</" not in blob
+    json.loads(blob)
+
+
+def test_bad_tex_reports_step_index(tmp_path):
+    data = minimal()
+    data["steps"] = [
+        {"type": "title", "title": "T", "subtitle": "s"},
+        {"type": "text", "kind": "intuition", "title": None, "md": "ok $x$"},
+        {"type": "trap", "md": "fine"},
+        {"type": "formula", "title": "F", "parts": ["\\frac{1}{"]},
+    ]
+    d = write_lecture(tmp_path, data)
+    with pytest.raises(LectureError) as exc:
+        build_lecture(d, widgets_dir=FIXTURE_WIDGETS)
+    assert "step 3" in str(exc.value)
+
+
+def test_bad_tex_in_markdown_reports_step_index(tmp_path):
+    data = minimal()
+    data["steps"][1]["md"] = "cassé $\\frac{1}{$ fin"
+    d = write_lecture(tmp_path, data)
+    with pytest.raises(LectureError) as exc:
+        build_lecture(d, widgets_dir=FIXTURE_WIDGETS)
+    assert "step 1" in str(exc.value)
+
+
+def test_render_tex_errors_carry_item_index():
+    with pytest.raises(TexError) as exc:
+        render_tex([("x", False), ("\\frac{1}{", True)])
+    assert exc.value.index == 1
+
+
+def test_render_tex_display_mode():
+    out = render_tex([("x^2", False), ("x^2", True)])
+    assert "katex-display" not in out[0]
+    assert "katex-display" in out[1]
+    assert render_tex([]) == []
+
+
+def test_markdown_math_no_emphasis():
+    html = md_to_html("$x_1$ et $x_2$ coûtent 5 €")
+    assert html.count('class="katex"') == 2
+    assert "<em>" not in html
+    assert "5 €" in html
+
+
+def test_markdown_display_math_and_inline_markup():
+    html = md_to_html("**gras** et *italique*\n\n$$\\int_0^1 x\\,dx$$")
+    assert "<strong>gras</strong>" in html
+    assert "<em>italique</em>" in html
+    assert "katex-display" in html
+
+
+def test_markdown_raw_html_is_escaped():
+    assert "<script>" not in md_to_html("a <script>alert(1)</script>")
+
+
+def test_unknown_widget_rejected(tmp_path):
+    data = minimal()
+    data["steps"][4]["widget"] = "nope"
+    d = write_lecture(tmp_path, data)
+    with pytest.raises(LectureError, match="nope"):
+        build_lecture(d, widgets_dir=FIXTURE_WIDGETS)
+
+
+def test_missing_required_widget_param_rejected(tmp_path):
+    data = minimal()
+    data["steps"][4]["params"] = {}
+    d = write_lecture(tmp_path, data)
+    with pytest.raises(LectureError, match="n"):
+        build_lecture(d, widgets_dir=FIXTURE_WIDGETS)
+
+
+def test_widget_without_js_rejected(tmp_path):
+    wd = tmp_path / "w"
+    wd.mkdir()
+    (wd / "demo.json").write_text('{"required": [], "description": "x"}')
+    d = write_lecture(tmp_path, minimal())
+    with pytest.raises(LectureError, match="demo"):
+        build_lecture(d, widgets_dir=wd)
+
+
+def test_spec_rejects_unknown_step_type_and_kind():
+    with pytest.raises(ValidationError):
+        Lecture.model_validate(minimal(steps=[{"type": "bogus"}]))
+    bad = minimal()
+    bad["steps"][1]["kind"] = "poem"
+    with pytest.raises(ValidationError):
+        Lecture.model_validate(bad)
+
+
+def test_spec_rejects_empty_steps():
+    with pytest.raises(ValidationError):
+        Lecture.model_validate(minimal(steps=[]))
+
+
+def test_cli_lecture_build(tmp_path, capsys, monkeypatch):
+    d = write_lecture(tmp_path, {**minimal(), "steps": minimal()["steps"][:3]})
+    assert main(["lecture", "build", str(d)]) == 0
+    assert (d / "index.html").exists()
+    assert "index.html" in capsys.readouterr().out
+
+
+def test_cli_lecture_build_reports_error(tmp_path, capsys):
+    data = minimal()
+    data["steps"] = data["steps"][:3]
+    data["steps"][2]["parts"] = ["\\frac{1}{"]
+    d = write_lecture(tmp_path, data)
+    assert main(["lecture", "build", str(d)]) == 1
+    assert "step 2" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_player_js_parses_and_defines_registry():
+    player = Path(__file__).parents[1] / "src" / "forge" / "assets" / "player.js"
+    script = (
+        "const vm=require('vm'),fs=require('fs');"
+        "const ctx=vm.createContext({window:{},document:{addEventListener(){},readyState:'loading'}});"
+        f"vm.runInContext(fs.readFileSync({json.dumps(str(player))},'utf8'),ctx);"
+        "const W=ctx.window.ForgeWidgets;"
+        "W.register('x',{});console.log(JSON.stringify(Object.keys(W.registry)));"
+    )
+    r = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == ["x"]

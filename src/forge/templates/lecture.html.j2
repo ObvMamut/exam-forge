@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{ title }}</title>
+<style>{{ katex_css | safe }}</style>
+<style>{{ lecture_css | safe }}</style>
+</head>
+<body>
+<div class="progress" role="progressbar" aria-label="{{ title }}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progress-bar"></div></div>
+<main id="stage" tabindex="-1"></main>
+<footer>
+  <span class="source">{{ source_note }}</span>
+  <div class="nav">
+    <button id="prev" type="button">&#8249;</button>
+    <span id="position" aria-live="polite"></span>
+    <button id="next" type="button">&#8250;</button>
+  </div>
+</footer>
+{% for html in fragments %}<template id="frag-{{ loop.index0 }}">{{ html | safe }}</template>
+{% endfor %}<script type="application/json" id="lecture-data">{{ data_json | safe }}</script>
+<script>{{ player_js | safe }}</script>
+{% for name, code in widgets %}<script data-widget="{{ name }}">{{ code | safe }}</script>
+{% endfor %}</body>
+</html>
