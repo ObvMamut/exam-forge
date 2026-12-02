@@ -86,9 +86,13 @@ def _fill(template: str, **placeholders: str) -> str:
 
 
 def _header(
-    course: Course, spec: ExamSpec, today: date, pages: str | None
+    course: Course, spec: ExamSpec, today: date, pages: str | None, which: Which = "sujet"
 ) -> dict[str, str]:
-    """The header block; ``pages`` is the body page count text (``None``: no pages line)."""
+    """The header block; ``pages`` is the sujet's body page count text (``None``: no pages line).
+
+    The sujet states it as its own count (``pages_line``), the corrigé as the paper's
+    (``corrige_pages_line``).
+    """
     fmt = course.config.formats.get(spec.kind)
     if fmt is None:
         raise RenderError(
@@ -96,6 +100,7 @@ def _header(
             f"(known: {', '.join(course.config.formats)})"
         )
     labels = exam_labels(course.config)
+    pages_key = "pages_line" if which == "sujet" else "corrige_pages_line"
     h = fmt.header
     header = {
         "course_line": tex(h["course_line"]),
@@ -103,7 +108,7 @@ def _header(
         "title": tex(h["title"]),
         "rules": tex(h["rules"]),
         "duration_line": _fill(labels["duration_line"], d=tex(fmt.duration)),
-        "pages_line": _fill(labels["pages_line"], n=pages) if pages else "",
+        "pages_line": _fill(labels[pages_key], n=pages) if pages else "",
         "id_line": tex(h["id_line"]) if h.get("id_line") else "",
     }
     return header
@@ -200,7 +205,7 @@ def build_tex(
         babel=BABEL.get(language, "english"),
         corrige=which == "corrige",
         colon=_colon(language),
-        header=_header(course, spec, today or date.today(), pages),
+        header=_header(course, spec, today or date.today(), pages, which),
         labels=labels,
         exercises=_blocks(spec, labels, language, render),
         refcard=refcard,

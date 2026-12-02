@@ -221,7 +221,8 @@ sources:
   other language**, write every key, in the papers' language and wording: `question`,
   `code`, `exercise`, `points`, `solution`, `reference`, `correction` (the correction's
   title), `pages_line` (with `{n}`, e.g. "Diese Klausur hat {n} Seiten."),
-  `duration_line` (with `{d}`). A missing key prints in English: `forge course check`
+  `corrige_pages_line` (the correction stating the paper's page count, with `{n}`, e.g.
+  "Die Klausur hat {n} Seiten."), `duration_line` (with `{d}`). A missing key prints in English: `forge course check`
   warns about it.
 
 ### 6. Write `blueprint.json`

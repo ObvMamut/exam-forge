@@ -18,8 +18,10 @@ _DOC_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 HEADER_KEYS = ("course_line", "year_label", "title", "rules")
 
 # Words printed on the exam, per course language (``en`` is the fallback, as for the
-# lecture player and widgets); ``labels`` in course.yaml is merged over them. ``pages_line`` takes ``{n}``, ``duration_line``
-# takes ``{d}``. ``correction`` titles the corrected paper.
+# lecture player and widgets); ``labels`` in course.yaml is merged over them.
+# ``pages_line`` (the paper's own page count) and ``corrige_pages_line`` (the
+# correction stating the paper's count) take ``{n}``, ``duration_line`` takes ``{d}``.
+# ``correction`` titles the corrected paper.
 DEFAULT_LABELS: dict[str, dict[str, str]] = {
     "fr": {
         "question": "Question",
@@ -30,6 +32,7 @@ DEFAULT_LABELS: dict[str, dict[str, str]] = {
         "reference": "Référence",
         "correction": "Corrigé",
         "pages_line": "Ce sujet comporte {n} pages.",
+        "corrige_pages_line": "Le sujet comporte {n} pages.",
         "duration_line": "Durée : {d}",
     },
     "en": {
@@ -41,6 +44,7 @@ DEFAULT_LABELS: dict[str, dict[str, str]] = {
         "reference": "Reference",
         "correction": "Solutions",
         "pages_line": "This paper has {n} pages.",
+        "corrige_pages_line": "The exam paper has {n} pages.",
         "duration_line": "Duration: {d}",
     },
 }

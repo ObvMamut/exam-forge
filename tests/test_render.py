@@ -322,6 +322,7 @@ GERMAN = {
     "reference": "Quelle",
     "correction": "Lösungen",
     "pages_line": "Diese Klausur hat {n} Seiten.",
+    "corrige_pages_line": "Die Klausur hat {n} Seiten.",
     "duration_line": "Dauer: {d}",
 }
 
@@ -421,7 +422,7 @@ def many_answer_spaces(spec: dict) -> None:
 
 
 def pages_stated(pdf: Path) -> int:
-    m = re.search(r"Ce sujet comporte (\d+) pages", flat(pdf_text(pdf)))
+    m = re.search(r"(?:Ce|Le) sujet comporte (\d+) pages", flat(pdf_text(pdf)))
     assert m, "no pages line"
     return int(m.group(1))
 
@@ -450,9 +451,19 @@ def test_corrige_alone_renders_the_sujet_first(exam, course):
 
 def test_corrige_source_without_a_known_sujet_count_has_no_pages_line(exam, course):
     tex = build_tex(exam, course, "corrige")
-    assert "Ce sujet comporte" not in tex
-    assert "Ce sujet comporte 7 pages." in build_tex(exam, course, "corrige", sujet_pages=7)
+    assert "sujet comporte" not in tex
+    corrige = build_tex(exam, course, "corrige", sujet_pages=7)
+    assert "Le sujet comporte 7 pages." in corrige and "Ce sujet" not in corrige
     assert r"\pageref{bodyend}" in build_tex(exam, course, "sujet")
+
+
+def test_corrige_pages_line_names_the_exam_paper_in_english(exam, course_dir):
+    """The correction states the paper's page count, not its own: say so."""
+    edit_course(course_dir, lambda d: d.update(language="en"))
+    course = load_course(course_dir)
+    corrige = build_tex(exam, course, "corrige", sujet_pages=4)
+    assert "The exam paper has 4 pages." in corrige and "This paper has" not in corrige
+    assert "This paper has" in build_tex(exam, course, "sujet")
 
 
 @needs_latex
@@ -598,6 +609,7 @@ def test_english_course_without_labels_gets_english_words(exam, course_dir):
     assert "Duration: 2h" in sujet and "This paper has" in sujet
     assert "Exercise 1: " in sujet and "Question 1.1 (1 pts):" in sujet
     corrige = flat(pdf_text(render_exam(exam, course, "corrige")))
+    assert "The exam paper has" in corrige
     assert "Solutions" in corrige and "Solution:" in corrige and "Reference:" in corrige
     for french in ("Durée :", "Corrigé", "Référence", "Ce sujet", "Exercice"):  # title "Durées de trajet" is spec text
         assert french not in sujet + corrige
