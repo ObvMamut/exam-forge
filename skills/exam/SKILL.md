@@ -27,9 +27,8 @@ the code computed, a claim about a figure that nothing tested.
   to every `forge verify` and `forge render` (`--course <dir>`).
 
 **Headless runs** (`forge run exam final -d 3`) allow only `forge` and `pdftoppm`
-commands plus the Read, Write, Edit, Glob and Grep tools, and deny `forge run` and
-`forge render --no-verify-check`. Everything below uses only those: the Write tool
-creates directories, Glob lists files.
+commands plus the Read, Write, Edit, Glob and Grep tools, and deny `forge run`.
+Everything below uses only those: the Write tool creates directories, Glob lists files.
 
 ```
 <course>/                        # the course pack, written by /ingest: read only
@@ -59,15 +58,14 @@ exams/                           # in the current directory
 5. **No exam leaves unverified.** Render only after `forge verify` prints `OK` with no
    warning left, except one for a constant the statement itself sets (5c). Any edit
    afterwards means verify again: `forge render` and `forge history add` refuse a failing
-   or stale `verify.log`.
-6. **Never pass `--no-verify-check`** to `forge render`, in full or abbreviated. It exists
-   for forge's own tests; on an exam it typesets a correction nothing checked.
-7. **Write only inside the new exam directory**, plus `exams/history.json` through
+   or stale `verify.log`. There is no way around the gate: never write `verify.log`
+   yourself.
+6. **Write only inside the new exam directory**, plus `exams/history.json` through
    `forge history add`. Never modify the course pack.
-8. **Never quote personal data** (names, student numbers, e-mails) from lab docs: student
+7. **Never quote personal data** (names, student numbers, e-mails) from lab docs: student
    notebooks contain some. Never reuse a past paper's context or dataset, nor its questions
    word for word: same skills, new material.
-9. **All exam text is in `course.yaml` `language`**: titles, prompts, solutions, refs,
+8. **All exam text is in `course.yaml` `language`**: titles, prompts, solutions, refs,
    traps, captions, figure axis labels, and the Python names the statement introduces.
 
 ## Procedure
@@ -393,7 +391,9 @@ Questions printing values without `numeric: true`, printed values that no check
 targets, checks whose sides are the same expression or where one side reads the
 other's target, an `expect` using what a Code item defines, an `expr` not calling the
 code, missing exam-data or hand-made checks, missing traps. Fix everything it prints
-until it says `selfcheck OK`.
+until it says `selfcheck OK`. `forge verify` runs the same rules and reports each
+problem as an error starting with `selfcheck:`, so an exam that skips this step cannot
+verify.
 Then go through what it cannot see, item by item:
 
 - `expect` follows a genuinely different route, not the same formula with other names;
@@ -430,7 +430,7 @@ forge render <exam_dir> --course <course>
 ```
 
 XeLaTeX compiles both PDFs (up to a minute). It refuses unless `verify.log` is clean and
-newer than `exam.py` and `spec.yaml`: verify again, never bypass it (hard rule 6). On a
+newer than `exam.py` and `spec.yaml`: verify again (hard rule 5). On a
 LaTeX error it prints the end of the log: fix the text (an unescaped `_ % & #`, an
 unbalanced `$` or brace), then verify, then render.
 

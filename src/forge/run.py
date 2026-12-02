@@ -34,8 +34,9 @@ ALLOWED_TOOLS = (
     "Glob",
     "Grep",
 )
-# Deny wins over allow. No recursive run, and no render that skips the verify gate:
-# ``*--n*`` also catches the abbreviations argparse accepts (``--no-verify``, ``--n``).
+# Deny wins over allow. No recursive run. ``forge render`` has no option that skips the
+# verify gate any more; the second rule stays as defence in depth should one return
+# (``*--n*`` also catches the abbreviations argparse accepts, ``--no-verify``, ``--n``).
 DISALLOWED_TOOLS = ("Bash(forge run *)", "Bash(forge render *--n*)")
 _BILLING_PREFIXES = ("ANTHROPIC_", "CLAUDE_CODE_USE_", "CLAUDE_CODE_API_KEY_")
 

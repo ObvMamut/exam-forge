@@ -56,42 +56,38 @@ def item(spec, ex: int, pos: int):
     return spec["exercises"][ex]["body"][pos]
 
 
-def make_clean(spec) -> None:
-    """Bring the fixture up to the skill's rules (it predates them)."""
-    ex1 = spec["exercises"][0]
-    ex1["intro"] = ex1["intro"].replace("<< v.n >>", "<< v.n | int >>")
-    q = item(spec, 0, 1)
-    q["solution"] = q["solution"].replace("<< v.n - 1 >>", "<< (v.n - 1) | int >>")
-    q["checks"].append({"expr": "n", "expect": "len(df)"})
-    code = item(spec, 0, 2)
-    code["checks"] += [
-        {"expr": "centrer(np.array([1.0, 2.0, 6.0]))", "expect": "[-2.0, -1.0, 3.0]"},
-        {"expr": "[centrer(duree)[0], moyenne]", "expect": "[duree[0] - np.mean(duree), np.mean(duree)]"},
-    ]
-    ci = item(spec, 1, 1)
-    ci["numeric"] = True
-    ci["trap"] = "Prendre l'écart-type en 1/n."
-    ci["checks"] += [
-        {"expr": "ic_bas", "expect": "np.mean(duree) - z * np.std(duree, ddof=1) / len(duree) ** 0.5"},
-        {"expr": "ic_haut", "expect": "np.mean(duree) + z * np.std(duree, ddof=1) / len(duree) ** 0.5"},
-        {"expr": "z", "expect": "1.96"},  # printed by the exercise's text item
-    ]
-
-
 def test_selfcheck_clean_exam_passes(exam, capsys):
-    edit_spec(exam, make_clean)
     assert selfcheck(exam) == []
     assert main(["exam", "selfcheck", str(exam)]) == 0
     assert capsys.readouterr().out.startswith("selfcheck OK")
 
 
 def test_selfcheck_cli_reports_problems(exam, capsys):
+    edit_spec(exam, plant_gaps)
     assert main(["exam", "selfcheck", str(exam)]) == 1
     out = capsys.readouterr().out.splitlines()
     assert out[-1].startswith("selfcheck: ") and out[-1].endswith("problems")
 
 
-def test_selfcheck_flags_fixture_gaps(exam):
+def test_fixture_passes_selfcheck():
+    """Every fixture that renders also passes selfcheck (verify runs it)."""
+    assert selfcheck(FIXTURES / "exam_ok") == []
+
+
+def plant_gaps(spec) -> None:
+    """Break the rules the fixture follows: an unfiltered value, uncovered values, no edge case, no trap."""
+    ex1 = spec["exercises"][0]
+    ex1["intro"] = ex1["intro"].replace("<< v.n | int >>", "<< v.n >>")
+    code = item(spec, 0, 2)
+    code["checks"] = [c for c in code["checks"] if "np.array" not in c["expr"]]
+    ci = item(spec, 1, 1)
+    ci["numeric"] = False
+    ci["trap"] = None
+    ci["checks"] = [c for c in ci["checks"] if c["expr"] not in ("ic_bas", "ic_haut")]
+
+
+def test_selfcheck_flags_rule_gaps(exam):
+    edit_spec(exam, plant_gaps)
     out = selfcheck(exam)
     assert "Exercise 1 intro: << v.n >> has no | num(d), | int or | tex filter" in out
     assert "Question 2.1: prints v.ic_bas, v.ic_haut but numeric is not true" in out
@@ -101,14 +97,12 @@ def test_selfcheck_flags_fixture_gaps(exam):
 
 
 def test_selfcheck_seed_mismatch(exam):
-    edit_spec(exam, make_clean)
     path = exam / "exam.py"
     path.write_text(path.read_text(encoding="utf-8").replace("SEED = 7", "SEED = 8"), encoding="utf-8")
     assert "exam.py: SEED = 8 but spec.yaml seed = 7" in selfcheck(exam)
 
 
 def test_selfcheck_unseeded_randomness(exam):
-    edit_spec(exam, make_clean)
     path = exam / "exam.py"
     text = path.read_text(encoding="utf-8").replace(
         "    n = len(duree)", "    np.random.seed(3)\n    n = len(duree)"
@@ -120,7 +114,6 @@ def test_selfcheck_unseeded_randomness(exam):
 
 def test_selfcheck_expect_must_not_use_the_code(exam):
     def change(spec):
-        make_clean(spec)
         item(spec, 0, 2)["checks"][0]["expect"] = "centrer(duree)"
 
     edit_spec(exam, change)
@@ -129,7 +122,6 @@ def test_selfcheck_expect_must_not_use_the_code(exam):
 
 def test_selfcheck_check_must_call_the_code(exam):
     def change(spec):
-        make_clean(spec)
         item(spec, 0, 2)["checks"][0]["expr"] = "duree - np.mean(duree)"
 
     edit_spec(exam, change)
@@ -138,7 +130,6 @@ def test_selfcheck_check_must_call_the_code(exam):
 
 def test_selfcheck_needs_exam_data_check(exam):
     def change(spec):
-        make_clean(spec)
         code = item(spec, 0, 2)
         code["checks"] = [c for c in code["checks"] if "np.array" in c["expr"]]
 
@@ -154,7 +145,6 @@ def test_selfcheck_imports_are_not_code_definitions(exam):
     """(a) An import in the code neither counts as calling the code nor taints expect."""
 
     def change(spec):
-        make_clean(spec)
         code = item(spec, 0, 2)
         code["code"] = "import numpy as np\n" + code["code"]
         code["checks"][0]["expr"] = "np.mean(duree) * 0 + duree - moyenne"
@@ -178,7 +168,6 @@ def test_selfcheck_flags_tautologies(exam, expect, message):
     """(b) Comparing the printed value with itself, however it is written."""
 
     def change(spec):
-        make_clean(spec)
         q = item(spec, 0, 1)
         q["checks"][0] = {"expr": "moyenne", "expect": expect}
 
@@ -198,7 +187,6 @@ def test_selfcheck_coverage_needs_the_value_as_target(exam, check):
     """(c) A printed value is covered only when it is what a check compares."""
 
     def change(spec):
-        make_clean(spec)
         item(spec, 0, 1)["checks"][0] = check
 
     edit_spec(exam, change)
@@ -210,7 +198,6 @@ def test_selfcheck_values_in_trap_and_ref_need_checks(exam, field):
     """(d) Values printed in a trap or a ref are checked like the rest."""
 
     def change(spec):
-        make_clean(spec)
         q = item(spec, 0, 1)
         q[field] = "Oublier le facteur << v.z | num(2) >>."
 

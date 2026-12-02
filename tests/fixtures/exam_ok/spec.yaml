@@ -9,7 +9,7 @@ exercises:
     points: 10
     intro: >-
       On a relevé la durée (en minutes) du trajet domicile-université de
-      << v.n >> étudiants. Les durées sont dans le tableau \texttt{duree} et
+      << v.n | int >> étudiants. Les durées sont dans le tableau \texttt{duree} et
       dans la colonne \texttt{duree} du DataFrame \texttt{df}.
     body:
       - kind: figure
@@ -24,12 +24,14 @@ exercises:
         solution: >-
           $\bar{x} = << v.moyenne | num(2) >>$ min et
           $s = << v.ecart_type | num(2) >>$ min, en divisant par
-          $n - 1 = << v.n - 1 >>$.
+          $n - 1 = << (v.n - 1) | int >>$.
         checks:
           - expr: duree.sum() / n
             expect: moyenne
           - expr: np.sqrt(((duree - duree.mean()) ** 2).sum() / (n - 1))
             expect: ecart_type
+          - expr: n
+            expect: len(df)
         ref: TEST101 ch1
         trap: Diviser par $n$ au lieu de $n - 1$.
         space: S
@@ -55,6 +57,10 @@ exercises:
             expect: duree - moyenne
           - expr: centrer(df["duree"])
             expect: df["duree"] - df["duree"].mean()
+          - expr: centrer(np.array([1.0, 2.0, 6.0]))
+            expect: "[-2.0, -1.0, 3.0]"
+          - expr: "[centrer(duree)[0], moyenne]"
+            expect: "[duree[0] - np.mean(duree), np.mean(duree)]"
         ref: TEST101 ch1
         trap: Oublier les étiquettes d'axes.
         space: L
@@ -69,6 +75,7 @@ exercises:
       - kind: question
         points: 10
         pattern: confidence-interval
+        numeric: true
         prompt: >-
           Donner un intervalle de confiance à 95 \% pour la durée moyenne. Peut-on
           affirmer que la durée moyenne dépasse 20 minutes ?
@@ -79,5 +86,12 @@ exercises:
         checks:
           - expr: duree.mean() - z * duree.std(ddof=1) / np.sqrt(n) > 20
             expect: "True"
+          - expr: ic_bas
+            expect: np.mean(duree) - z * np.std(duree, ddof=1) / len(duree) ** 0.5
+          - expr: ic_haut
+            expect: np.mean(duree) + z * np.std(duree, ddof=1) / len(duree) ** 0.5
+          - expr: z  # printed by the exercise's text item
+            expect: "1.96"
         ref: TEST101 ch2
+        trap: Prendre l'écart-type en $1/n$.
         space: M

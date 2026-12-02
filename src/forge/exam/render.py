@@ -291,8 +291,7 @@ def _cmd_render(args: argparse.Namespace) -> int:
         print(f"error: {exam_dir} is not a directory", file=sys.stderr)
         return 1
     try:
-        if not args.no_verify_check:
-            check_verified(exam_dir)
+        check_verified(exam_dir)
         course = load_course(Path(args.course))
         values = run_build(exam_dir)  # one build, shared by both PDFs
         print(render_exam(exam_dir, course, "sujet", values=values))
@@ -308,9 +307,4 @@ def register(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("render", help="compile sujet.pdf and corrige.pdf of an exam with XeLaTeX")
     p.add_argument("exam_dir", help="exam directory holding exam.py and spec.yaml")
     p.add_argument("--course", default="course", help="course directory (default: ./course)")
-    p.add_argument(
-        "--no-verify-check",
-        action="store_true",
-        help="render even if verify.log is missing, failing or older than the sources",
-    )
     p.set_defaults(func=_cmd_render)

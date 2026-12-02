@@ -1,7 +1,8 @@
 """``forge exam selfcheck``: the exam skill's correctness rules, checked statically.
 
-The exam skill runs it before ``forge verify``. It reads ``spec.yaml`` and
-``exam.py`` and runs nothing; it reports what ``forge verify`` cannot see:
+The exam skill runs it before ``forge verify``, and ``forge verify`` runs it again,
+reporting each problem as an error (so ``forge render``'s gate covers these rules).
+It reads ``spec.yaml`` and ``exam.py`` and runs nothing; it reports:
 
 - ``SEED`` in exam.py differs from ``seed`` in spec.yaml, or randomness that does
   not come from ``np.random.default_rng(SEED)``;

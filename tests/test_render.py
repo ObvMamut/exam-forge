@@ -370,7 +370,11 @@ def test_measuring_a_prompt_does_not_step_counters(exam, course):
 
 def many_answer_spaces(spec: dict) -> None:
     """Five 10 cm answer spaces: the sujet runs to more pages than its short correction."""
-    item = {"kind": "question", "points": 2, "pattern": "mean-variance", "solution": "s", "ref": "r", "space": "L"}
+    item = {
+        "kind": "question", "points": 2, "pattern": "mean-variance", "solution": "s", "ref": "r", "trap": "t",
+        "space": "L",
+    }
+    spec["exercises"][0]["intro"] = "Cinq questions."
     spec["exercises"][0]["body"] = [{**item, "prompt": f"Question numéro {i}"} for i in range(5)]
 
 
@@ -433,7 +437,8 @@ def test_cli_render_writes_both(exam, course_dir):
 @needs_latex
 def test_cli_render_reports_failure(exam, course_dir, capsys):
     edit_spec(exam, lambda s: s["exercises"][1]["body"].insert(0, {"kind": "text", "body": "\\nope"}))
-    assert main(["render", str(exam), "--course", str(course_dir), "--no-verify-check"]) == 1
+    verified(exam, course_dir)  # verify compiles no LaTeX: the error shows at render
+    assert main(["render", str(exam), "--course", str(course_dir)]) == 1
     assert "Undefined control sequence" in capsys.readouterr().err
 
 
@@ -445,6 +450,12 @@ def test_cli_render_builds_once_for_both_pdfs(exam, course_dir, monkeypatch):
     monkeypatch.setattr(render_mod, "run_build", lambda d: calls.append(d) or real(d))
     assert main(["render", str(exam), "--course", str(course_dir)]) == 0
     assert len(calls) == 1
+
+
+def test_cli_render_has_no_verify_bypass(exam, course_dir, capsys):
+    with pytest.raises(SystemExit):
+        main(["render", str(exam), "--course", str(course_dir), "--no-verify-check"])
+    assert "unrecognized arguments" in capsys.readouterr().err
 
 
 def test_cli_render_refuses_without_verify_log(exam, course_dir, capsys):

@@ -37,11 +37,13 @@ finals with corrections, and it is already ingested.
 
 ### What "checked" means
 
-Every number in a generated exam comes out of Python code. `forge verify` then recomputes
-each printed value by a second, independent route: a loop against a vectorised formula,
-a simulation against a closed form, pandas against NumPy. Every code answer is run on
-the exam data and on a hand-made edge case. `forge render` refuses an exam until those
-checks pass.
+Every number in a generated exam comes out of Python code. For each printed value, Claude
+writes a check that recomputes it by a second route: a loop against a vectorised formula,
+a simulation against a closed form, pandas against NumPy. `forge verify` runs every check
+and enforces the rules mechanically: every printed value is the target of a check, no
+check compares a value with itself, every code answer is checked on the exam data and on
+a hand-made edge case, and all randomness comes from one seed. `forge render` refuses an
+exam until `forge verify` passes, and has no option to skip that.
 
 This catches wrong arithmetic, mistyped numbers and broken reference code. It does not
 prove that the exam is good. Whether a question is clear, fair, at the right level and

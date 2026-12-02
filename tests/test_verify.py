@@ -49,6 +49,15 @@ def body(spec, ex: int, pos: int):
     return spec["exercises"][ex]["body"][pos]
 
 
+def engine_errors(report) -> list[str]:
+    """The errors of the check engine itself, without selfcheck's rules.
+
+    Tests of the engine (isolation, comparison) use minimal checks that the rules
+    would reject, e.g. a single check on a code item.
+    """
+    return [e for e in report.errors if not e.startswith("selfcheck: ")]
+
+
 def test_ok_exam_passes(exam, course):
     report = verify_exam(exam, course)
     assert report.errors == []
@@ -59,6 +68,19 @@ def test_ok_exam_passes(exam, course):
     assert log.startswith("OK")
     assert report.values["n"] == "40"
     assert report.values["moyenne"].startswith("21.627")
+
+
+def test_selfcheck_problems_are_verify_errors(exam, course):
+    """verify runs selfcheck: a printed value no check targets fails verify, so render's gate covers it."""
+    def change(spec):
+        q = body(spec, 0, 1)
+        q["solution"] += " On retiendra $z = << v.z | num(2) >>$."
+
+    edit_spec(exam, change)
+    report = verify_exam(exam, course)
+    assert not report.ok
+    assert "selfcheck: Question 1.1: printed v.z not covered by its checks" in report.errors
+    assert "error: selfcheck: Question 1.1: printed v.z" in (exam / "verify.log").read_text(encoding="utf-8")
 
 
 def test_wrong_numeric_answer_fails(exam, course):
@@ -82,7 +104,7 @@ def test_wrong_reference_code_fails(exam, course):
     report = verify_exam(exam, course)
     assert not report.ok
     errors = [e for e in report.errors if e.startswith("Code 1.2:")]
-    assert len(errors) == 2  # both checks catch it
+    assert len(errors) == 4  # every check catches it
     assert "centrer(duree) = " in errors[0]
 
 
@@ -227,7 +249,7 @@ def test_code_cannot_mutate_data_for_other_items(exam, course):
 
     edit_spec(exam, change)
     report = verify_exam(exam, course)
-    assert report.errors == []
+    assert engine_errors(report) == []
 
 
 def test_decimal_literal_in_block_statement_warns(exam, course):
@@ -429,7 +451,7 @@ def test_result_of_a_library_type_still_compares(exam, course):
         ]
 
     edit_spec(exam, change)
-    assert verify_exam(exam, course).errors == []
+    assert engine_errors(verify_exam(exam, course)) == []
 
 
 def test_pickling_a_result_is_time_limited(exam, course):
@@ -558,7 +580,7 @@ def test_check_side_effects_do_not_reach_next_check(exam, course):
         ]
 
     edit_spec(exam, change)
-    assert verify_exam(exam, course).errors == []
+    assert engine_errors(verify_exam(exam, course)) == []
 
 
 def test_inner_time_limit_is_capped_by_outer():
@@ -609,7 +631,7 @@ def test_nested_time_limit_rearms_outer_alarm():
 def test_decimal_literal_warns(exam, course):
     def change(spec):
         q = body(spec, 0, 1)
-        q["prompt"] = "Arrondir à 0.01 près, sachant que << v.z | num(2) >> vaut 1,96."
+        q["prompt"] = "Arrondir à 0.01 près les << v.n | int >> durées, avec z = 1,96."
         q["solution"] = q["solution"] + " Soit environ 21.63 min.<# arrondi 2.5 #>"
 
     edit_spec(exam, change)
@@ -698,7 +720,7 @@ def test_unmasked_masked_array_result_passes_verification(exam, course):
             checks=[{"expr": "np.ma.masked_greater(duree, 1000)", "expect": "duree"}]
         ),
     )
-    assert verify_exam(exam, course).errors == []
+    assert engine_errors(verify_exam(exam, course)) == []
 
 
 def test_close_lax_eq_got_never_matches():

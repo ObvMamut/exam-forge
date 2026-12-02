@@ -84,7 +84,8 @@ class _Timeout(BaseException):
 def verify_exam(exam_dir: Path, course: Course) -> VerifyReport:
     """Build the exam's data, run every check and cross-check the spec.
 
-    Order after ``build()``: the figures (mtimes only, before any expect or
+    First the static rules of ``forge exam selfcheck`` (each problem is an error
+    prefixed ``selfcheck:``). Order after ``build()``: the figures (mtimes only, before any expect or
     check code could save over them), the expected values, the checks, then the
     texts, on a copy. ``_run_checks`` states what that order leaves open.
     Always writes ``exam_dir/verify.log``; ``ok`` is false if there is any error.
@@ -108,6 +109,7 @@ def verify_exam(exam_dir: Path, course: Course) -> VerifyReport:
     values = {name: _short(value) for name, value in (v or {}).items()}
 
     if spec is not None:
+        errors += _selfcheck(exam_dir, spec)
         errors += _check_points(spec, course)
         errors += _check_patterns(spec, course)
         warnings += _decimal_warnings(spec)
@@ -293,6 +295,13 @@ def _check_figures(exam_dir: Path, spec: ExamSpec, before: dict[str, int | None]
         elif now == before.get(path):
             errors.append(f"{where}: not written by build() (stale file from an earlier run)")
     return errors
+
+
+def _selfcheck(exam_dir: Path, spec: ExamSpec) -> list[str]:
+    """The exam skill's static rules (``forge exam selfcheck``), as errors: verify OK implies them."""
+    from forge.exam.selfcheck import check_exam_py, check_spec
+
+    return [f"selfcheck: {p}" for p in check_exam_py(exam_dir, spec.seed) + check_spec(spec)]
 
 
 def _check_points(spec: ExamSpec, course: Course) -> list[str]:
