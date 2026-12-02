@@ -1,0 +1,1 @@
+{"required": ["n", "p"], "description": "Animated train/test split (holdout with proportion p, repeated, or k-fold) of a small labelled dataset with the test error of each repetition or fold."}

@@ -1,0 +1,1 @@
+{"required": ["a", "b"], "description": "Logistic curve pi(x)=1/(1+exp(-(a+bx))) with the 1/2 threshold, its decision boundary x=-a/b, class-coloured points and sliders for a and b."}

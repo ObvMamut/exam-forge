@@ -1,0 +1,1 @@
+{"required": ["family"], "description": "Log-likelihood curve over the parameter (Bernoulli, Poisson or normal mean) with the argmax marked and a sample-size slider showing the curve sharpen."}
