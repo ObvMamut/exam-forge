@@ -22,6 +22,7 @@ COMMAND_MODULES: tuple[str, ...] = (
     "forge.exam.verify",
     "forge.video.pipeline",
     "forge.video.setup",
+    "forge.lecture.build",
 )
 
 

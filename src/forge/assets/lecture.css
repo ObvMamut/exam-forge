@@ -1,0 +1,282 @@
+/* Forge lecture player styles. System fonts only: the page loads nothing. */
+
+:root {
+  color-scheme: light dark;
+
+  --bg: #f4f5f7;
+  --surface: #ffffff;
+  --ink: #1b2330;
+  --muted: #586374;
+  --rule: #dde1e8;
+  --accent: #0969da;
+  --trap-bg: #fff3f1;
+
+  --kind-intuition: #9a6700;
+  --kind-definition: #0969da;
+  --kind-property: #1a7f37;
+  --kind-example: #8250df;
+  --kind-summary: #586374;
+  --kind-trap: #cf222e;
+  --kind-formula: #0969da;
+  --kind-derivation: #1b2330;
+  --kind-viz: #1a7f37;
+  --kind-exam: #0b7285;
+
+  /* Widget contract (--fw-*): widgets paint with these only. */
+  --fw-bg: #ffffff;
+  --fw-fg: #1f2328;
+  --fw-muted: #6e7781;
+  --fw-grid: #d8dee4;
+  --fw-accent: #0969da;
+  --fw-series-1: #0969da;
+  --fw-series-2: #cf222e;
+  --fw-series-3: #1a7f37;
+  --fw-series-4: #9a6700;
+  --fw-series-5: #8250df;
+
+  --serif: Charter, "Bitstream Charter", "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
+  --sans: "Avenir Next", "Segoe UI", "Helvetica Neue", system-ui, -apple-system, sans-serif;
+
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1319;
+    --surface: #151b23;
+    --ink: #e4eaf1;
+    --muted: #9aa6b4;
+    --rule: #28313c;
+    --accent: #58a6ff;
+    --trap-bg: #2a1718;
+
+    --kind-intuition: #d4a72c;
+    --kind-definition: #58a6ff;
+    --kind-property: #3fb950;
+    --kind-example: #a371f7;
+    --kind-summary: #9aa6b4;
+    --kind-trap: #ff7b72;
+    --kind-formula: #58a6ff;
+    --kind-derivation: #e4eaf1;
+    --kind-viz: #3fb950;
+    --kind-exam: #39c5bb;
+
+    --fw-bg: #151b23;
+    --fw-fg: #e6edf3;
+    --fw-muted: #8b949e;
+    --fw-grid: #30363d;
+    --fw-accent: #58a6ff;
+    --fw-series-1: #58a6ff;
+    --fw-series-2: #ff7b72;
+    --fw-series-3: #3fb950;
+    --fw-series-4: #d29922;
+    --fw-series-5: #a371f7;
+  }
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: clamp(17px, 1.05vw + 12px, 22px);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body { display: flex; flex-direction: column; overflow: hidden; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+
+/* progress ------------------------------------------------------------ */
+
+.progress {
+  position: fixed; inset: 0 0 auto 0; height: 3px; z-index: 5;
+  background: var(--rule);
+}
+.progress > div {
+  height: 100%; background: var(--accent);
+  transform: scaleX(0); transform-origin: left center;
+  transition: transform 0.45s var(--ease);
+}
+
+/* stage ----------------------------------------------------------------- */
+
+#stage {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden;
+  padding: clamp(3rem, 13vh, 8rem) clamp(1.25rem, 4vw, 3rem) 6rem;
+  outline: none;
+  scroll-padding-bottom: 6rem;
+}
+
+.step {
+  width: 100%; max-width: 72rem; margin: 0 auto;
+  display: grid; grid-template-columns: 9.5rem minmax(0, 1fr); column-gap: 2.25rem;
+  transition: opacity 0.4s var(--ease), transform 0.5s var(--ease);
+}
+.step.enter-next { opacity: 0; transform: translateX(28px); }
+.step.enter-prev { opacity: 0; transform: translateX(-28px); }
+
+.gutter {
+  grid-column: 1; text-align: right; padding-top: 0.55rem;
+  font-family: var(--sans); font-size: 0.8rem; line-height: 1.35;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 0.35rem;
+}
+.gutter .kind { font-weight: 650; letter-spacing: 0.01em; color: var(--tone, var(--muted)); }
+.gutter .sub { color: var(--muted); max-width: 9.5rem; }
+
+.body {
+  grid-column: 2; min-width: 0; max-width: 44rem;
+  border-left: 2px solid var(--tone, var(--rule)); padding-left: 2rem;
+}
+.step-viz .body, .step-formula .body { max-width: 56rem; }
+
+h1, h2 { font-weight: 600; margin: 0; text-wrap: balance; }
+h2 { font-size: 1.55rem; line-height: 1.25; letter-spacing: -0.012em; margin-bottom: 1rem; }
+
+.prose > :first-child { margin-top: 0; }
+.prose > :last-child { margin-bottom: 0; }
+.prose p { margin: 0 0 0.9em; }
+.prose ul, .prose ol { padding-left: 1.3em; margin: 0 0 0.9em; }
+.prose li { margin: 0.2em 0; }
+.prose code { font-size: 0.88em; background: var(--surface); padding: 0.1em 0.35em; border-radius: 4px; }
+.prose table { border-collapse: collapse; margin: 0.8em 0; font-size: 0.95em; }
+.prose th, .prose td { border-bottom: 1px solid var(--rule); padding: 0.3em 0.9em 0.3em 0; text-align: left; }
+.prose a { color: var(--accent); }
+.prose .katex-display { margin: 0.9em 0; overflow-x: auto; overflow-y: hidden; }
+.math.block { margin: 0.4em 0; }
+
+/* title ------------------------------------------------------------------ */
+
+.step-title { display: block; padding-top: min(14vh, 8rem); }
+.step-title .body { border: 0; padding: 0; max-width: 46rem; margin-left: calc(9.5rem + 2.25rem); }
+.step-title h1 { font-size: clamp(2.3rem, 5.2vw, 4rem); line-height: 1.08; letter-spacing: -0.025em; }
+.step-title .subtitle {
+  margin: 1.4rem 0 0; font-size: 1.3rem; color: var(--muted);
+  padding-top: 1.1rem; border-top: 2px solid var(--accent); display: inline-block;
+}
+
+/* kinds ------------------------------------------------------------------- */
+
+.kind-intuition { --tone: var(--kind-intuition); }
+.kind-definition { --tone: var(--kind-definition); }
+.kind-property { --tone: var(--kind-property); }
+.kind-example { --tone: var(--kind-example); }
+.kind-summary { --tone: var(--kind-summary); }
+.step-formula { --tone: var(--kind-formula); }
+.step-derivation { --tone: var(--kind-derivation); }
+.step-viz { --tone: var(--kind-viz); }
+.step-trap { --tone: var(--kind-trap); }
+.step-exam { --tone: var(--kind-exam); }
+
+.step-trap .body {
+  background: var(--trap-bg); padding: 1.3rem 1.6rem 1.3rem 2rem; border-radius: 0 8px 8px 0;
+}
+.step-trap .gutter { padding-top: 1.85rem; }
+
+/* formula ----------------------------------------------------------------- */
+
+.plate {
+  background: var(--surface); border: 1px solid var(--rule); border-radius: 8px;
+  padding: 1.2rem 1.5rem; margin: 0.4rem 0 1.2rem; font-size: 1.35em;
+  overflow-x: auto; overflow-y: hidden;
+}
+.plate .katex-display { margin: 0.7em 0; }
+.plate .enclosing {
+  opacity: 0; filter: blur(7px);
+  transition: opacity 0.5s var(--ease), filter 0.6s var(--ease);
+}
+.plate .enclosing.shown { opacity: 1; filter: none; }
+.caption { color: var(--muted); font-size: 0.95em; }
+
+/* derivation / exam solution ---------------------------------------------- */
+
+.lines { list-style: none; margin: 0; padding: 0; }
+.line {
+  padding: 0.35rem 0; opacity: 0; transform: translateY(8px);
+  transition: opacity 0.45s var(--ease), transform 0.5s var(--ease);
+}
+.line.shown { opacity: 1; transform: none; }
+.line .tex .katex-display { margin: 0.35em 0; text-align: left; }
+.line .tex .katex-display > .katex { text-align: left; }
+.line .why { color: var(--muted); font-size: 0.88em; font-family: var(--sans); margin-top: 0.1rem; }
+.why p { margin: 0; }
+
+.prompt { margin-bottom: 1.6rem; }
+.solution {
+  border-top: 1px solid var(--rule); padding-top: 0.9rem;
+  opacity: 0; transition: opacity 0.4s var(--ease);
+}
+.solution.shown { opacity: 1; }
+.solution-label { font-family: var(--sans); font-size: 0.8rem; font-weight: 650; color: var(--tone); margin-bottom: 0.4rem; }
+.step-exam .lines { counter-reset: sol; }
+.step-exam .line { counter-increment: sol; position: relative; padding-left: 1.9rem; }
+.step-exam .line::before {
+  content: counter(sol); position: absolute; left: 0; top: 0.5rem;
+  font-family: var(--sans); font-size: 0.8rem; font-weight: 650; color: var(--tone);
+}
+
+/* viz --------------------------------------------------------------------- */
+
+.vizbox {
+  background: var(--fw-bg); color: var(--fw-fg); border: 1px solid var(--rule);
+  border-radius: 8px; padding: 1rem 1.2rem; font-family: var(--sans); font-size: 0.9rem; line-height: 1.4;
+}
+.vizbox svg { display: block; width: 100%; height: auto; max-height: 60vh; }
+.vizbox button, .vizbox input, .vizbox select {
+  font: inherit; color: inherit;
+}
+.vizbox button {
+  background: transparent; border: 1px solid var(--rule); border-radius: 6px; padding: 0.25rem 0.8rem; cursor: pointer;
+}
+.vizbox button:hover { border-color: var(--fw-accent); }
+.vizbox input[type="range"] { accent-color: var(--fw-accent); }
+.hint { font-family: var(--sans); font-size: 0.78rem; color: var(--muted); margin-top: 0.5rem; }
+.viz-error { color: var(--kind-trap); margin: 0.5rem 0; }
+.step-viz .caption { margin-top: 0.9rem; }
+
+/* footer ------------------------------------------------------------------ */
+
+footer {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  padding: 0.6rem clamp(1.25rem, 4vw, 3rem); border-top: 1px solid var(--rule); background: var(--bg);
+  font-family: var(--sans); font-size: 0.78rem; color: var(--muted);
+}
+footer .source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+footer .nav { display: flex; align-items: center; gap: 0.5rem; flex: none; }
+footer .nav span { min-width: 5.5rem; text-align: center; font-variant-numeric: tabular-nums; }
+footer button {
+  width: 2rem; height: 2rem; display: grid; place-items: center; padding: 0;
+  border: 1px solid var(--rule); border-radius: 50%; background: var(--surface); color: var(--ink);
+  font: inherit; font-size: 1rem; cursor: pointer; transition: border-color 0.2s, opacity 0.2s;
+}
+footer button:hover:not(:disabled) { border-color: var(--accent); }
+footer button:disabled { opacity: 0.35; cursor: default; }
+
+/* narrow screens --------------------------------------------------------- */
+
+@media (max-width: 760px) {
+  .step { display: block; }
+  .gutter { flex-direction: row; align-items: baseline; justify-content: flex-start; text-align: left; gap: 0.7rem; padding: 0 0 0.6rem; }
+  .gutter .sub { max-width: none; }
+  .body { border-left: 0; padding-left: 0; }
+  .step-trap .body { border-radius: 8px; padding: 1.1rem 1.2rem; }
+  .step-title .body { margin-left: 0; }
+  .plate { font-size: 1.1em; padding: 0.8rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .step, .progress > div, .line, .solution, .plate .enclosing { transition: none; }
+  .plate .enclosing { filter: none; }
+}
+
+@media print {
+  body { overflow: visible; display: block; }
+  #stage { overflow: visible; }
+  .line, .solution, .plate .enclosing { opacity: 1; transform: none; filter: none; }
+}

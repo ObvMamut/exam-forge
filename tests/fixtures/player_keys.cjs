@@ -1,0 +1,108 @@
+// Drives player.js in a node vm with a minimal fake DOM and reports where keys land.
+// usage: node player_keys.cjs <path to player.js>
+const vm = require("vm");
+const fs = require("fs");
+
+class El {
+  constructor(tag) {
+    this.tagName = String(tag).toUpperCase();
+    this.children = [];
+    this.parentNode = null;
+    this.listeners = {};
+    this.attrs = {};
+    this.style = {};
+    this.dataset = {};
+    this.classList = { toggle() {}, add() {}, remove() {}, contains: () => false };
+    this.className = "";
+    this.innerHTML = "";
+    this.textContent = "";
+    this.hidden = false;
+    this.disabled = false;
+    this.scrollTop = 0;
+    this.offsetWidth = 0;
+  }
+  appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
+  querySelectorAll() { return []; }
+  closest() { return null; }
+  blur() {}
+  scrollIntoView() {}
+}
+
+function run(steps, setup) {
+  const ids = {};
+  const mk = (id, tag) => (ids[id] = new El(tag || "div"));
+  const bar = mk("progress-bar");
+  bar.parentNode = new El("div");
+  ["stage", "position", "prev", "next"].forEach((id) => mk(id, id === "prev" || id === "next" ? "button" : "div"));
+  const data = mk("lecture-data");
+  data.textContent = JSON.stringify({ lang: "fr", steps });
+  const docListeners = {};
+  const document = {
+    readyState: "loading",
+    getElementById: (id) => ids[id] || null,
+    createElement: (tag) => new El(tag),
+    addEventListener: (t, f) => (docListeners[t] = docListeners[t] || []).push(f),
+  };
+  const location = { hash: "" };
+  const errors = [];
+  const ctx = vm.createContext({
+    window: { addEventListener() {}, matchMedia: () => ({ matches: true }) },
+    document,
+    location,
+    history: { replaceState: (_s, _t, h) => { location.hash = h; } },
+    console: { error: (e) => errors.push(e) },
+    Math, JSON, Object, String, Boolean, Array, Number,
+  });
+  ctx.ForgeWidgets = undefined;
+  vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), ctx);
+  if (setup) setup(ctx.window.ForgeWidgets); // widgets register before the player starts
+  docListeners.DOMContentLoaded.forEach((f) => f());
+  const key = (k, tagName, type) => {
+    let prevented = false;
+    docListeners.keydown.forEach((f) =>
+      f({ key: k, target: { tagName, type, isContentEditable: false }, preventDefault() { prevented = true; } }));
+    return prevented;
+  };
+  return { key, location, ids, errors };
+}
+
+const formula = { type: "formula", title: "F", html: 0, parts: 4, caption_html: null };
+
+const out = {};
+{
+  const t = run([formula]);
+  t.key("ArrowRight", "BUTTON");
+  out.after_button = t.location.hash;
+  t.key("PageDown", "BUTTON");
+  out.after_page_button = t.location.hash;
+  t.key("ArrowRight", "INPUT", "text");
+  out.after_text_input = t.location.hash;
+  t.key("ArrowRight", "INPUT", "range");
+  out.after_range_arrow = t.location.hash;
+  t.key("PageUp", "INPUT", "range");
+  out.after_range_page = t.location.hash;
+  t.key(" ", "BUTTON");
+  out.after_space_on_button = t.location.hash;
+}
+{
+  // widget whose onStep callback throws: the player reports it and keeps working
+  const viz = { type: "viz", title: "V", widget: "demo", params: {}, caption_html: null };
+  const t = run([viz, formula], (W) =>
+    W.register("demo", {
+      mount(el, params, ctl) {
+        ctl.onStep(() => { throw new Error("demo: boom"); });
+        return { stepsCount: 2 };
+      },
+    }));
+  try {
+    t.key("ArrowRight", "DIV");
+    t.key("ArrowRight", "DIV");
+    out.broken_widget_survives = true;
+  } catch (err) {
+    out.broken_widget_survives = false;
+  }
+  out.broken_widget_message = t.errors.length ? t.errors[0].message : null;
+}
+process.stdout.write(JSON.stringify(out));
