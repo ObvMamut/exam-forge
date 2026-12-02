@@ -1,33 +1,38 @@
 """Tolerant equality for ``forge verify`` checks.
 
 ``close`` is strict wherever a lenient answer could hide a wrong correction:
-nan and infinities never match, shapes must agree (no broadcasting), a bool
-only matches a bool, and a string only matches an equal string.
+nan and infinities never match, shapes must agree (no broadcasting), integers
+match exactly, pandas labels must agree, a bool only matches a bool, and a
+string only matches an equal string.
 """
 
 from __future__ import annotations
 
 import cmath
 import math
-from numbers import Number
+from numbers import Integral, Number
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
 _NUMERIC_KINDS = "iufc"  # signed, unsigned, float, complex
+_INT_KINDS = "iu"
+_LABELLED = (pd.Series, pd.DataFrame)
 
 
 def close(a: Any, b: Any, rel: float, abs: float) -> bool:
     """True if ``a`` matches ``b`` within ``rel`` and ``abs``, as ``math.isclose``.
 
-    Numbers, numpy arrays and pandas Series/DataFrames (via ``.to_numpy()``,
-    ignoring the index) compare numerically; lists and tuples elementwise;
-    bools and strings exactly; anything else with ``==``.
+    Numbers, numpy arrays and pandas objects (via ``.to_numpy()``) compare
+    numerically, but exactly when both sides are integer-typed. When both sides
+    are a Series or DataFrame, the index labels (and the columns) must match
+    too, by value. Lists and tuples compare elementwise; bools and strings
+    exactly; anything else with ``==``.
     """
-    if not (rel >= 0 and abs >= 0):
-        raise ValueError(f"tolerances must be non-negative, got rel={rel}, abs={abs}")
-    return _close(_plain(a), _plain(b), rel, abs)
+    if not (0 <= rel < math.inf and 0 <= abs < math.inf):
+        raise ValueError(f"tolerances must be finite and non-negative, got rel={rel}, abs={abs}")
+    return _close(a, b, rel, abs)
 
 
 def _plain(x: Any) -> Any:
@@ -38,17 +43,30 @@ def _plain(x: Any) -> Any:
     return x
 
 
+def _same_labels(a: Any, b: Any, rel: float, atol: float) -> bool:
+    """Index labels, and columns for two DataFrames, equal by value (not by dtype)."""
+    pairs = [(a.index, b.index)]
+    if isinstance(a, pd.DataFrame) and isinstance(b, pd.DataFrame):
+        pairs.append((a.columns, b.columns))
+    return all(_close(x.to_numpy(), y.to_numpy(), rel, atol) for x, y in pairs)
+
+
 def _close(a: Any, b: Any, rel: float, atol: float) -> bool:
+    if isinstance(a, _LABELLED) and isinstance(b, _LABELLED) and not _same_labels(a, b, rel, atol):
+        return False
+    a, b = _plain(a), _plain(b)
     if isinstance(a, np.ndarray) and isinstance(b, np.ndarray):
         return _close_arrays(a, b, rel, atol)
     if _is_sequence(a) or _is_sequence(b):
         if not (_is_sequence(a) and _is_sequence(b)) or len(a) != len(b):
             return False
-        return all(_close(_plain(x), _plain(y), rel, atol) for x, y in zip(a, b))
+        return all(_close(x, y, rel, atol) for x, y in zip(a, b))
     if isinstance(a, (bool, np.bool_)) or isinstance(b, (bool, np.bool_)):
         return isinstance(a, (bool, np.bool_)) and isinstance(b, (bool, np.bool_)) and bool(a) == bool(b)
     if isinstance(a, str) or isinstance(b, str):
         return isinstance(a, str) and isinstance(b, str) and a == b
+    if isinstance(a, Integral) and isinstance(b, Integral):  # bools are handled above
+        return bool(a == b)
     if isinstance(a, Number) and isinstance(b, Number):
         return _close_numbers(a, b, rel, atol)
     result = a == b
@@ -72,6 +90,8 @@ def _close_arrays(a: np.ndarray, b: np.ndarray, rel: float, atol: float) -> bool
     if a.shape != b.shape:
         return False
     ka, kb = a.dtype.kind, b.dtype.kind
+    if ka in _INT_KINDS and kb in _INT_KINDS:
+        return bool(np.array_equal(a, b))
     if ka in _NUMERIC_KINDS and kb in _NUMERIC_KINDS:
         dtype = np.complex128 if "c" in (ka, kb) else np.float64  # no unsigned wrap-around
         x, y = a.astype(dtype), b.astype(dtype)
