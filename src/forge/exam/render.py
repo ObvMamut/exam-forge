@@ -1,0 +1,280 @@
+"""``forge render``: compile an exam's blank paper and correction with XeLaTeX.
+
+The exam directory holds ``exam.py`` and ``spec.yaml`` (see ``forge verify``).
+``render_exam`` rebuilds the values ``v`` with ``run_build``, fills
+``templates/exam.tex.j2`` and runs ``latexmk`` in ``exam_dir/build/``; the PDF is
+copied to ``exam_dir/<which>.pdf``.
+
+Spec text is LaTeX already and is rendered as is. Plain strings (course header,
+labels, the ``tex`` filter on data values) are escaped.
+"""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import subprocess
+import sys
+from datetime import date
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
+
+import jinja2
+
+from forge.course import exam_labels
+from forge.exam.spec import Code, ExamSpec, Figure, Question, Text, item_numbers, load_spec
+from forge.exam.textfmt import make_env, tex
+from forge.exam.verify import LOG_NAME, BuildError, run_build
+
+if TYPE_CHECKING:
+    from forge.course import Course
+
+Which = Literal["sujet", "corrige"]
+LATEX_TIMEOUT = 300.0  # seconds
+LOG_TAIL = 30
+REFCARD = "refcard.pdf"
+SPACE_CM = {"S": 3, "M": 6, "L": 10}
+BABEL = {"fr": "french", "en": "english"}
+PAGES_LABEL = "bodyend"  # placed before the reference card, see the template
+
+
+class RenderError(Exception):
+    """LaTeX could not produce the PDF; the message carries the end of the log."""
+
+
+def academic_year(today: date) -> str:
+    """The academic year starting on September 1st: 2026-12-02 gives ``2026-2027``."""
+    start = today.year if today.month >= 9 else today.year - 1
+    return f"{start}-{start + 1}"
+
+
+def _points(x: float, language: str) -> str:
+    s = f"{x:f}".rstrip("0").rstrip(".")
+    return s.replace(".", ",") if language == "fr" else s
+
+
+def _fill(template: str, **placeholders: str) -> str:
+    """Escape a plain-text ``template`` and substitute its ``{name}`` placeholders.
+
+    ``placeholders`` values are inserted verbatim (LaTeX), after escaping.
+    """
+    marks = {name: f"\x00{name}\x00" for name in placeholders}
+    for name, mark in marks.items():
+        template = template.replace("{" + name + "}", mark)
+    out = tex(template)
+    for name, mark in marks.items():
+        out = out.replace(mark, placeholders[name])
+    return out
+
+
+def _header(course: Course, spec: ExamSpec, today: date) -> dict[str, str]:
+    fmt = course.config.formats.get(spec.kind)
+    if fmt is None:
+        raise RenderError(
+            f"course {course.config.code} has no exam format {spec.kind!r} "
+            f"(known: {', '.join(course.config.formats)})"
+        )
+    labels = exam_labels(course.config)
+    h = fmt.header
+    header = {
+        "course_line": tex(h["course_line"]),
+        "year": _fill(h["year_label"], year=academic_year(today)),
+        "title": tex(h["title"]),
+        "rules": tex(h["rules"]),
+        "duration_line": _fill(labels["duration_line"], d=tex(fmt.duration)),
+        "pages_line": _fill(labels["pages_line"], n=rf"\pageref{{{PAGES_LABEL}}}"),
+        "id_line": tex(h["id_line"]) if h.get("id_line") else "",
+    }
+    return header
+
+
+def _blocks(
+    spec: ExamSpec, labels: dict[str, str], language: str, render: Any
+) -> list[dict[str, Any]]:
+    numbers = {id(item): n for n, item in item_numbers(spec)}
+    exercises: list[dict[str, Any]] = []
+    for i, ex in enumerate(spec.exercises, start=1):
+        blocks: list[dict[str, Any]] = []
+        for item in ex.body:
+            if isinstance(item, Text):
+                blocks.append({"kind": "text", "body": render(item.body)})
+            elif isinstance(item, Figure):
+                blocks.append(
+                    {
+                        "kind": "figure",
+                        "path": item.path,
+                        "caption": render(item.caption),
+                        "width": f"{item.width:g}",
+                    }
+                )
+            else:
+                assert isinstance(item, (Question, Code))
+                word = labels["code" if isinstance(item, Code) else "question"]
+                head = f"{word} {numbers[id(item)]} ({_points(item.points, language)} {labels['points']})"
+                blocks.append(
+                    {
+                        "kind": "item",
+                        "head": head + _colon(language),
+                        "prompt": render(item.prompt),
+                        "solution": render(item.solution),
+                        "code": item.code.rstrip("\n") if isinstance(item, Code) else "",
+                        "ref": render(item.ref),
+                        "trap": render(item.trap) if item.trap else "",
+                        "space": SPACE_CM[item.space],
+                    }
+                )
+        exercises.append(
+            {
+                "number": i,
+                "title": render(ex.title),
+                "points": _points(ex.points, language),
+                "intro": render(ex.intro),
+                "blocks": blocks,
+                "last": i == len(spec.exercises),
+            }
+        )
+    if exercises and exercises[-1]["blocks"]:
+        exercises[-1]["blocks"][-1]["last"] = True
+    for ex in exercises:
+        for b in ex["blocks"]:
+            b.setdefault("last", False)
+    return exercises
+
+
+def _colon(language: str) -> str:
+    return " :" if language == "fr" else ":"
+
+
+def build_tex(
+    exam_dir: Path,
+    course: Course,
+    which: Which,
+    today: date | None = None,
+    *,
+    values: dict[str, Any] | None = None,
+    refcard: str | None = None,
+) -> str:
+    """The LaTeX source of ``which``; ``values`` defaults to ``run_build(exam_dir)``."""
+    exam_dir = Path(exam_dir)
+    spec = load_spec(exam_dir / "spec.yaml")
+    v = run_build(exam_dir) if values is None else values
+    language = course.config.language
+    labels = {k: tex(w) for k, w in exam_labels(course.config).items()}
+    spec_env = make_env()  # guarded: data strings must use | tex
+
+    def render(text: str) -> str:
+        return spec_env.from_string(text).render(v=v)
+
+    env = make_env(jinja2.PackageLoader("forge", "templates"), guard=False)
+    return env.get_template("exam.tex.j2").render(
+        babel=BABEL.get(language, language),
+        corrige=which == "corrige",
+        colon=_colon(language),
+        header=_header(course, spec, today or date.today()),
+        labels=labels,
+        exercises=_blocks(spec, labels, language, render),
+        refcard=refcard,
+    )
+
+
+def check_verified(exam_dir: Path) -> None:
+    """Raise ``RenderError`` unless ``verify.log`` is clean and newer than the sources."""
+    exam_dir = Path(exam_dir)
+    log = exam_dir / LOG_NAME
+    if not log.is_file():
+        raise RenderError(f"{log} not found: run forge verify first")
+    lines = log.read_text(encoding="utf-8").splitlines()
+    if not (lines and lines[0].startswith("OK:")):
+        raise RenderError(f"{log} reports errors: fix them and run forge verify first")
+    for name in ("exam.py", "spec.yaml"):
+        src = exam_dir / name
+        if src.is_file() and src.stat().st_mtime > log.stat().st_mtime:
+            raise RenderError(f"{src} changed after {LOG_NAME}: run forge verify first")
+
+
+def render_exam(
+    exam_dir: Path,
+    course: Course,
+    which: Which,
+    today: date | None = None,
+    *,
+    values: dict[str, Any] | None = None,
+) -> Path:
+    """Compile ``exam_dir/<which>.pdf`` and return its path.
+
+    ``values`` are the exam values (``run_build`` is called if omitted); pass
+    them to render several PDFs from a single build.
+    """
+    exam_dir = Path(exam_dir).resolve()
+    (exam_dir / f"{which}.pdf").unlink(missing_ok=True)  # a failed render leaves no old PDF
+    build = exam_dir / "build"
+    build.mkdir(exist_ok=True)
+    card_src = course.dir / REFCARD
+    card_name = None
+    if card_src.is_file():
+        shutil.copyfile(card_src, build / REFCARD)
+        card_name = REFCARD
+    source = build_tex(exam_dir, course, which, today, values=values, refcard=card_name)
+    (build / f"{which}.tex").write_text(source, encoding="utf-8")
+    log = build / f"{which}.log"
+    log.unlink(missing_ok=True)
+    cmd = ["latexmk", "-xelatex", "-interaction=nonstopmode", "-halt-on-error", f"{which}.tex"]
+    try:
+        proc = subprocess.run(
+            cmd, cwd=build, capture_output=True, text=True, timeout=LATEX_TIMEOUT
+        )
+    except FileNotFoundError as exc:
+        raise RenderError("latexmk not found: install TeX Live (xelatex, latexmk)") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise RenderError(f"{which}: latexmk timeout after {LATEX_TIMEOUT:g}s") from exc
+    pdf = build / f"{which}.pdf"
+    if proc.returncode != 0 or not pdf.is_file():
+        raise RenderError(f"{which}: latexmk failed\n{_tail(log, proc)}")
+    out = exam_dir / f"{which}.pdf"
+    shutil.copyfile(pdf, out)
+    return out
+
+
+def _tail(log: Path, proc: subprocess.CompletedProcess[str]) -> str:
+    """Last lines of the TeX log; of latexmk's output if the log shows no TeX error.
+
+    A failure of ``xdvipdfmx`` (the PDF step) never reaches the TeX log.
+    """
+    lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.is_file() else []
+    if not any(line.startswith("!") for line in lines):
+        lines = (proc.stdout + proc.stderr).splitlines()
+    return "\n".join(lines[-LOG_TAIL:])
+
+
+def _cmd_render(args: argparse.Namespace) -> int:
+    import yaml
+
+    from forge.course import load_course
+
+    exam_dir = Path(args.exam_dir)
+    if not exam_dir.is_dir():
+        print(f"error: {exam_dir} is not a directory", file=sys.stderr)
+        return 1
+    try:
+        if not args.no_verify_check:
+            check_verified(exam_dir)
+        course = load_course(Path(args.course))
+        values = run_build(exam_dir)  # one build, shared by both PDFs
+        for which in ("sujet", "corrige"):
+            print(render_exam(exam_dir, course, which, values=values))
+    except (OSError, ValueError, yaml.YAMLError, BuildError, RenderError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def register(sub: argparse._SubParsersAction) -> None:
+    p = sub.add_parser("render", help="compile sujet.pdf and corrige.pdf of an exam with XeLaTeX")
+    p.add_argument("exam_dir", help="exam directory holding exam.py and spec.yaml")
+    p.add_argument("--course", default="course", help="course directory (default: ./course)")
+    p.add_argument(
+        "--no-verify-check",
+        action="store_true",
+        help="render even if verify.log is missing, failing or older than the sources",
+    )
+    p.set_defaults(func=_cmd_render)

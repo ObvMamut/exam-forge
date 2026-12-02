@@ -24,6 +24,7 @@ _TEX_ESCAPES = {
     "^": r"\textasciicircum{}",
 }
 _TEX_SPECIAL = re.compile("[" + re.escape("".join(_TEX_ESCAPES)) + "]")
+_RAW_SPECIAL = re.compile(r"(?<!\\)[%&#_]")
 _NEG_ZERO = re.compile(r"^-(0(\.0+)?)$")
 
 
@@ -53,7 +54,29 @@ def tex(x: object) -> str:
     return _TEX_SPECIAL.sub(lambda m: _TEX_ESCAPES[m.group()], str(x))
 
 
-def make_env(loader: jinja2.BaseLoader | None = None) -> jinja2.Environment:
+def _guard(value: object) -> object:
+    """Refuse an interpolated string holding an unescaped LaTeX special character.
+
+    A raw ``%`` would comment out the rest of the line without any error, and
+    ``&``, ``#`` and ``_`` break compilation or typeset subscripts. Data strings
+    must go through ``| tex``; numbers from ``num``/``int`` and the output of
+    ``tex`` pass untouched.
+    """
+    if isinstance(value, str) and (m := _RAW_SPECIAL.search(value)):
+        raise ValueError(
+            f"interpolated value {value!r} contains LaTeX special {m.group()!r}: use | tex"
+        )
+    return value
+
+
+def make_env(
+    loader: jinja2.BaseLoader | None = None, *, guard: bool = True
+) -> jinja2.Environment:
+    """The environment for spec text and templates.
+
+    ``guard`` checks every interpolated string (see ``_guard``). The LaTeX
+    template turns it off: it interpolates text that is already LaTeX.
+    """
     env = jinja2.Environment(
         loader=loader,
         variable_start_string="<<",
@@ -65,6 +88,7 @@ def make_env(loader: jinja2.BaseLoader | None = None) -> jinja2.Environment:
         undefined=jinja2.StrictUndefined,
         autoescape=False,
         keep_trailing_newline=True,
+        finalize=_guard if guard else None,
     )
     env.filters["num"] = num
     env.filters["int"] = int_
