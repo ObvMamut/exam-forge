@@ -61,14 +61,14 @@
         const inner = expr(); expect(")"); return inner;
       }
       if (isOp("(")) {
-        const fn = Object.hasOwn(FUNCS, tk.v) ? FUNCS[tk.v] : null;
+        const fn = Object.prototype.hasOwnProperty.call(FUNCS, tk.v) ? FUNCS[tk.v] : null;
         if (!fn) return fail(`unknown function "${tk.v}"`);
         i++; const arg = expr(); expect(")");
         return e => fn(arg(e));
       }
       const vi = vars.indexOf(tk.v);
       if (vi >= 0) return e => e[vi];
-      if (Object.hasOwn(CONSTS, tk.v)) { const c = CONSTS[tk.v]; return () => c; }
+      if (Object.prototype.hasOwnProperty.call(CONSTS, tk.v)) { const c = CONSTS[tk.v]; return () => c; }
       return fail(`unknown name "${tk.v}"`);
     }
     const root = expr();

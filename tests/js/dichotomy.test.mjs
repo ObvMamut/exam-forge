@@ -57,6 +57,15 @@ test("bisectRun handles a root hit exactly at the midpoint and decreasing f", ()
   close(tr2[40].m, 3, 1e-8);
 });
 
+test("an endpoint that is a root is returned at once and stays", () => {
+  const tr = m.bisectRun(x => x, 0, 1, 3);
+  for (const t of tr.slice(1)) { close(t.a, 0); close(t.b, 0); close(t.m, 0); }
+  const tr2 = m.bisectRun(x => x - 1, 0, 1, 3);
+  for (const t of tr2.slice(1)) { close(t.a, 1); close(t.b, 1); close(t.m, 1); }
+  const s = m.bisectStep(x => x - 1, 0, 1);
+  assert.strictEqual(s.fm, 0);
+});
+
 test("validate / sidecar", () => {
   const meta = loadMeta("dichotomy");
   same(meta.required, ["f", "a", "b"]);
@@ -66,4 +75,5 @@ test("validate / sidecar", () => {
   assert.throws(() => w.validate({ ...w.defaults, a: 2, b: 3 }), /dichotomy/); // no sign change
   assert.throws(() => w.validate({ ...w.defaults, a: 2, b: 1 }), /dichotomy/);
   assert.throws(() => w.validate({ ...w.defaults, f: "x +" }), /dichotomy/);
+  w.validate({ ...w.defaults, f: "x", a: 0, b: 1 }); // endpoint root is accepted
 });

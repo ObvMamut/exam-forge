@@ -88,3 +88,31 @@ test("validate / sidecar", () => {
   assert.throws(() => w.validate({ ...w.defaults, points: [[0, 0]] }), /kmeans-stepper/);
   w.validate({ ...w.defaults, points: [[0, 0], [1, 1], [5, 5], [6, 6]], k: 2 });
 });
+
+test("readout stats right after an assign step use the centroids of the new clusters", () => {
+  const centers = [[0, 0], [2, 0]]; // not centroids of the labelling below
+  const labels = m.assign(pts, centers);
+  same(labels, [0, 1, 1, 1]);
+  // stale value (old centres) is NOT D_intra
+  close(m.dintra(pts, labels, centers), 164);
+  const s = m.stats(pts, labels, centers);
+  close(s.dIntra, 56); // cluster {0}: 0 ; cluster {2,10,12}: mean 8 -> 36 + 4 + 16
+  close(s.dTotal, 104);
+  close(s.ratio, 56 / 104);
+  // and it equals D_intra computed explicitly from the centroids
+  close(s.dIntra, m.dintra(pts, labels, m.update(pts, labels, centers)));
+});
+
+test("true D_intra never increases across assign and update half-steps", () => {
+  const data = m.makeData(7, 60, 3);
+  let centers = m.initCenters(data, 3, m.mulberry32(8)), prev = Infinity;
+  for (let i = 0; i < 12; i++) {
+    const labels = m.assign(data, centers);
+    const afterAssign = m.stats(data, labels, centers).dIntra;
+    assert.ok(afterAssign <= prev + 1e-9, `assign ${i}: ${afterAssign} > ${prev}`);
+    centers = m.update(data, labels, centers);
+    const afterUpdate = m.stats(data, labels, centers).dIntra;
+    assert.ok(afterUpdate <= afterAssign + 1e-9, `update ${i}`);
+    prev = afterUpdate;
+  }
+});

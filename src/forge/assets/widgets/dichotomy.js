@@ -61,14 +61,14 @@
         const inner = expr(); expect(")"); return inner;
       }
       if (isOp("(")) {
-        const fn = Object.hasOwn(FUNCS, tk.v) ? FUNCS[tk.v] : null;
+        const fn = Object.prototype.hasOwnProperty.call(FUNCS, tk.v) ? FUNCS[tk.v] : null;
         if (!fn) return fail(`unknown function "${tk.v}"`);
         i++; const arg = expr(); expect(")");
         return e => fn(arg(e));
       }
       const vi = vars.indexOf(tk.v);
       if (vi >= 0) return e => e[vi];
-      if (Object.hasOwn(CONSTS, tk.v)) { const c = CONSTS[tk.v]; return () => c; }
+      if (Object.prototype.hasOwnProperty.call(CONSTS, tk.v)) { const c = CONSTS[tk.v]; return () => c; }
       return fail(`unknown name "${tk.v}"`);
     }
     const root = expr();
@@ -79,6 +79,9 @@
   // ---------- pure maths ----------
   // One halving: keep the half of [a, b] where f changes sign. m is the midpoint that was tested.
   function bisectStep(f, a, b) {
+    // an endpoint that is already a root is the answer: collapse onto it (never walk away from it)
+    if (f(a) === 0) return { a, b: a, m: a, fm: 0 };
+    if (f(b) === 0) return { a: b, b, m: b, fm: 0 };
     const m = (a + b) / 2, fm = f(m);
     if (fm === 0) return { a: m, b: m, m, fm };
     return f(a) * fm < 0 ? { a, b: m, m, fm } : { a: m, b, m, fm };
@@ -207,7 +210,7 @@
       let why = "";
       if (k < n) {
         const left = f(cur.a) * fm < 0;
-        why = fm === 0 ? "f(m) = 0: root found" : `f(a)·f(m) ${left ? "< 0" : "> 0"}: root in ${left ? "[a, m]" : "[m, b]"}`;
+        why = f(cur.a) === 0 || f(cur.b) === 0 ? "endpoint is a root" : fm === 0 ? "f(m) = 0: root found" : `f(a)·f(m) ${left ? "< 0" : "> 0"}: root in ${left ? "[a, m]" : "[m, b]"}`;
       } else why = "m ≈ root";
       readout.textContent = [`n = ${k}`, `[${fmt(cur.a)}, ${fmt(cur.b)}]`, `${L.width} = ${fmt(cur.b - cur.a)}`,
         `m = ${fmt(cur.m)}`, `f(m) = ${fmt(fm)}`, why].join("  |  ");

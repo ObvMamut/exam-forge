@@ -81,6 +81,13 @@
     return points.reduce((s, p) => s + d2(p, g), 0);
   }
 
+  // What the readout shows for a labelling: D_intra is measured against the centroids of the current
+  // clusters (not the centres left over from the previous update), so it is the true D_intra at every phase.
+  function stats(points, labels, centers) {
+    const dIntra = dintra(points, labels, update(points, labels, centers)), dTotal = dtotal(points);
+    return { dIntra, dTotal, ratio: dIntra / dTotal };
+  }
+
   // ---------- helpers ----------
   function svg(tag, attrs, parent, text) {
     const n = document.createElementNS(NS, tag);
@@ -240,10 +247,10 @@
           "stroke-width": 1.5, "stroke-opacity": 0.45, "stroke-linejoin": "round", "stroke-dasharray": "4 3",
         }, trails);
       });
-      const di = labels ? dintra(points, labels, centers) : null;
+      const st = labels ? stats(points, labels, centers) : null;
       const bits = [`${L.iter} ${iter}`, converged ? "converged" : PHASE[phase],
-        `D_intra = ${di == null ? "-" : di.toFixed(1)}`, `D_total = ${dTot.toFixed(1)}`];
-      if (di != null) bits.push(`D_intra / D_total = ${(100 * di / dTot).toFixed(1)}%`);
+        `D_intra = ${st ? st.dIntra.toFixed(1) : "-"}`, `D_total = ${dTot.toFixed(1)}`];
+      if (st) bits.push(`D_intra / D_total = ${(100 * st.ratio).toFixed(1)}%`);
       readout.textContent = bits.join("  |  ");
       playBtn.textContent = playing ? L.pause : L.play;
     }
@@ -293,6 +300,6 @@
     defaults: { k: 3, n: 45, seed: 7, steps: 6, points: null, labels: null },
     validate,
     mount,
-    math: { mulberry32, makeData, initCenters, assign, update, kmeansStep, dintra, dtotal },
+    math: { mulberry32, makeData, initCenters, assign, update, kmeansStep, dintra, dtotal, stats },
   });
 })();
