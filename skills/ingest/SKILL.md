@@ -1,0 +1,360 @@
+---
+name: ingest
+description: Use when the user wants to ingest, import or add a course to exam-forge - lecture notes, revision sheets, past exam papers (annales, sujets, corrigés) with their corrections, or lab notebooks - or to refresh an existing course pack after new sheets or past papers arrive.
+---
+
+# Ingest a course
+
+## Overview
+
+`/ingest` turns a course's PDFs and notebooks into a **course pack**: the directory that
+`/exam`, `/lecture` and `/video` read. The `forge` CLI does the exact parts (page
+extraction, splitting, validation, rendering). You do the judgment: where each document
+starts and ends, what each exam item tests, and which items test the same skill.
+
+The blueprint is the product. Exam generation samples exercise themes and question
+patterns by how often they occur in the past papers, so a blueprint that misses items or
+splits one skill into five patterns produces exams that do not look like the real ones.
+
+**Arguments:** `<pdf | notebook folder>... [--course <dir>]`. The course pack is
+`course/` in the current directory unless `--course` names another directory. With no
+inputs, use the PDFs in the current directory and say which ones you took.
+
+## Hard rules
+
+- **Never modify an input file.** PDFs and notebooks are read-only. Never write inside a
+  notebook folder (no `jupyter`, no `nbconvert --inplace`, no saving).
+- **Everything you write goes inside the course dir**, except working files such as the
+  item inventory, which go in a scratch directory (`<scratch>`: your scratchpad or a
+  temporary directory). The pack holds private course material: never copy any of it
+  into the engine repository or any other git repository.
+- Use `forge` for extraction and splitting. Do not hand-roll `pdftotext` page cuts.
+
+## Course pack layout
+
+```
+<course>/
+  course.yaml               # name, code, language, exam formats, difficulty, sources
+  sources/manifest.yaml     # every document: id, kind, pdf+pages or notebook, meta
+  sources/pages/<stem>/     # forge pages output: pNNN.txt + index.md per PDF
+  sources/docs/<id>.txt     # forge split output, one text file per document
+  refcard.pdf               # only if the papers come with a reference card
+  blueprint.json            # chapters, exercise themes, question patterns
+  blueprint.md              # forge blueprint md output, the human revision list
+  blueprint.prev.json       # previous blueprint, only after a re-run
+```
+
+## Procedure
+
+### 0. Re-run? Save the old blueprint first
+
+If `<course>/blueprint.json` exists, copy it to `<course>/blueprint.prev.json` **before
+anything else**. Keep the existing pattern ids for skills that are unchanged, so exam
+history and lectures that cite them stay valid. Re-run every step below: new papers
+change frequencies.
+
+### 1. Extract every PDF page by page
+
+```bash
+forge pages <file.pdf> <course>/sources/pages/<stem>
+```
+
+One directory per PDF (`<stem>` = the file name without `.pdf`, lower-case, no spaces).
+Each holds `p001.txt`, `p002.txt`, ... and `index.md` (one line per page: its first
+non-empty lines).
+
+### 2. Classify page ranges and write `sources/manifest.yaml`
+
+Read each `index.md`, then **open the page files on both sides of every boundary** you
+pick. Index lines are only the first lines of a page; a blank paper and its correction
+usually have identical title pages.
+
+| kind | what it is | required meta |
+|---|---|---|
+| `exam_subject` | a blank past paper | `exam_kind`, `year` |
+| `exam_correction` | the same paper with solutions | `exam_kind`, `year` |
+| `chapter` | one lecture-notes or revision-sheet chapter | `chapter` (its number) |
+| `refcard` | a reference card / formula sheet handed out with the exam | none |
+| `lab` | a lab notebook (step 3) | `variant`; `chapter` when the match is obvious |
+| `other` | anything else worth keeping | none |
+
+How to decide:
+
+- **A document starts at a title page** (course line, year, exam title, duration). Exercise
+  headings inside a paper are not boundaries.
+- **Correction vs subject:** the correction gives a worked solution for *every* item
+  (look for "Solution", "Corrigé", "Correction", code answers, filled-in values). Check
+  the body pages, not the title page. A blank paper can still show a few answers (e.g.
+  the code items): when the same paper appears twice, the copy with a solution under
+  every item is the correction.
+- **`exam_kind`:** a short lower-case word per kind of paper, taken from the titles, e.g.
+  `final` and `midterm`. Use the same word everywhere: it keys `course.yaml` formats and
+  every frequency count.
+- **`year`:** the academic year printed on the paper, as written (e.g. `"2024-2025"`).
+  Subject and correction of one paper share `exam_kind` and `year`: that is how they are
+  paired.
+- **A paper marked on a different scale** than the others (e.g. out of 40): add
+  `total: "40"` to its meta.
+- **A reference card is one `refcard` doc** spanning all its pages, even when its pages
+  have different titles. At most one refcard per course.
+- Page ranges are inclusive and 1-based, and must not overlap within a PDF. Cover every
+  page that belongs to a document; leave out only blank or cover pages.
+
+**Ids** must match `^[A-Za-z0-9][A-Za-z0-9._-]*$` (they become file names). Use
+`<year>-<exam_kind>-subject` / `<year>-<exam_kind>-correction` with `<year>` = the second
+year of the academic year (`2024-final-correction` for 2023-2024), `ch01`...`chNN`,
+`refcard`, and `lab01-solution` / `lab01-student` for notebooks.
+
+**Paths** (`pdf`, `notebook`) are resolved against the course dir, not the current
+directory: write `../notes.pdf` for a PDF next to `course/`, or an absolute path.
+
+```yaml
+docs:
+  - id: ch01
+    kind: chapter
+    pdf: ../notes.pdf
+    pages: [1, 6]
+    meta: {chapter: 1}
+  - id: 2024-final-subject
+    kind: exam_subject
+    pdf: ../past-papers.pdf
+    pages: [12, 17]
+    meta: {exam_kind: final, year: "2023-2024"}
+  - id: 2024-final-correction
+    kind: exam_correction
+    pdf: ../past-papers.pdf
+    pages: [18, 23]
+    meta: {exam_kind: final, year: "2023-2024"}
+  - id: refcard
+    kind: refcard
+    pdf: ../past-papers.pdf
+    pages: [60, 61]
+  - id: lab01-solution
+    kind: lab
+    notebook: /abs/path/labs/lab1/lab1-solution.ipynb
+    meta: {chapter: 1, variant: solution}
+```
+
+### 3. Add notebook docs
+
+For each notebook folder given, list the notebooks:
+
+```bash
+find <folder> -name '*.ipynb' -not -path '*/.ipynb_checkpoints/*' -not -name 'Untitled*' | sort
+```
+
+- Drop scratch duplicates of another notebook (names containing `copy`, `copie`,
+  `Copy of`, `-backup`...). Keep everything else.
+- **One doc per notebook**, kind `lab`. A solution or "expected" version and the
+  student's own version are separate docs, with ids built from the file names.
+- **`meta.variant` comes from the content, not the file name.** Count the non-empty code
+  cells (below); a file named "expected" or "solution" can hold only the statement and
+  its saved outputs, and a student file can be untouched.
+
+  | variant | content |
+  |---|---|
+  | `statement` | the exercise text, code cells (nearly) empty |
+  | `student` | the student's own attempt, code cells filled in |
+  | `solution` | complete reference code |
+  | `other` | not course material (a generic tool tutorial): no `chapter`, and keep it out of `chapters[].doc_ids` |
+
+  ```bash
+  python3 -c 'import json,sys
+  for f in sys.argv[1:]:
+      cells = [c for c in json.load(open(f))["cells"] if c["cell_type"] == "code"]
+      full = sum(1 for c in cells if "".join(c["source"]).strip())
+      print(f"{full:3d}/{len(cells):3d} non-empty code cells  {f}")' <notebooks...>
+  ```
+- Set `meta.chapter` when the lab clearly matches one chapter (same topic as the sheet).
+- Use the absolute path: notebook folders usually live outside the workspace.
+- `forge nb2txt <nb.ipynb>` previews a notebook as text (markdown + code, **outputs
+  dropped**: a statement notebook's expected outputs do not reach `sources/docs`).
+
+### 4. Split
+
+```bash
+forge split <course>
+```
+
+It writes `sources/docs/<id>.txt` for every doc and `refcard.pdf` for the refcard, and
+fails on overlapping ranges or out-of-range pages. Fix the manifest and re-run until it
+is clean. Then open the first and last lines of each exam doc to confirm the boundaries.
+
+### 5. Write `course.yaml`
+
+Read every exam doc. Then:
+
+```yaml
+name: <course title, as printed>
+code: <course code, as printed>
+language: <ISO code of the papers' language, e.g. fr, en>
+formats:
+  <exam_kind>:            # one per exam_kind in the manifest
+    duration: <as printed on the most recent paper, e.g. 1h30>
+    total_points: <total of the most recent paper>
+    exercises: <number of exercises of the most recent paper>
+    header:
+      course_line: <verbatim>
+      year_label: <verbatim, with the year replaced by {year}, e.g. "Année {year}">
+      title: <verbatim, e.g. "Final examination">
+      rules: <verbatim rules paragraph, joined into one line>
+difficulty:
+  1: One formula per question, heavy guidance, results given to the student ("show that"); short code with the function signature given.
+  2: Mostly direct application, light guidance, most intermediate results given.
+  3: Same as the real papers.
+  4: Some multi-step questions with results not given, less scaffolding, code with a loop or an edge case.
+  5: Multi-step derivations, results not given ("compute"), little scaffolding, harder code (loops, edge cases), plus one question from an adjacent chapter.
+sources:
+  - <every input PDF and notebook folder, relative to the course dir or absolute>
+```
+
+- **Header strings are copied verbatim** from the most recent paper of that kind,
+  characters and punctuation included. If that paper misprints something every other
+  paper prints correctly (e.g. a swapped letter in the course code), use the majority
+  spelling and say so in your report.
+- **Formats come from the papers, never from assumptions.** When the papers disagree
+  (an older paper on another scale, a different number of exercises), the format follows
+  the most recent paper and the older paper records its own value in its meta.
+- Copy the `difficulty` table above verbatim: `/exam` reads it.
+
+### 6. Write `blueprint.json`
+
+Work in this order. Each step feeds the next.
+
+**a. Inventory every item.** For each `exam_correction` doc, list every numbered item
+with its points and what it asks. Items are whatever the papers number: `Question 2.3
+(1 pt.)`, `Code 1.4 (2 pt.)`, `Exercise 3(b) [4 marks]`... Find them with a regex adapted
+to the papers, then read the text around each one: the regex finds labels, only reading
+tells you the skill. Save the inventory as `<scratch>/inventory.tsv`, one row per item:
+`doc  item  points  kind` (`kind` = `question` or `code`). Example for
+`Question n.m (k pt.)` / `Code n.m (k pt.)` labels:
+
+```bash
+for doc in <course>/sources/docs/*-correction.txt; do
+  id=$(basename "$doc" .txt)
+  grep -ohP '(Question|Code) \d+\.\d+ \(\d+(?:[.,]\d+)? pts?\.?\)' "$doc" | sort -u |
+    perl -ne 'print "'"$id"'\t$2\t$3\t".lc($1)."\n" if /(\w+) (\d+\.\d+) \(([\d.,]+)/'
+done | sort -t$'\t' -k1,1 -k2,2V > <scratch>/inventory.tsv
+```
+
+Check the inventory against the papers: no gaps in the numbering, and points per
+exercise equal to the total printed in the exercise heading. `pdftotext` can split a
+label across lines or drop it next to a figure; find the missing ones by reading.
+
+```python
+# python3 check_inventory.py <scratch>/inventory.tsv
+import collections, csv, sys
+pts, nums = collections.Counter(), collections.defaultdict(set)
+for doc, item, points, kind in csv.reader(open(sys.argv[1]), delimiter="\t"):
+    ex, n = item.split(".")
+    pts[doc, ex] += float(points.replace(",", "."))
+    nums[doc, ex].add(int(n))
+for key in sorted(pts):
+    gaps = sorted(set(range(1, max(nums[key]) + 1)) - nums[key])
+    print(*key, "points", pts[key], "gaps", gaps)   # compare with each "Exercise n ... k pt."
+```
+
+**b. Group items into patterns.** A pattern is one skill a student must have, stated
+independently of the exercise's context:
+
+- **Merge** items that test the same skill in different contexts and papers
+  ("write a function returning the empirical error rate of a classifier" covers every
+  such item whatever the dataset).
+- **Split** items that test different skills even when they share a context or a
+  function name (deriving a gradient vs coding its iteration).
+- A pattern with only one occurrence is fine when the skill really appears once.
+  Twenty one-occurrence patterns in a row means you are not merging.
+- `kind` is `code` when the answer is code, `question` otherwise (derive, compute,
+  interpret, read a figure). Never mix kinds in one pattern.
+
+**c. Fill every field.**
+
+| field | content |
+|---|---|
+| `id` | kebab-case, unique, stable across re-runs (`error-rate-function`) |
+| `kind` | `question` or `code` |
+| `chapter` | the chapter whose notes teach the skill (see `chapters` below) |
+| `title`, `description` | the skill, in the course's language; the description says what a full answer contains |
+| `examples` | 2-4 short paraphrases of real items, with their context |
+| `occurrences` | one `{doc, item, points}` per inventory row: `doc` is the **correction** id, `item` the label number (`"2.3"`), `points` as printed on the label |
+| `pitfalls` | the traps: what the corrections warn about, stress or explicitly rule out, and the classic errors on this skill. Concrete, one line each. When an official solution is itself wrong (a typo, an uninitialised variable, a wrong count), record the trap and never copy the bug |
+| `refs` | where the skill is taught, in the notes' own numbering: `"Sheet 3, eq. (12)"`, `"Chapter 5, §2.1"`, or lab ids like `lab04-solution` |
+
+**d. Chapters.** One `{n, title, doc_ids}` per chapter of the notes, numbered as the
+notes number them, `doc_ids` = its `chapter` doc plus matching `lab` docs. A topic the
+exams test but the notes do not cover gets its own chapter after the last one, with
+`doc_ids` = the lab and correction docs it is learned from. Mention it in the report.
+
+**e. Exercise themes.** One theme per recurring kind of exercise (an exercise = a
+numbered top-level part of a paper): `{id, title, kinds, points_range, chapters,
+occurrences}`. `occurrences` are the correction doc ids where the theme appears,
+`kinds` the exam kinds it appears in, `chapters` every chapter whose patterns occur in
+those exercises. `points_range` is the [min, max] exercise total seen, **on the format's
+scale**: rescale exercises from a paper marked on another total (an 18-point exercise of
+a paper out of 40 counts as 9 for a format out of 20). Every exercise of every correction
+belongs to exactly one theme.
+
+**f. Check coverage mechanically.** Before validating, compare the inventory with the
+blueprint: every inventory row must be exactly one occurrence of a pattern of the same
+kind, and nothing else.
+
+```python
+# python3 check_coverage.py <course>/blueprint.json <scratch>/inventory.tsv
+import csv, json, sys
+bp = json.load(open(sys.argv[1]))
+inv = {(r[0], r[1]): r[3] for r in csv.reader(open(sys.argv[2]), delimiter="\t")}
+occ = [(o["doc"], o["item"], p["kind"]) for p in bp["patterns"] for o in p["occurrences"]]
+keys = [(d, i) for d, i, _ in occ]
+print("missing:", sorted(set(inv) - set(keys)))
+print("extra:", sorted(set(keys) - set(inv)))
+print("duplicated:", sorted({k for k in keys if keys.count(k) > 1}))
+print("wrong kind:", sorted((d, i) for d, i, k in occ if inv.get((d, i), k) != k))
+```
+
+All four lists must be empty.
+
+### 7. Validate until clean
+
+```bash
+forge course check <course>
+```
+
+It checks the format headers, unknown doc ids, kinds, undefined chapters, duplicate or
+non-kebab ids, corrections with no occurrence, and missing `exam_kind`. Fix and re-run
+until it prints `course OK` and exits 0.
+
+### 8. Render and read the blueprint
+
+```bash
+forge blueprint md <course>
+```
+
+Read `blueprint.md`. Each chapter lists its patterns, most frequent in finals first. Sanity
+check: the patterns at the top of each chapter should be the ones a student of this
+course would call "always asked". If a skill you saw in every paper shows as 1/n, its
+items are split across several patterns: merge them and re-run steps 6f-8.
+
+### 9. Report
+
+Tell the user: the documents found (papers per kind and year, chapters, labs, refcard),
+the formats written, the number of patterns and occurrences, the themes with their
+frequencies, the ten most frequent patterns, any chapter added for an uncovered topic,
+any header misprint you corrected, and on a re-run what changed against
+`blueprint.prev.json`.
+
+## Common mistakes
+
+| Mistake | Fix |
+|---|---|
+| Boundaries taken from `index.md` alone | Open the pages around every boundary; subject and correction title pages look identical |
+| An exam split at its exercise headings | A document starts at a title page only |
+| Occurrences pointing at subject docs | Occurrences and theme occurrences cite `exam_correction` ids only |
+| One pattern per item | Merge by skill; check the top of `blueprint.md` |
+| Items silently missing | Inventory + the coverage script in 6f |
+| `year_label: "Année 2024-2025"` | Replace the year with `{year}` |
+| `pdf: notes.pdf` resolved from the wrong directory | Paths are relative to the course dir: `../notes.pdf` |
+| Format guessed ("finals are 3 h") | Read it off the most recent paper |
+| Refcard split into two docs | One `refcard` doc, all its pages |
+| Lab variant read off the file name | Count non-empty code cells: "expected" files can be statements |
+| Theme points from a paper on another scale used as printed | Rescale to the format's total |
+| Old blueprint overwritten on a re-run | Step 0 first |
