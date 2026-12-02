@@ -101,7 +101,7 @@
       aria: "Courbe logistique et seuil de décision", threshold: "seuil", fit: "Ajuster (maximum de vraisemblance)",
       constant: "b = 0 : π est constante, pas de frontière", outside: (v) => `frontière x* = ${v} hors de la plage des données`,
       cls: "classe", wrong: "mal classé", boundary: "frontière de décision x*", noBoundary: "pas de frontière", boundaryAt: "frontière x*",
-      errors: (w, n, pc) => `taux d'erreur ${w}/${n} (${pc} %)`, loglik: "log-vraisemblance",
+      errors: (w, n, pc) => `erreurs ${w}/${n} (${pc} %)`, loglik: "log-vraisemblance",
     },
   };
   const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);

@@ -261,6 +261,10 @@ def test_player_keys_ignore_buttons_but_not_text_entry():
     assert out["lang_inherited"] == "fr"  # params.lang defaults to the lecture language...
     assert out["lang_explicit_wins"] == "en"  # ...but an explicit params.lang is kept
     assert out["lang_inherited_en"] == "en"
+    assert out["lang_fr_FR"] == "fr"  # region tag is cut
+    assert out["lang_FR_upper"] == "fr"
+    assert out["lang_de"] == "en"  # unsupported language: widgets only know en/fr, so they must not throw
+    assert out["lang_missing"] == "en"
 
 
 REAL_WIDGETS = Path(__file__).parent.parent / "src" / "forge" / "assets" / "widgets"

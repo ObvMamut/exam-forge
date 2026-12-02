@@ -64,7 +64,7 @@
     if (parent) parent.appendChild(e);
     return e;
   };
-  const pct = (x, na) => (isFinite(x) ? (Math.round(x * 1000) / 10).toFixed(1) + "\u00a0%" : na);
+  const pct = (x, na) => (isFinite(x) ? (Math.round(x * 1000) / 10).toFixed(1) + " %" : na);
 
   const STRINGS = {
     en: {

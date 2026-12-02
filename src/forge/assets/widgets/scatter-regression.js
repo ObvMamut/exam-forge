@@ -82,18 +82,18 @@
     raf = requestAnimationFrame(frame);
     return () => { dead = true; cancelAnimationFrame(raf); };
   }
-  const fmt = (v, d) => (Number.isFinite(v) ? v.toFixed(d === undefined ? 2 : d).replace("-", "−") : "n/a");
+  const fmtNum = (v, d, na) => (Number.isFinite(v) ? v.toFixed(d === undefined ? 2 : d).replace("-", "−") : na);
   const tickFmt = (v) => String(+Number(v).toPrecision(4));
 
   const STRINGS = {
     en: {
       points: "Points (draggable)", line: "Least-squares line", squares: "Squared residuals", aria: "Scatter plot and regression line",
-      undef: "x constant: slope undefined", replay: "Replay the fit", resetPts: "Reset the points",
+      na: "n/a", undef: "x constant: slope undefined", replay: "Replay the fit", resetPts: "Reset the points",
       point: (i, x, y) => `Point ${i}: x = ${x}, y = ${y}`,
     },
     fr: {
       points: "Points (déplaçables)", line: "Droite des moindres carrés", squares: "Carrés des résidus", aria: "Nuage de points et droite de régression",
-      undef: "x constant : pente indéfinie", replay: "Rejouer l'ajustement", resetPts: "Réinitialiser les points",
+      na: "n/d", undef: "x constant : pente indéfinie", replay: "Rejouer l'ajustement", resetPts: "Réinitialiser les points",
       point: (i, x, y) => `Point ${i} : x = ${x}, y = ${y}`,
     },
   };
@@ -121,6 +121,7 @@
   function mount(el, params, ctl) {
     const p = { ...defaults, ...params };
     const T = strings(p.lang);
+    const fmt = (v, d) => fmtNum(v, d, T.na);
     const initial = p.points.map((q) => [q[0], q[1]]);
     const pts = initial.map((q) => q.slice());
     const [xlo, xhi] = niceDomain(initial.map((q) => q[0]));

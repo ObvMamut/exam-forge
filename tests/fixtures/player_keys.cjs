@@ -123,5 +123,11 @@ const out = {};
   out.lang_inherited = mounted[0];
   out.lang_explicit_wins = mounted[1];
   out.lang_inherited_en = mounted[2];
+  // the lecture language is normalised: region tags are cut, unsupported or missing languages fall back to en
+  for (const l of ["fr-FR", "FR", "de", null]) run([viz({})], spy, l);
+  out.lang_fr_FR = mounted[3];
+  out.lang_FR_upper = mounted[4];
+  out.lang_de = mounted[5];
+  out.lang_missing = mounted[6];
 }
 process.stdout.write(JSON.stringify(out));

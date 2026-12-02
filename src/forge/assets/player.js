@@ -189,7 +189,11 @@
       if (!def) return fail(new Error(step.widget + ": widget not loaded"));
       var params = Object.assign({}, def.defaults || {}, step.params || {});
       // widget UI text follows the lecture language unless the step sets its own
-      if (!(step.params && step.params.lang) && data && data.lang) params.lang = data.lang;
+      // (normalised like the player's own labels: "fr-FR" -> "fr"; anything but en/fr -> "en", which widgets validate)
+      if (!(step.params && step.params.lang)) {
+        var wl = String((data && data.lang) || "").slice(0, 2).toLowerCase();
+        params.lang = wl === "fr" ? "fr" : "en";
+      }
       var ctl = {
         onPlay: function (fn) { playFns.push(fn); },
         onStep: function (fn) { stepFns.push(fn); },
