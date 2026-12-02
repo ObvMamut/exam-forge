@@ -23,12 +23,13 @@ the code computed, a claim about a figure that nothing tested.
 - `kind`: a key of `formats` in `course.yaml` (e.g. `final`, `midterm`). Required.
 - `-d`: difficulty, default `3` (3 = like the real papers).
 - `--seed`: the data seed, default random (step 4).
-- `--course`: the course pack, default `course/`. Pass it on to every `forge verify` and
-  `forge render` (`--course <dir>`).
+- `--course`: the course pack, default `course/`. Pass it on to `forge exam stats` and
+  to every `forge verify` and `forge render` (`--course <dir>`).
 
-**Headless runs** (`forge run exam final -d 3`) allow only `forge`, `uv` and `pdftoppm`
-commands plus the Read, Write, Edit, Glob and Grep tools. Everything below uses only
-those: the Write tool creates directories, Glob lists files.
+**Headless runs** (`forge run exam final -d 3`) allow only `forge` and `pdftoppm`
+commands plus the Read, Write, Edit, Glob and Grep tools, and deny `forge run` and
+`forge render --no-verify-check`. Everything below uses only those: the Write tool
+creates directories, Glob lists files.
 
 ```
 <course>/                        # the course pack, written by /ingest: read only
@@ -48,21 +49,25 @@ exams/                           # in the current directory
    Never type a computed number into the text: not a mean, not a count, not a sample size,
    not a table cell.
 2. **Every printed value is cross-checked by an independent route** (5d). A Question that
-   prints a value is `numeric: true`, and its checks cover every value it prints.
+   prints a value is `numeric: true`, and every value it prints is the target of one of
+   its checks.
 3. **Every Code item is tested on the exam data and on a hand-made edge case**, through the
-   item's own function. `expect` never reuses the solution, and is never the same text as
-   `expr`.
+   item's own function. `expect` never reuses the solution, never reads the value under
+   check, and is never the same expression as `expr`.
 4. **`SEED` in `exam.py` equals `seed` in `spec.yaml`**, and all randomness in `build()`
    comes from `np.random.default_rng(SEED)`.
 5. **No exam leaves unverified.** Render only after `forge verify` prints `OK` with no
    warning left, except one for a constant the statement itself sets (5c). Any edit
-   afterwards means verify again (`forge render` refuses a failing or stale `verify.log`).
-6. **Write only inside the new exam directory**, plus `exams/history.json` through
+   afterwards means verify again: `forge render` and `forge history add` refuse a failing
+   or stale `verify.log`.
+6. **Never pass `--no-verify-check`** to `forge render`, in full or abbreviated. It exists
+   for forge's own tests; on an exam it typesets a correction nothing checked.
+7. **Write only inside the new exam directory**, plus `exams/history.json` through
    `forge history add`. Never modify the course pack.
-7. **Never quote personal data** (names, student numbers, e-mails) from lab docs: student
+8. **Never quote personal data** (names, student numbers, e-mails) from lab docs: student
    notebooks contain some. Never reuse a past paper's context or dataset, nor its questions
    word for word: same skills, new material.
-8. **All exam text is in `course.yaml` `language`**: titles, prompts, solutions, refs,
+9. **All exam text is in `course.yaml` `language`**: titles, prompts, solutions, refs,
    traps, captions, figure axis labels, and the Python names the statement introduces.
 
 ## Procedure
@@ -85,10 +90,10 @@ and question wordings are off limits (step 3f).
 2. **The statistics of the real papers of this kind:**
 
    ```bash
-   uv run --no-project --with pyyaml python <skill-dir>/scripts/stats.py <course> <kind>
+   forge exam stats <kind> --course <course>
    ```
 
-   `<skill-dir>` is this skill's base directory. It prints each real paper's structure
+   It prints each real paper's structure
    (items, points, Question/Code split and chapters per exercise), the **code share** to
    match with its accepted range, the items per paper, then the themes and the patterns
    with their frequency `k/n` (papers containing it / papers of this kind).
@@ -119,9 +124,9 @@ every real item is worth 1 point, every item is worth 1 point), exercise order a
 real papers.
 
 **b. Themes.** One theme per exercise, drawn in proportion to `k/n` from the themes
-`stats.py` lists: a theme found in every paper (`n/n`) is always there. Its points stay
-within its `points_range`. `stats.py`'s structure section maps themes to exercises
-through their chapters.
+`forge exam stats` lists: a theme found in every paper (`n/n`) is always there. Its
+points stay within its `points_range`. The structure section of `forge exam stats` maps
+themes to exercises through their chapters.
 
 **c. Patterns.** An exercise's candidates are the patterns of its theme's chapters that
 occur in papers of this kind, weighted by `k/n`. Every `n/n` pattern of the theme is
@@ -130,7 +135,7 @@ preference: a `1/3` pattern shows up about one exam in three. One pattern fills 
 two items. A `code` pattern is a Code item, a `question` pattern a Question item.
 
 **d. Question/Code mix.** The code share (Code items / all items) lies in the range
-`stats.py` prints (the real mean ±25%). Rebalance by swapping patterns.
+`forge exam stats` prints (the real mean ±25%). Rebalance by swapping patterns.
 
 **e. Difficulty.** `course.yaml` `difficulty.<d>` is the definition; the table makes it
 concrete. Structure, item count, points and the Question/Code mix never change with the
@@ -139,13 +144,14 @@ level. Only the questions do.
 | | Level 1 | Level 3 | Level 5 |
 |---|---|---|---|
 | Wording | "Show that X = *result*" (fr: « Montrer que »): the result is in the prompt | the real papers' own mix | "Compute / Determine X" (fr: « Calculer », « Déterminer »): no result in the prompt |
-| Scaffolding | a multi-step result is split into one-step questions, each giving its intermediate result; the intro recalls the formulas needed | as the real papers | one question per derivation; no reminder beyond the real papers', no hint |
+| Scaffolding | a multi-step result stays one item: its prompt splits it into steps (a), (b)... each giving its intermediate result; the intro recalls the formulas needed | as the real papers | one question per derivation; no reminder beyond the real papers', no hint |
 | Code | the prompt gives the signature and the return value (`def error_rate(predict, X, y):` returns a float); body of 1-3 lines with one NumPy call | as the real papers | only the behaviour is given; the body needs a loop or reuses earlier functions; the prompt names an edge case (empty class, ties at the threshold, `p = 0`) |
 | Numbers | intermediate quantities are given | as the real papers | the student derives them from the data or a table |
 | Extra | | | one item from an adjacent chapter (next to the theme's chapters, or a frequent pattern of another exam kind), in the same context |
 
 Levels 2 and 4 sit in between, as `course.yaml` words them. A level-1 and a level-5 exam
-of the same kind have the same skeleton and differ in every prompt.
+of the same kind have the same skeleton and differ in every prompt: level 1 never adds
+items, its steps live inside the prompt of the item they belong to.
 
 **f. No repetition**, against the last 3 history entries and every real paper:
 - the context: never the same domain or dataset, not just new numbers;
@@ -164,18 +170,16 @@ figure.
 
 ### 4. Create the exam directory
 
-Get today's date and, unless `--seed` was given, a random seed:
-
-```bash
-uv run --no-project python -c "import datetime, random; print(datetime.date.today(), random.randrange(1, 10**6))"
-```
+Today's date is in your context (Claude Code states it); use it, never guess. Unless
+`--seed` was given, choose the seed: any integer from 1 to 999999 that no entry of
+`forge history recent -n 1000` uses.
 
 The directory is `exams/<YYYY-MM-DD>_<kind>_d<N>/`. If it exists (Glob), append `_2`,
 `_3`... (`exams/2026-12-02_final_d3_2/`). Writing `exam.py` creates it.
 
 ### 5. Write exam.py and spec.yaml
 
-Start from the shape of the example at the end of this skill.
+Start from the shape of the worked example (see Example at the end).
 
 #### 5a. exam.py
 
@@ -190,10 +194,16 @@ Start from the shape of the example at the end of this skill.
 - **Data that makes each question work.** Classes that overlap a little but stay mostly
   separable, ties exactly at a threshold when a `>`/`>=` trap is tested, comparisons whose
   answer does not hinge on the third decimal.
-- **Givens are rounded in `build()`** to the precision the statement prints, and
-  everything after them is computed from the rounded value: the student computes from
-  what is printed. A coefficient printed with 2 decimals is `b = round(float(b_hat), 2)`,
-  and the probability asked next uses `b`.
+- **The student computes from what is printed.** Givens are rounded in `build()` to the
+  precision the statement prints, and everything after them is computed from the rounded
+  value: a coefficient printed with 2 decimals is `b = round(float(b_hat), 2)`, and the
+  probability asked next uses `b`. The same holds for every intermediate result a
+  solution prints and then reuses: a step that starts from a printed value must give the
+  next printed value from it. Either compute the next step from the rounded value in
+  `build()`, or write the step from exact quantities (counts, integer sums, fractions):
+  the variance from Σx² − (Σx)²/n with the printed integers, not from a rounded mean.
+  Check the chain (5d): `expr: 'round(sd, 2)'`,
+  `expect: 'round(round(var, 2) ** 0.5, 2)'`.
 - **Figures** go to `Path(out) / "figures" / "fig<k>.pdf"`, rewritten by every call
   (verify rejects a figure the build did not write). Sober style that survives
   black-and-white printing: black and grey, one marker shape per class (`"o"`, `"s"`,
@@ -258,6 +268,7 @@ Where each part prints (both PDFs unless stated):
 - **Templates** (Jinja with `<< >>`, `<% %>`, `<# #>`): `v` holds the build values.
   - `<< v.x | num(2) >>` fixed decimals, `<< v.k | int >>`, `<< v.s | tex >>` for a string.
     A raw string containing `_ % & #` is an error, so every string goes through `tex`.
+    `int` refuses a value with a fractional part (`0.4`): print it with `num(d)`.
   - Every `<< >>` ends with `num(d)`, `int` or `tex`. Expressions are fine:
     `<< (100 * v.p) | num(1) >>\,\%`, `<< (v.n - 1) | int >>`.
   - A table from data: `<% for r in v.rows %><< r.name | tex >> & << r.x | num(1) >> \\ <% endfor %>`
@@ -291,22 +302,31 @@ How `forge verify` runs them:
   DataFrame against another needs the same index (and columns), in the same order; lists
   and tuples elementwise; nan and infinities never match. Cast with `int(...)` when an
   answer may come back as a bool or an int. Avoid dicts of floats (compared with `==`).
+  `rel` is at most 0.5; both tolerances are finite.
+- Both sides are pickled before the comparison, so they must give plain data (numbers,
+  strings, arrays, lists, dicts, pandas objects): never a generator, a dict view
+  (`d.keys()`) or an instance of a class defined in `exam.py`.
 - `timeout` per check, default 10 s.
 
 The rules:
 
 1. **A Question that prints a value** (`<< v.... >>` in its prompt or solution) is
    `numeric: true`.
-2. **Coverage.** Every value an item prints appears in one of its own checks. Every value
-   printed by an exercise's title, intro, text items or captions appears in some check of
-   that exercise. Group them: `expr: '[n, n_pos]'`, `expect: '[len(y), int(y.sum())]'`.
+2. **Coverage.** Every value an item prints (prompt, solution, `ref`, `trap`) is the
+   *target* of one of its own checks: it stands alone on one side, as `x`, `v["x"]` or an
+   element of a list (`[x, y]`). A value used as an input (`x * n`) or inside a comparison
+   (`x > y`) is not checked by it. Every value printed by an exercise's title, intro, text
+   items or captions is the target of some check of that exercise. Group them:
+   `expr: '[n, n_pos]'`, `expect: '[len(y), int(y.sum())]'`.
 3. **Independence.** `expect` reaches the value by another route than `build()` and the
    solution: the definition against the shortcut formula, a loop against a vectorised
    expression, pandas against NumPy, a count against the mean of a mask, a closed form
    against a simulation, a value worked out by hand for a small input. Never the same
-   line as `build()` or the solution's code, and never the same text as `expr`.
-4. **Code items.** Every check's `expr` calls the item's function, or reads the name its
-   code defines. A code that defines a function needs at least one check on the exam data
+   line as `build()` or the solution's code, never the same expression as `expr`, and
+   never reading the target of the other side: `mean_a` against `float(mean_a)`,
+   `v["mean_a"]` or `(mean_a)` checks nothing.
+4. **Code items.** Every check's `expr` calls the item's function, or reads a name its
+   code defines (an import is not a definition). A code that defines a function needs at least one check on the exam data
    (`error_rate(predict, X_test, y_test)`; for a function of the statement's parameters,
    those parameters returned by `build()`: `simulate(g, n)`) and at least one on a
    hand-made input, written as literals only, whose answer you worked out by hand and
@@ -364,21 +384,23 @@ bar heights, `[p.get_height() for p in plt.gca().patches]`; an axis label,
 ### 6. Self-check, then verify until clean
 
 ```bash
-uv run --no-project --with pyyaml python <skill-dir>/scripts/selfcheck.py <exam_dir>
+forge exam selfcheck <exam_dir>
 ```
 
 It checks the mechanical part of the hard rules and of 5a-5d, without running anything:
 `SEED` against `seed`, randomness outside `default_rng(SEED)`, unfiltered `<< >>`,
-Questions printing values without `numeric: true`, printed values no check covers,
-identical `expr`/`expect`, an `expect` using what a Code item defines, an `expr` not
-calling the code, missing exam-data or hand-made checks, missing traps. Fix everything
-it prints until it says `selfcheck OK`.
+Questions printing values without `numeric: true`, printed values that no check
+targets, checks whose sides are the same expression or where one side reads the
+other's target, an `expect` using what a Code item defines, an `expr` not calling the
+code, missing exam-data or hand-made checks, missing traps. Fix everything it prints
+until it says `selfcheck OK`.
 Then go through what it cannot see, item by item:
 
 - `expect` follows a genuinely different route, not the same formula with other names;
 - the hand-made case springs the trap;
 - no number typed by hand anywhere, integers and table cells included;
-- givens rounded in `build()` and reused downstream;
+- every step of a solution, started from the printed (rounded) values, gives the next
+  printed value;
 - every closed form and every conclusion has its check.
 
 Then:
@@ -408,8 +430,9 @@ forge render <exam_dir> --course <course>
 ```
 
 XeLaTeX compiles both PDFs (up to a minute). It refuses unless `verify.log` is clean and
-newer than `exam.py` and `spec.yaml`. On a LaTeX error it prints the end of the log: fix
-the text (an unescaped `_ % & #`, an unbalanced `$` or brace), then verify, then render.
+newer than `exam.py` and `spec.yaml`: verify again, never bypass it (hard rule 6). On a
+LaTeX error it prints the end of the log: fix the text (an unescaped `_ % & #`, an
+unbalanced `$` or brace), then verify, then render.
 
 ### 8. Read the PDFs back
 
@@ -426,7 +449,6 @@ that the first of them is the card, skip the rest. Also search
 |---|---|
 | text running into the margin (a long `\texttt`, a long inline formula, a wide table) | move the formula to a display `\[ \]`, shorten the name, split the table |
 | a figure over about a third of the page, or too small to read | change `width` (0.5 to 0.8) or the `figsize` ratio |
-| a prompt at the foot of a page without its answer space (the space does not continue on the next page), or a heading or run-in heading alone at the bottom of a page | insert, just before it, a text item whose body is `\Needspace{<k>cm}` (k = its answer space + 2): it moves to the next page when less room is left |
 | an answer space too small or too large for the answer | change `space` |
 | a wrong header (title, duration, page count) | comes from `course.yaml`: report it, do not edit the course |
 
@@ -438,8 +460,9 @@ After any fix: verify, render, read the changed pages again.
 forge history add <exam_dir>
 ```
 
-It appends the exam to `history.json` next to the exam directory (re-adding a directory
-replaces its entry).
+It refuses an exam whose `verify.log` is missing, failing or older than `exam.py` or
+`spec.yaml`, so record after the last verify. It appends the exam to `history.json` next
+to the exam directory (re-adding a directory replaces its entry).
 
 ### 10. Report
 
@@ -456,183 +479,18 @@ Tell the user:
 
 ## Example
 
-One 7-point exercise of an English-language course, run through selfcheck, verify and
-render. A real exam has `formats.<kind>.exercises` exercises and the real papers' item
-count. Pattern ids come from the course's `blueprint.json`. Never reuse this context.
+`<skill-dir>/example/` (`<skill-dir>` is this skill's base directory) holds a worked
+example: `exam.py` and `spec.yaml`, one 7-point exercise of a fictional French course
+whose pack is in `course/`. Read both files before writing your own. They show:
 
-`exam.py`:
+- givens printed as exact integers, and a solution whose every step gives the next
+  printed value from the printed ones (the variance from the integer sums, then s from
+  the printed s²), with a check on that chain;
+- a data table printed from `v.rows`, and its check;
+- ties planted at the threshold, then a Code item checked on the exam data and on a
+  hand-made input that springs the `>`/`>=` trap;
+- a conclusion checked as a boolean, refs as `Fiche n, éq. (k)`.
 
-```python
-"""Exercise 1: delivery times of two couriers."""
-
-from pathlib import Path
-
-import matplotlib.pyplot as plt
-import numpy as np
-import pandas as pd
-
-SEED = 4821  # must equal `seed` in spec.yaml
-
-
-def build(out: Path) -> dict[str, object]:
-    rng = np.random.default_rng(SEED)
-    # Whole minutes, so some deliveries take exactly `limit`: the > / >= trap is visible.
-    a = np.round(rng.normal(38, 6, size=60))
-    b = np.round(rng.gamma(9, 4.6, size=45))
-    df = pd.DataFrame({"courier": ["A"] * len(a) + ["B"] * len(b), "minutes": np.concatenate([a, b])})
-    limit = 45  # a constant the statement gives
-
-    figures = Path(out) / "figures"
-    figures.mkdir(parents=True, exist_ok=True)
-    fig, ax = plt.subplots(figsize=(6, 2.6))
-    ax.boxplot([a, b], tick_labels=["A", "B"], orientation="horizontal", widths=0.5,
-               medianprops={"color": "black"})
-    ax.set_xlabel("delivery time (min)")
-    ax.set_ylabel("courier")
-    fig.tight_layout()
-    fig.savefig(figures / "fig1.pdf")  # rewritten by every build: verify checks it
-    plt.close(fig)
-
-    q_a, q_b = np.quantile(a, [0.25, 0.75]), np.quantile(b, [0.25, 0.75])
-    return {
-        "df": df,
-        "a": a,
-        "b": b,
-        "limit": limit,
-        "n_a": len(a),
-        "n_b": len(b),
-        "sum_a": int(a.sum()),
-        "sumsq_a": int((a**2).sum()),
-        "mean_a": float(a.mean()),
-        "var_a": float(a.var(ddof=1)),
-        "sd_a": float(a.std(ddof=1)),
-        "late_a": float(np.mean(a > limit)),
-        "iqr_a": float(q_a[1] - q_a[0]),
-        "iqr_b": float(q_b[1] - q_b[0]),
-        "rows": df.iloc[[0, 1, len(a), len(a) + 1]].to_dict("records"),  # table in the statement
-    }
-```
-
-`spec.yaml`:
-
-```yaml
-course: STAT101
-kind: final
-difficulty: 3
-seed: 4821
-context_summary: Delivery times of two couriers (boxplots, share of late deliveries).
-exercises:
-  - title: Delivery times
-    points: 7
-    intro: >-
-      A delivery company compares its two couriers. It recorded the duration, in whole
-      minutes, of << v.n_a | int >> deliveries by courier A and << v.n_b | int >> by
-      courier B.
-    body:
-      - kind: text
-        body: |-
-          The data are in the DataFrame \texttt{df} (columns \texttt{courier} and
-          \texttt{minutes}); the times of each courier are also in the NumPy arrays
-          \texttt{a} and \texttt{b}. Four rows of \texttt{df}:
-          \begin{center}
-          \begin{tabular}{lr}
-          \texttt{courier} & \texttt{minutes} \\ \hline
-          <% for r in v.rows %><< r.courier | tex >> & << r.minutes | int >> \\
-          <% endfor %>\end{tabular}
-          \end{center}
-      - kind: figure
-        path: figures/fig1.pdf
-        caption: Figure 1 -- Delivery times of couriers A and B.
-        width: 0.7
-      - kind: question
-        points: 3
-        pattern: mean-sd-from-sums
-        numeric: true
-        prompt: >-
-          For courier A, $\sum x_i = << v.sum_a | int >>$ and
-          $\sum x_i^2 = << v.sumsq_a | int >>$ over $n = << v.n_a | int >>$ deliveries.
-          Compute the mean $\bar{x}$ and the sample standard deviation $s$ of the
-          delivery times of A.
-        solution: >-
-          $\bar{x} = \frac{1}{n}\sum x_i = \frac{<< v.sum_a | int >>}{<< v.n_a | int >>}
-          = << v.mean_a | num(2) >>$ min. Then
-          $s^2 = \frac{1}{n-1}\left(\sum x_i^2 - n\bar{x}^2\right) = << v.var_a | num(2) >>$
-          min$^2$, so $s = << v.sd_a | num(2) >>$ min.
-        checks:
-          - expr: '[n_a, n_b, sum_a, sumsq_a]'   # the givens printed are the data's
-            expect: '[len(a), len(b), a.sum(), (a ** 2).sum()]'
-          - expr: 'mean_a'
-            expect: 'sum_a / n_a'
-          - expr: 'var_a'
-            expect: '(sumsq_a - sum_a ** 2 / n_a) / (n_a - 1)'
-          - expr: 'sd_a'
-            expect: 'df.loc[df["courier"] == "A", "minutes"].std()'
-          - expr: '[r["minutes"] for r in rows]'   # the table in the text item
-            expect: 'list(df["minutes"].iloc[[0, 1, n_a, n_a + 1]])'
-        ref: Sheet 2, eq. (4)
-        trap: Dividing by $n$ instead of $n - 1$, or forgetting to subtract $n\bar{x}^2$.
-        space: M
-      - kind: code
-        points: 2
-        pattern: proportion-function
-        prompt: >-
-          Write a function \texttt{share\_late(t, limit)} that, given a NumPy array
-          \texttt{t} of delivery times and a number \texttt{limit}, returns the
-          proportion of deliveries that took strictly more than \texttt{limit} minutes.
-        solution: >-
-          The proportion is the mean of the boolean array \texttt{t > limit}
-          (\texttt{True} counts as 1). For courier A and a limit of
-          << v.limit | int >> minutes, it gives << v.late_a | num(3) >>.
-        code: |
-          def share_late(t, limit):
-              return np.mean(t > limit)
-        checks:
-          - expr: '[share_late(a, limit), late_a]'   # exam data, and the printed value
-            expect: '[sum(1 for x in a if x > limit) / n_a] * 2'
-          - expr: 'share_late(np.array([30.0, 45.0, 45.0, 60.0]), 45)'   # ties: >= gives 0.75
-            expect: '0.25'
-        ref: Sheet 1, eq. (2)
-        trap: >-
-          Using \texttt{>=}: a delivery of exactly << v.limit | int >> minutes is not late.
-        space: S
-      - kind: question
-        points: 2
-        pattern: compare-boxplots
-        numeric: true
-        prompt: >-
-          Using Figure 1, which courier has the more spread-out delivery times? Justify.
-        solution: >-
-          Courier B: its box, the interquartile range, is wider:
-          << v.iqr_b | num(2) >> min against << v.iqr_a | num(2) >> min for A.
-        checks:
-          - expr: '[iqr_a, iqr_b]'
-            expect: '[df[df["courier"] == c]["minutes"].quantile(0.75) - df[df["courier"] == c]["minutes"].quantile(0.25) for c in ["A", "B"]]'
-          - expr: 'iqr_b > iqr_a'   # the conclusion the solution states
-            expect: 'True'
-        ref: Sheet 2, boxplots
-        trap: Comparing the medians or a single extreme point instead of the boxes.
-        space: S
-```
-
-## Common mistakes
-
-| Mistake | Fix |
-|---|---|
-| A mean, a count or `n` typed into the text | `<< v.x \| num(d) >>` or `<< v.k \| int >>` from `build()` |
-| `expect` copied from `build()` or the solution | another route: definition against shortcut, loop against vector, hand-worked small input |
-| `expr: 'mean_x'`, `expect: 'np.mean(x)'` when `build()` computed `mean_x = np.mean(x)` | `expect: 'x.sum() / len(x)'`: the printed name on one side, another route on the other |
-| Code checked only on the exam data | add a hand-made input that springs the trap |
-| A conclusion ("B is more spread out") with no check | a boolean check stating it |
-| A "show that" result never evaluated | a numeric check: grid, finite differences, simulation |
-| Givens printed rounded, answers computed from unrounded values | round the givens in `build()`, compute from them |
-| `v.x` in a check | bare `x`: `v` is a dict there |
-| `<< v.label >>` with an underscore inside | `<< v.label \| tex >>` |
-| `np.random.seed(...)` or `np.random.rand` in `build()` | `rng = np.random.default_rng(SEED)` |
-| `SEED = 7` but `seed: 8` | the same number in both |
-| A failing check "fixed" by pasting the reported value into `expect` | find which side is wrong |
-| Rendering after an edit without verifying | verify, then render |
-| "Question 1.2" written in a prompt | items are numbered automatically |
-| Figure caption without "Figure k --" | figures are not numbered by the template |
-| The same context or function names as a recent exam | step 3f |
-| Level 5 with fewer items or a different Q/C mix | difficulty changes the questions, never the structure |
-| A prompt at the page foot with no answer space | `\Needspace{<k>cm}` text item before it |
+It passes `forge exam selfcheck`, `forge verify` with no warning and `forge render`. A
+real exam has `formats.<kind>.exercises` exercises and the real papers' item count, and
+its pattern ids come from the course's `blueprint.json`. Never reuse this context.

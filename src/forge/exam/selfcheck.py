@@ -1,0 +1,284 @@
+"""``forge exam selfcheck``: the exam skill's correctness rules, checked statically.
+
+The exam skill runs it before ``forge verify``. It reads ``spec.yaml`` and
+``exam.py`` and runs nothing; it reports what ``forge verify`` cannot see:
+
+- ``SEED`` in exam.py differs from ``seed`` in spec.yaml, or randomness that does
+  not come from ``np.random.default_rng(SEED)``;
+- a ``<< >>`` value without a ``num(d)``, ``int`` or ``tex`` filter;
+- a Question that prints a value but is not ``numeric: true``;
+- a printed value that no check takes as its *target*: alone on one side of a
+  check (``x``, ``v.x``, ``v["x"]``, or an element of a list or tuple of these).
+  An item's own checks cover its prompt, solution, ref and trap; any check of the
+  exercise covers its title, intro, texts and captions;
+- a check whose sides are the same expression, or one side of which reads the
+  value the other side targets (``mean_x`` against ``float(mean_x)``);
+- an ``expr`` of a Code item that uses nothing its code defines, an ``expect``
+  that uses what a Code item's code defines (imports and libraries aside);
+- a Code item defining a function without a check on the exam data and a check on
+  hand-made literal inputs, or defining no function with fewer than two checks;
+- a gradable item without a ``trap``.
+"""
+
+from __future__ import annotations
+
+import ast
+import builtins
+import re
+from pathlib import Path
+
+from forge.exam.spec import Code, ExamSpec, Figure, Question, Text, item_numbers, load_spec
+
+LIBS = frozenset({"np", "pd", "plt", "v"})
+BUILTINS = frozenset(dir(builtins))
+_INTERP = re.compile(r"<<(.*?)>>", re.DOTALL)
+_TEMPLATE = re.compile(r"<<(.*?)>>|<%(.*?)%>", re.DOTALL)
+_FILTERED = re.compile(r"\|\s*(num\s*(\(\s*\d+\s*\))?|int|tex)\s*$")
+_V_NAME = re.compile(r"\bv\.([A-Za-z_]\w*)")
+_SEED_LINE = re.compile(r"^SEED\s*=\s*(-?\d+)\s*(#.*)?$", re.MULTILINE)
+_NP_RANDOM = re.compile(r"np\.random\.(\w+)\s*\(([^)]*)\)")
+_PY_RANDOM = re.compile(r"^\s*(import\s+random\b|from\s+random\s+import\b)")
+
+
+def printed(text: str | None) -> set[str]:
+    """Names ``x`` of the ``v.x`` used inside ``<< >>`` and ``<% %>``."""
+    found: set[str] = set()
+    for m in _TEMPLATE.finditer(text or ""):
+        found |= set(_V_NAME.findall(m.group(1) or m.group(2) or ""))
+    return found
+
+
+def unfiltered(text: str | None) -> list[str]:
+    return [m.group(1).strip() for m in _INTERP.finditer(text or "") if not _FILTERED.search(m.group(1))]
+
+
+def _v_key(node: ast.AST) -> str | None:
+    """``x`` for ``v.x`` or ``v["x"]``, else None."""
+    if isinstance(node, ast.Attribute) and _is_v(node.value):
+        return node.attr
+    if isinstance(node, ast.Subscript) and _is_v(node.value):
+        if isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str):
+            return node.slice.value
+    return None
+
+
+def _is_v(node: ast.AST) -> bool:
+    return isinstance(node, ast.Name) and node.id == "v"
+
+
+class Side:
+    """One side of a check: its structure, the names it reads and its targets."""
+
+    def __init__(self, source: str) -> None:
+        tree = ast.parse(source.strip(), mode="eval").body
+        self.dump = ast.dump(tree)
+        loads: set[str] = set()
+        bound: set[str] = set()
+        self.v: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name):
+                (bound if isinstance(node.ctx, ast.Store) else loads).add(node.id)
+            elif isinstance(node, ast.Lambda):
+                args = node.args
+                bound |= {a.arg for a in args.posonlyargs + args.args + args.kwonlyargs}
+            elif (key := _v_key(node)) is not None:
+                self.v.add(key)
+        self.free = loads - bound  # lambda and comprehension variables are bound
+        self.reads = (self.free - LIBS) | self.v
+        self.targets = _targets(tree)
+
+
+def _targets(node: ast.AST) -> set[str]:
+    """The values this side states directly: ``x``, ``v.x``, ``v["x"]``, or a list of them."""
+    if isinstance(node, ast.Name) and node.id not in LIBS:
+        return {node.id}
+    if (key := _v_key(node)) is not None:
+        return {key}
+    if isinstance(node, (ast.List, ast.Tuple)):
+        return {t for elt in node.elts for t in _targets(elt) if not isinstance(elt, (ast.List, ast.Tuple))}
+    return set()
+
+
+def _stores(target: ast.AST) -> set[str]:
+    return {n.id for n in ast.walk(target) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+
+
+def defined(code: str) -> tuple[set[str], set[str], set[str]]:
+    """(functions, every other name, imported names) that ``code`` binds at module level.
+
+    Library names (``np``, ``pd``, ``plt``, ``v``) and builtins never count as the
+    code's own, even when the code rebinds them.
+    """
+    funcs: set[str] = set()
+    names: set[str] = set()
+    imported: set[str] = set()
+
+    def visit(stmts: list[ast.stmt]) -> None:
+        for s in stmts:
+            if isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                funcs.add(s.name)
+            elif isinstance(s, (ast.Import, ast.ImportFrom)):
+                imported.update((a.asname or a.name).split(".")[0] for a in s.names)
+            elif isinstance(s, ast.Assign):
+                for t in s.targets:
+                    names.update(_stores(t))
+            elif isinstance(s, (ast.AugAssign, ast.AnnAssign)):
+                names.update(_stores(s.target))
+            elif isinstance(s, (ast.For, ast.AsyncFor)):
+                names.update(_stores(s.target))
+                visit(s.body + s.orelse)
+            elif isinstance(s, (ast.While, ast.If)):
+                visit(s.body + s.orelse)
+            elif isinstance(s, (ast.With, ast.AsyncWith)):
+                for w in s.items:
+                    if w.optional_vars is not None:
+                        names.update(_stores(w.optional_vars))
+                visit(s.body)
+            elif isinstance(s, ast.Try):
+                visit(s.body + s.orelse + s.finalbody)
+                for h in s.handlers:
+                    visit(h.body)
+
+    visit(ast.parse(code).body)
+    reserved = LIBS | BUILTINS
+    return funcs - reserved, (names | funcs) - reserved, imported
+
+
+def _fmt(names: set[str], prefix: str = "v.") -> str:
+    return ", ".join(prefix + n for n in sorted(names))
+
+
+def check_exam_py(exam_dir: Path, seed: int) -> list[str]:
+    path = Path(exam_dir) / "exam.py"
+    if not path.is_file():
+        return ["exam.py: not found"]
+    text = path.read_text(encoding="utf-8")
+    problems = []
+    m = _SEED_LINE.search(text)
+    if m is None:
+        problems.append("exam.py: no `SEED = <integer>` line at module level")
+    elif int(m.group(1)) != seed:
+        problems.append(f"exam.py: SEED = {m.group(1)} but spec.yaml seed = {seed}")
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        code = line.split("#", 1)[0]
+        if _PY_RANDOM.search(code):
+            problems.append(f"exam.py line {lineno}: the random module: use np.random.default_rng(SEED)")
+        for call in _NP_RANDOM.finditer(code):
+            if not (call.group(1) == "default_rng" and call.group(2).strip() == "SEED"):
+                problems.append(
+                    f"exam.py line {lineno}: {call.group(0)}: draw all randomness from "
+                    "np.random.default_rng(SEED)"
+                )
+    return problems
+
+
+def check_spec(spec: ExamSpec) -> list[str]:
+    problems: list[str] = []
+    labelled = [(f"{it.kind.capitalize()} {n}", int(n.split(".")[0]), it) for n, it in item_numbers(spec)]
+    code_funcs: dict[str, str] = {}  # function name -> the Code item defining it
+    for label, _, it in labelled:
+        if isinstance(it, Code):
+            try:
+                for f in defined(it.code)[0]:
+                    code_funcs.setdefault(f, label)
+            except SyntaxError as exc:
+                problems.append(f"{label}: code is not valid Python ({exc.msg}, line {exc.lineno})")
+
+    covered: dict[int, set[str]] = {i: set() for i in range(1, len(spec.exercises) + 1)}
+    for label, i, it in labelled:
+        problems += _check_item(label, it, code_funcs, covered[i])
+
+    for i, ex in enumerate(spec.exercises, start=1):
+        fields = [(f"Exercise {i} title", ex.title), (f"Exercise {i} intro", ex.intro)]
+        for pos, it in enumerate(ex.body, start=1):
+            if isinstance(it, Text):
+                fields.append((f"Exercise {i} text (body item {pos})", it.body))
+            elif isinstance(it, Figure):
+                fields.append((f"Exercise {i} figure {it.path} caption", it.caption))
+        for where, text in fields:
+            problems += [f"{where}: << {s} >> has no | num(d), | int or | tex filter" for s in unfiltered(text)]
+            missing = printed(text) - covered[i]
+            if missing:
+                problems.append(f"{where}: printed {_fmt(missing)} not covered by any check of exercise {i}")
+    return problems
+
+
+def _check_item(label: str, it: Question | Code, code_funcs: dict[str, str], covered: set[str]) -> list[str]:
+    problems: list[str] = []
+    texts = {"prompt": it.prompt, "solution": it.solution, "ref": it.ref, "trap": it.trap}
+    for name, text in texts.items():
+        problems += [f"{label} {name}: << {s} >> has no | num(d), | int or | tex filter" for s in unfiltered(text)]
+    if not (it.trap or "").strip():
+        problems.append(f"{label}: no trap")
+
+    funcs: set[str] = set()
+    names: set[str] = set()
+    imported: set[str] = set()
+    if isinstance(it, Code):
+        try:
+            funcs, names, imported = defined(it.code)
+        except SyntaxError:
+            pass  # reported once in check_spec
+
+    shown = set().union(*(printed(t) for t in texts.values()))
+    if shown and isinstance(it, Question) and not it.numeric:
+        problems.append(f"{label}: prints {_fmt(shown)} but numeric is not true")
+
+    targets: set[str] = set()
+    on_data = hand_made = False
+    for k, check in enumerate(it.checks, start=1):
+        where = f"{label} check {k}"
+        try:
+            expr, expect = Side(check.expr), Side(check.expect)
+        except SyntaxError as exc:
+            problems.append(f"{where}: not a Python expression ({exc.msg})")
+            continue
+        expr_targets, expect_targets = expr.targets - names, expect.targets - names
+        targets |= expr_targets | expect_targets
+        if expr.dump == expect.dump:
+            problems.append(f"{where}: expr and expect are identical")
+        else:
+            for t in sorted(expr_targets & expect.reads):
+                problems.append(f"{where}: expect reads {t}, the value under check")
+            for t in sorted(expect_targets & expr.reads):
+                problems.append(f"{where}: expr reads {t}, the value under check")
+        own = expect.free & names
+        if own:
+            problems.append(f"{where}: expect uses {_fmt(own, '')}, which the code defines")
+        for f in sorted((expect.free & set(code_funcs)) - own):
+            problems.append(f"{where}: expect uses {f}, defined by {code_funcs[f]}")
+        if isinstance(it, Code):
+            calls = expr.free & names
+            if not calls:
+                what = _fmt(names, "") or "the code defines nothing: write it as a function"
+                problems.append(f"{where}: expr uses nothing the code defines ({what})")
+            data = expr.free - names - imported - LIBS - BUILTINS
+            if calls and (data or expr.v):
+                on_data = True
+            if calls and not (data or expr.v):
+                hand_made = True
+    covered |= targets
+
+    missing = shown - targets
+    if missing:
+        problems.append(f"{label}: printed {_fmt(missing)} not covered by its checks")
+    if isinstance(it, Code) and funcs:
+        if not on_data:
+            problems.append(f"{label}: no check on the exam data (a check calling the code on build values)")
+        if not hand_made:
+            problems.append(f"{label}: no hand-made edge case (a check calling the code on literal inputs only)")
+    elif isinstance(it, Code) and len(it.checks) < 2:
+        problems.append(f"{label}: defines no function: needs at least 2 independent checks")
+    return problems
+
+
+def selfcheck(exam_dir: Path) -> list[str]:
+    """Every problem found in ``exam_dir``'s spec.yaml and exam.py; empty when clean."""
+    import yaml
+
+    exam_dir = Path(exam_dir)
+    try:
+        spec = load_spec(exam_dir / "spec.yaml")
+    except (OSError, ValueError, yaml.YAMLError) as exc:  # the spec must load before the rest
+        return [f"spec.yaml: {exc}"]
+    return check_exam_py(exam_dir, spec.seed) + check_spec(spec)

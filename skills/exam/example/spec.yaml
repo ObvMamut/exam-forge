@@ -1,0 +1,106 @@
+# Worked example of the exam skill: one 7-point exercise of the fictional course in course/.
+course: DEMO101
+kind: final
+difficulty: 3
+seed: 4821
+context_summary: Délais de livraison de deux coursiers (boîtes à moustaches, part des retards).
+exercises:
+  - title: Délais de livraison
+    points: 7
+    intro: >-
+      Une entreprise de livraison compare ses deux coursiers. Elle a relevé la durée, en
+      minutes entières, de << v.n_a | int >> livraisons du coursier A et de
+      << v.n_b | int >> livraisons du coursier B.
+    body:
+      - kind: text
+        body: |-
+          Les données sont dans le DataFrame \texttt{df} (colonnes \texttt{coursier} et
+          \texttt{minutes}) ; les durées de chaque coursier sont aussi dans les tableaux
+          NumPy \texttt{a} et \texttt{b}. Quatre lignes de \texttt{df} :
+          \begin{center}
+          \begin{tabular}{lr}
+          \texttt{coursier} & \texttt{minutes} \\ \hline
+          <% for r in v.rows %><< r.coursier | tex >> & << r.minutes | int >> \\
+          <% endfor %>\end{tabular}
+          \end{center}
+      - kind: figure
+        path: figures/fig1.pdf
+        caption: Figure 1 -- Durées de livraison des coursiers A et B.
+        width: 0.7
+      - kind: question
+        points: 3
+        pattern: moyenne-ecart-type-sommes
+        numeric: true
+        prompt: >-
+          Pour le coursier A, on a $n = << v.n_a | int >>$, $\sum x_i = << v.sum_a | int >>$
+          et $\sum x_i^2 = << v.sumsq_a | int >>$. Calculer la moyenne $\bar{x}$ et
+          l'écart-type corrigé $s$ des durées de livraison de A.
+        solution: >-
+          $\bar{x} = \frac{1}{n}\sum x_i = \frac{<< v.sum_a | int >>}{<< v.n_a | int >>}
+          \approx << v.mean_a | num(2) >>$ min. La variance corrigée se calcule à partir des
+          sommes, sans valeur arrondie :
+          \[ s^2 = \frac{1}{n-1}\left(\sum x_i^2 - \frac{(\sum x_i)^2}{n}\right)
+          = \frac{1}{<< (v.n_a - 1) | int >>}\left(<< v.sumsq_a | int >>
+          - \frac{<< v.sum_a | int >>^2}{<< v.n_a | int >>}\right)
+          \approx << v.var_a | num(2) >> \text{ min}^2, \]
+          donc $s = \sqrt{<< v.var_a | num(2) >>} \approx << v.sd_a | num(2) >>$ min.
+        checks:
+          - expr: '[n_a, n_b, sum_a, sumsq_a]'   # the givens printed are the data's
+            expect: '[len(a), len(b), a.sum(), (a ** 2).sum()]'
+          - expr: 'mean_a'
+            expect: 'sum_a / n_a'
+          - expr: 'var_a'   # the solution's step, from the printed integers
+            expect: '(sumsq_a - sum_a ** 2 / n_a) / (n_a - 1)'
+          - expr: 'sd_a'
+            expect: 'df.loc[df["coursier"] == "A", "minutes"].std()'
+          - expr: 'round(sd_a, 2)'   # the printed s is the root of the printed s^2
+            expect: 'round(round(var_a, 2) ** 0.5, 2)'
+          - expr: 'rows'   # the table of the text item
+            expect: '[{"coursier": "A", "minutes": a[0]}, {"coursier": "A", "minutes": a[1]}, {"coursier": "B", "minutes": b[0]}, {"coursier": "B", "minutes": b[1]}]'
+        ref: Fiche 2, éq. (4)
+        trap: >-
+          Diviser par $n$ au lieu de $n - 1$, ou arrondir $\bar{x}$ avant de l'élever au
+          carré.
+        space: M
+      - kind: code
+        points: 2
+        pattern: fonction-proportion
+        prompt: >-
+          Écrire une fonction \texttt{part\_retard(t, limite)} qui, étant donné un tableau
+          NumPy \texttt{t} de durées et un nombre \texttt{limite}, renvoie la proportion de
+          livraisons qui ont duré strictement plus de \texttt{limite} minutes.
+        solution: >-
+          La proportion est la moyenne du tableau de booléens \texttt{t > limite}
+          (\texttt{True} compte pour 1). Pour le coursier A et une limite de
+          << v.limit | int >> minutes, on obtient << v.late_a | num(3) >>.
+        code: |
+          def part_retard(t, limite):
+              return np.mean(t > limite)
+        checks:
+          - expr: '[part_retard(a, limit), late_a, limit]'   # exam data, printed values
+            expect: '[sum(1 for x in a if x > 45) / len(a)] * 2 + [45]'
+          - expr: 'part_retard(np.array([30.0, 45.0, 45.0, 60.0]), 45)'   # ties: >= gives 0.75
+            expect: '0.25'
+        ref: Fiche 1, éq. (2)
+        trap: >-
+          Utiliser \texttt{>=} : une livraison d'exactement << v.limit | int >> minutes
+          n'est pas en retard.
+        space: S
+      - kind: question
+        points: 2
+        pattern: comparer-boites
+        numeric: true
+        prompt: >-
+          D'après la figure 1, quel coursier a les durées de livraison les plus
+          dispersées ? Justifier.
+        solution: >-
+          Le coursier B : sa boîte, qui représente l'écart interquartile, est plus large :
+          << v.iqr_b | num(2) >> min contre << v.iqr_a | num(2) >> min pour A.
+        checks:
+          - expr: '[iqr_a, iqr_b]'
+            expect: '[df[df["coursier"] == c]["minutes"].quantile(0.75) - df[df["coursier"] == c]["minutes"].quantile(0.25) for c in ["A", "B"]]'
+          - expr: 'iqr_b > iqr_a'   # the conclusion the solution states
+            expect: 'True'
+        ref: Fiche 2, éq. (7)
+        trap: Comparer les médianes ou un point extrême au lieu des boîtes.
+        space: S

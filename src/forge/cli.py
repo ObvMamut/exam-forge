@@ -26,6 +26,7 @@ COMMAND_MODULES: tuple[str, ...] = (
     "forge.exam.render",
     "forge.exam.history",
     "forge.run",
+    "forge.exam.commands",
 )
 
 

@@ -1,7 +1,8 @@
 """Exam history: one entry per generated exam, so the next one does not repeat it.
 
 The exam skill runs ``forge history recent`` before planning an exam and
-``forge history add <exam_dir>`` once the exam is verified and rendered. The
+``forge history add <exam_dir>`` once the exam is verified and rendered (``add``
+refuses an exam whose ``verify.log`` is missing, failing or stale). The
 history is a JSON list in file order, oldest first; it normally lives at
 ``exams/history.json``, next to the exam directories.
 """
@@ -12,6 +13,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -58,8 +60,16 @@ def record(history_path: Path, spec: ExamSpec, exam_dir: Path) -> None:
     )
     entries = [e for e in _load(history_path) if e.dir != where] + [entry]
     history_path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps([e.model_dump() for e in entries], ensure_ascii=False, indent=2)
-    history_path.write_text(text + "\n", encoding="utf-8")
+    text = json.dumps([e.model_dump() for e in entries], ensure_ascii=False, indent=2) + "\n"
+    # Write a temporary file next to it, then rename: a crash never leaves half a history.
+    fd, tmp = tempfile.mkstemp(dir=history_path.parent, prefix=f".{history_path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, history_path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def recent(history_path: Path, n: int = 5) -> list[HistoryEntry]:
@@ -73,11 +83,14 @@ def recent(history_path: Path, n: int = 5) -> list[HistoryEntry]:
 def _cmd_add(args: argparse.Namespace) -> int:
     import yaml
 
+    from forge.exam.render import RenderError, check_verified
+
     exam_dir = Path(args.exam_dir)
     history = Path(args.history) if args.history else exam_dir.resolve().parent / "history.json"
     try:
+        check_verified(exam_dir)  # only verified exams enter the history
         record(history, load_spec(exam_dir / "spec.yaml"), exam_dir)
-    except (OSError, ValueError, yaml.YAMLError) as exc:
+    except (OSError, ValueError, yaml.YAMLError, RenderError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(history)
@@ -98,7 +111,9 @@ def register(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("history", help="record generated exams and list the recent ones")
     hsub = p.add_subparsers(dest="history_command", metavar="<subcommand>", required=True)
 
-    add = hsub.add_parser("add", help="record an exam directory (its spec.yaml) in the history")
+    add = hsub.add_parser(
+        "add", help="record a verified exam directory (its spec.yaml) in the history"
+    )
     add.add_argument("exam_dir", help="exam directory holding spec.yaml")
     add.add_argument(
         "--history", help="history file (default: history.json next to the exam directory)"

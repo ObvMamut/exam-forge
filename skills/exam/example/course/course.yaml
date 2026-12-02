@@ -1,0 +1,18 @@
+# Fictional course for the exam skill's worked example (../exam.py, ../spec.yaml).
+name: Statistique (exemple)
+code: DEMO101
+language: fr
+formats:
+  final:
+    duration: 1h
+    total_points: 7
+    exercises: 1
+    header:
+      course_line: "DEMO101 : Statistique (exemple)"
+      year_label: "Année {year}"
+      title: "Évaluation finale"
+      rules: "Calculatrice autorisée. Aucun document."
+difficulty:
+  1: One formula per question, heavy guidance, results given to the student ("show that"); short code with the function signature given.
+  3: Same as the real papers.
+  5: Multi-step derivations, results not given ("compute"), little scaffolding, harder code (loops, edge cases), plus one question from an adjacent chapter.

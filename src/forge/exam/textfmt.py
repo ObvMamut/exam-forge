@@ -7,6 +7,7 @@ to avoid clashing with braces and percent signs. Undefined names raise.
 from __future__ import annotations
 
 import math
+import numbers
 import re
 
 import jinja2
@@ -43,7 +44,13 @@ def num(x: object, d: int = 2) -> str:
 
 
 def int_(x: object) -> str:
-    return str(int(round(_finite(x))))
+    """An integer, refusing a float with a fractional part (it would print rounded)."""
+    if isinstance(x, numbers.Integral):
+        return str(int(x))
+    f = _finite(x)
+    if not f.is_integer():
+        raise ValueError(f"{x!r} is not an integer: print it with num(d), or round it in build()")
+    return str(int(f))
 
 
 def tex(x: object) -> str:

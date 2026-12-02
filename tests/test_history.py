@@ -1,12 +1,16 @@
 import json
+import os
 import shutil
 from pathlib import Path
 
 import pytest
 
 from forge.cli import main
+from forge.course import load_course
+from forge.exam import history
 from forge.exam.history import HistoryEntry, recent, record
 from forge.exam.spec import load_spec
+from forge.exam.verify import verify_exam
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -65,10 +69,52 @@ def test_record_same_dir_replaces_entry(tmp_path, spec):
     assert entries[0].context_summary == "fixed"
 
 
+def test_record_is_atomic(tmp_path, spec, monkeypatch):
+    history_path = tmp_path / "history.json"
+    exam_dir = tmp_path / "a"
+    exam_dir.mkdir()
+    record(history_path, spec, exam_dir)
+    before = history_path.read_text(encoding="utf-8")
+
+    def broken_replace(src, dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(history.os, "replace", broken_replace)
+    with pytest.raises(OSError, match="disk full"):
+        record(history_path, spec.model_copy(update={"context_summary": "new"}), exam_dir)
+
+    assert history_path.read_text(encoding="utf-8") == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a", "history.json"]
+
+
+def verified_exam(dest: Path) -> Path:
+    shutil.copytree(FIXTURES / "exam_ok", dest)
+    assert verify_exam(dest, load_course(FIXTURES / "course_min")).ok
+    return dest
+
+
+def test_cli_history_add_requires_verify_log(tmp_path, capsys):
+    exam_dir = tmp_path / "exams" / "x"
+    shutil.copytree(FIXTURES / "exam_ok", exam_dir)
+
+    assert main(["history", "add", str(exam_dir)]) == 1
+    assert "run forge verify first" in capsys.readouterr().err
+    assert not (tmp_path / "exams" / "history.json").exists()
+
+
+def test_cli_history_add_refuses_stale_verify_log(tmp_path, capsys):
+    exam_dir = verified_exam(tmp_path / "exams" / "x")
+    later = (exam_dir / "verify.log").stat().st_mtime + 10
+    os.utime(exam_dir / "spec.yaml", (later, later))
+
+    assert main(["history", "add", str(exam_dir)]) == 1
+    assert "changed after verify.log" in capsys.readouterr().err
+    assert not (tmp_path / "exams" / "history.json").exists()
+
+
 def test_cli_history_add_then_recent(tmp_path, monkeypatch, capsys):
     exams = tmp_path / "exams"
-    exam_dir = exams / "2026-12-02_final_d3"
-    shutil.copytree(FIXTURES / "exam_ok", exam_dir)
+    exam_dir = verified_exam(exams / "2026-12-02_final_d3")
     monkeypatch.chdir(tmp_path)
 
     assert main(["history", "add", str(exam_dir)]) == 0

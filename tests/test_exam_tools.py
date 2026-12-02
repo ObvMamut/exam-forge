@@ -1,0 +1,218 @@
+"""``forge exam stats`` and ``forge exam selfcheck``: the exam skill's helpers."""
+
+import re
+import shutil
+from pathlib import Path
+
+import pytest
+import yaml
+
+from forge.cli import main
+from forge.exam.selfcheck import selfcheck
+
+ROOT = Path(__file__).parent.parent
+FIXTURES = Path(__file__).parent / "fixtures"
+TOY = ROOT / "examples" / "toy-course" / "course"
+
+
+# --- forge exam stats -----------------------------------------------------------
+
+
+def test_stats_reports_frequencies_and_mix(capsys):
+    assert main(["exam", "stats", "final", "--course", str(TOY)]) == 0
+    out = capsys.readouterr().out
+    assert "2 final papers" in out
+    # 2024: 3 code items out of 8; 2025: 2 out of 8.
+    assert re.search(r"code share.*0\.38.*0\.25.*mean 0\.31, accepted 0\.23-0\.39", out)
+    assert re.search(r"regression-bike-share\s+2/2", out)
+    assert re.search(r"describe-a-sample\s+1/2", out)
+    assert re.search(r"2/2\s+question\s+ch2\s+least-squares-coefficients", out)
+    assert re.search(r"1/2\s+code\s+ch1\s+code-groupby-statistics", out)
+
+
+def test_stats_unknown_kind_fails(capsys):
+    assert main(["exam", "stats", "midterm", "--course", str(TOY)]) == 1
+    assert "no exam_correction" in capsys.readouterr().err
+
+
+# --- forge exam selfcheck -------------------------------------------------------
+
+
+@pytest.fixture
+def exam(tmp_path: Path) -> Path:
+    dest = tmp_path / "exam"
+    shutil.copytree(FIXTURES / "exam_ok", dest)
+    return dest
+
+
+def edit_spec(exam_dir: Path, change) -> None:
+    path = exam_dir / "spec.yaml"
+    spec = yaml.safe_load(path.read_text(encoding="utf-8"))
+    change(spec)
+    path.write_text(yaml.safe_dump(spec, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+
+def item(spec, ex: int, pos: int):
+    return spec["exercises"][ex]["body"][pos]
+
+
+def make_clean(spec) -> None:
+    """Bring the fixture up to the skill's rules (it predates them)."""
+    ex1 = spec["exercises"][0]
+    ex1["intro"] = ex1["intro"].replace("<< v.n >>", "<< v.n | int >>")
+    q = item(spec, 0, 1)
+    q["solution"] = q["solution"].replace("<< v.n - 1 >>", "<< (v.n - 1) | int >>")
+    q["checks"].append({"expr": "n", "expect": "len(df)"})
+    code = item(spec, 0, 2)
+    code["checks"] += [
+        {"expr": "centrer(np.array([1.0, 2.0, 6.0]))", "expect": "[-2.0, -1.0, 3.0]"},
+        {"expr": "[centrer(duree)[0], moyenne]", "expect": "[duree[0] - np.mean(duree), np.mean(duree)]"},
+    ]
+    ci = item(spec, 1, 1)
+    ci["numeric"] = True
+    ci["trap"] = "Prendre l'écart-type en 1/n."
+    ci["checks"] += [
+        {"expr": "ic_bas", "expect": "np.mean(duree) - z * np.std(duree, ddof=1) / len(duree) ** 0.5"},
+        {"expr": "ic_haut", "expect": "np.mean(duree) + z * np.std(duree, ddof=1) / len(duree) ** 0.5"},
+        {"expr": "z", "expect": "1.96"},  # printed by the exercise's text item
+    ]
+
+
+def test_selfcheck_clean_exam_passes(exam, capsys):
+    edit_spec(exam, make_clean)
+    assert selfcheck(exam) == []
+    assert main(["exam", "selfcheck", str(exam)]) == 0
+    assert capsys.readouterr().out.startswith("selfcheck OK")
+
+
+def test_selfcheck_cli_reports_problems(exam, capsys):
+    assert main(["exam", "selfcheck", str(exam)]) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[-1].startswith("selfcheck: ") and out[-1].endswith("problems")
+
+
+def test_selfcheck_flags_fixture_gaps(exam):
+    out = selfcheck(exam)
+    assert "Exercise 1 intro: << v.n >> has no | num(d), | int or | tex filter" in out
+    assert "Question 2.1: prints v.ic_bas, v.ic_haut but numeric is not true" in out
+    assert "Question 2.1: printed v.ic_bas, v.ic_haut not covered by its checks" in out
+    assert "Code 1.2: no hand-made edge case (a check calling the code on literal inputs only)" in out
+    assert "Question 2.1: no trap" in out
+
+
+def test_selfcheck_seed_mismatch(exam):
+    edit_spec(exam, make_clean)
+    path = exam / "exam.py"
+    path.write_text(path.read_text(encoding="utf-8").replace("SEED = 7", "SEED = 8"), encoding="utf-8")
+    assert "exam.py: SEED = 8 but spec.yaml seed = 7" in selfcheck(exam)
+
+
+def test_selfcheck_unseeded_randomness(exam):
+    edit_spec(exam, make_clean)
+    path = exam / "exam.py"
+    text = path.read_text(encoding="utf-8").replace(
+        "    n = len(duree)", "    np.random.seed(3)\n    n = len(duree)"
+    )
+    path.write_text(text, encoding="utf-8")
+    out = selfcheck(exam)
+    assert any(p.startswith("exam.py line") and "np.random.seed" in p for p in out), out
+
+
+def test_selfcheck_expect_must_not_use_the_code(exam):
+    def change(spec):
+        make_clean(spec)
+        item(spec, 0, 2)["checks"][0]["expect"] = "centrer(duree)"
+
+    edit_spec(exam, change)
+    assert "Code 1.2 check 1: expect uses centrer, which the code defines" in selfcheck(exam)
+
+
+def test_selfcheck_check_must_call_the_code(exam):
+    def change(spec):
+        make_clean(spec)
+        item(spec, 0, 2)["checks"][0]["expr"] = "duree - np.mean(duree)"
+
+    edit_spec(exam, change)
+    assert "Code 1.2 check 1: expr uses nothing the code defines (centrer)" in selfcheck(exam)
+
+
+def test_selfcheck_needs_exam_data_check(exam):
+    def change(spec):
+        make_clean(spec)
+        code = item(spec, 0, 2)
+        code["checks"] = [c for c in code["checks"] if "np.array" in c["expr"]]
+
+    edit_spec(exam, change)
+    out = selfcheck(exam)
+    assert "Code 1.2: no check on the exam data (a check calling the code on build values)" in out
+
+
+# Review cases: each one passed the first selfcheck.
+
+
+def test_selfcheck_imports_are_not_code_definitions(exam):
+    """(a) An import in the code neither counts as calling the code nor taints expect."""
+
+    def change(spec):
+        make_clean(spec)
+        code = item(spec, 0, 2)
+        code["code"] = "import numpy as np\n" + code["code"]
+        code["checks"][0]["expr"] = "np.mean(duree) * 0 + duree - moyenne"
+
+    edit_spec(exam, change)
+    out = selfcheck(exam)
+    assert "Code 1.2 check 1: expr uses nothing the code defines (centrer)" in out
+    assert not [p for p in out if "expect uses np" in p], out
+
+
+@pytest.mark.parametrize(
+    ("expect", "message"),
+    [
+        ("float(moyenne)", "Question 1.1 check 1: expect reads moyenne, the value under check"),
+        ('v["moyenne"]', "Question 1.1 check 1: expect reads moyenne, the value under check"),
+        ("(moyenne)", "Question 1.1 check 1: expr and expect are identical"),
+    ],
+    ids=["call", "v-subscript", "parentheses"],
+)
+def test_selfcheck_flags_tautologies(exam, expect, message):
+    """(b) Comparing the printed value with itself, however it is written."""
+
+    def change(spec):
+        make_clean(spec)
+        q = item(spec, 0, 1)
+        q["checks"][0] = {"expr": "moyenne", "expect": expect}
+
+    edit_spec(exam, change)
+    assert message in selfcheck(exam)
+
+
+@pytest.mark.parametrize(
+    "check",
+    [
+        {"expr": "moyenne * n", "expect": "duree.sum()"},  # only an input
+        {"expr": "moyenne > 20", "expect": "True"},  # only inside a comparison
+    ],
+    ids=["input", "comparison"],
+)
+def test_selfcheck_coverage_needs_the_value_as_target(exam, check):
+    """(c) A printed value is covered only when it is what a check compares."""
+
+    def change(spec):
+        make_clean(spec)
+        item(spec, 0, 1)["checks"][0] = check
+
+    edit_spec(exam, change)
+    assert "Question 1.1: printed v.moyenne not covered by its checks" in selfcheck(exam)
+
+
+@pytest.mark.parametrize("field", ["trap", "ref"])
+def test_selfcheck_values_in_trap_and_ref_need_checks(exam, field):
+    """(d) Values printed in a trap or a ref are checked like the rest."""
+
+    def change(spec):
+        make_clean(spec)
+        q = item(spec, 0, 1)
+        q[field] = "Oublier le facteur << v.z | num(2) >>."
+
+    edit_spec(exam, change)
+    assert "Question 1.1: printed v.z not covered by its checks" in selfcheck(exam)

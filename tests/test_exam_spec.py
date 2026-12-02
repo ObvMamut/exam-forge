@@ -140,7 +140,7 @@ def test_guard_can_be_disabled_for_the_template_environment():
 def test_num_and_int_filters():
     assert render_text("<< v.x | num >>", {"x": -0.001}) == "0.00"
     assert render_text("<< v.x | num(1) >>", {"x": -2.34}) == "-2.3"
-    assert render_text("<< v.x | int >>", {"x": 2.6}) == "3"
+    assert render_text("<< v.x | int >>", {"x": 3.0}) == "3"  # a fractional float raises (R34)
 
 
 def test_make_env_custom_delimiters_and_loader():
@@ -203,3 +203,15 @@ def test_check_bounds_accept_limits():
     assert spec.exercises[0].body[0].checks[0].timeout == 600
     spec = ExamSpec.model_validate(_spec([_exercise([_code(checks=[CHECK | {"rel": 0.5, "abs": 1e6}])])]))
     assert spec.exercises[0].body[0].checks[0].rel == 0.5
+
+
+@pytest.mark.parametrize("bad", [0.4, 2.5, -1.0000001])
+def test_int_rejects_non_integral(bad):
+    with pytest.raises(ValueError, match="not an integer"):
+        render_text("<< v.x | int >>", {"x": bad})
+
+
+def test_int_prints_integral_values():
+    import numpy as np
+
+    assert render_text("<< v.a | int >> << v.b | int >> << v.c | int >>", {"a": 7, "b": 2228.0, "c": np.float64(-3)}) == "7 2228 -3"

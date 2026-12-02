@@ -1,0 +1,34 @@
+{
+  "course": "DEMO101",
+  "chapters": [{"n": 1, "title": "Statistique descriptive", "doc_ids": []}],
+  "exercise_themes": [],
+  "patterns": [
+    {
+      "id": "moyenne-ecart-type-sommes",
+      "kind": "question",
+      "chapter": 1,
+      "title": "Moyenne et écart-type à partir de sommes données",
+      "description": "Calculer la moyenne et l'écart-type corrigé à partir de n, de la somme et de la somme des carrés.",
+      "pitfalls": ["Diviser par n au lieu de n - 1"],
+      "refs": ["Fiche 2, éq. (4)"]
+    },
+    {
+      "id": "fonction-proportion",
+      "kind": "code",
+      "chapter": 1,
+      "title": "Fonction renvoyant une proportion",
+      "description": "Écrire une fonction qui renvoie la proportion d'éléments vérifiant une condition.",
+      "pitfalls": ["Confondre > et >="],
+      "refs": ["Fiche 1, éq. (2)"]
+    },
+    {
+      "id": "comparer-boites",
+      "kind": "question",
+      "chapter": 1,
+      "title": "Comparer des boîtes à moustaches",
+      "description": "Comparer la dispersion de deux groupes sur leurs boîtes à moustaches.",
+      "pitfalls": ["Comparer les médianes au lieu des boîtes"],
+      "refs": ["Fiche 2, éq. (7)"]
+    }
+  ]
+}

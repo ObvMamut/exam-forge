@@ -3,9 +3,11 @@
 ``forge run exam final -d 3`` runs ``/exam-forge:exam final -d 3`` in the
 current directory (the course workspace) and returns claude's exit code.
 
-The child always runs on the Claude subscription login: every ``ANTHROPIC_*``
-variable (API keys, auth tokens, gateway URLs) and the cloud-provider switches
-are removed from its environment, so a run can never be billed to a metered API.
+The child is meant to run on the Claude subscription login: its environment
+loses every ``ANTHROPIC_*`` variable (API keys, auth tokens, gateway URLs), every
+``CLAUDE_CODE_USE_*`` provider switch and every ``CLAUDE_CODE_API_KEY_*``
+setting known to claude 2.1.334. Settings files (an ``apiKeyHelper``, say) are
+outside this module's reach.
 """
 
 from __future__ import annotations
@@ -19,12 +21,12 @@ from collections.abc import Mapping
 from pathlib import Path
 
 PLUGIN = "exam-forge"
-# Rule syntax as documented by ``claude --help`` (2.1.334): ``"Bash(git *)"``.
+# Rule syntax as documented by ``claude --help`` (2.1.334): ``"Bash(git *)"``; a
+# ``*`` matches any text and may sit anywhere in the rule.
 # pdftoppm rasterises the PDFs for the exam skill's layout check; Glob and Grep are
 # listed so the read-only searches the skills use never depend on defaults.
 ALLOWED_TOOLS = (
     "Bash(forge *)",
-    "Bash(uv *)",
     "Bash(pdftoppm *)",
     "Read",
     "Write",
@@ -32,23 +34,26 @@ ALLOWED_TOOLS = (
     "Glob",
     "Grep",
 )
-_PROVIDER_SWITCHES = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")
+# Deny wins over allow. No recursive run, and no render that skips the verify gate:
+# ``*--n*`` also catches the abbreviations argparse accepts (``--no-verify``, ``--n``).
+DISALLOWED_TOOLS = ("Bash(forge run *)", "Bash(forge render *--n*)")
+_BILLING_PREFIXES = ("ANTHROPIC_", "CLAUDE_CODE_USE_", "CLAUDE_CODE_API_KEY_")
 
 
 def child_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
-    """``environ`` (default ``os.environ``) without anything that switches billing."""
+    """``environ`` (default ``os.environ``) without the variables that switch billing."""
     env = dict(os.environ if environ is None else environ)
-    return {
-        name: value
-        for name, value in env.items()
-        if not name.startswith("ANTHROPIC_") and name not in _PROVIDER_SWITCHES
-    }
+    return {name: value for name, value in env.items() if not name.startswith(_BILLING_PREFIXES)}
 
 
 def claude_command(skill: str, args: list[str]) -> list[str]:
     prompt = f"/{PLUGIN}:{skill}" + (f" {shlex.join(args)}" if args else "")
-    # --allowedTools takes a variadic list: it must stay last.
-    return ["claude", "-p", prompt, "--permission-mode", "acceptEdits", "--allowedTools", *ALLOWED_TOOLS]
+    # Both tool flags take variadic lists: they stay last, after the prompt.
+    return [
+        "claude", "-p", prompt, "--permission-mode", "acceptEdits",
+        "--allowedTools", *ALLOWED_TOOLS,
+        "--disallowedTools", *DISALLOWED_TOOLS,
+    ]
 
 
 def run_skill(skill: str, args: list[str], cwd: Path) -> int:

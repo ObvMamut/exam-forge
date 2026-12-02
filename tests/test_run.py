@@ -23,7 +23,17 @@ def test_run_builds_claude_command(calls, monkeypatch, tmp_path):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
     monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "token-test")
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://proxy.invalid")
-    monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+    for name in (
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+        "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+        "CLAUDE_CODE_USE_MANTLE",
+        "CLAUDE_CODE_USE_GATEWAY",
+        "CLAUDE_CODE_API_KEY_HELPER_TTL_MS",
+    ):
+        monkeypatch.setenv(name, "1")
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "subscription")
     monkeypatch.setenv("FORGE_TEST_KEEP", "kept")
 
     code = run_skill("exam", ["final", "-d", "3"], tmp_path)
@@ -35,13 +45,17 @@ def test_run_builds_claude_command(calls, monkeypatch, tmp_path):
     prompt = argv[argv.index("-p") + 1]
     assert prompt.startswith("/exam-forge:exam final -d 3")
     assert argv[argv.index("--permission-mode") + 1] == "acceptEdits"
-    tools = argv[argv.index("--allowedTools") + 1 :]
-    assert {"Bash(forge *)", "Bash(uv *)", "Read", "Write", "Edit"} <= set(tools)
+    allowed = argv[argv.index("--allowedTools") + 1 : argv.index("--disallowedTools")]
+    assert {"Bash(forge *)", "Read", "Write", "Edit"} <= set(allowed)
+    assert not [t for t in allowed if t.startswith("Bash(uv")]
+    denied = argv[argv.index("--disallowedTools") + 1 :]
+    assert {"Bash(forge run *)", "Bash(forge render *--n*)"} <= set(denied)
     env = kwargs["env"]
     assert "ANTHROPIC_API_KEY" not in env
     assert "ANTHROPIC_AUTH_TOKEN" not in env
     assert "ANTHROPIC_BASE_URL" not in env
-    assert "CLAUDE_CODE_USE_BEDROCK" not in env
+    assert not [k for k in env if k.startswith(("ANTHROPIC_", "CLAUDE_CODE_USE_", "CLAUDE_CODE_API_KEY_"))]
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "subscription"
     assert env["FORGE_TEST_KEEP"] == "kept"
     assert kwargs["cwd"] == tmp_path
 
