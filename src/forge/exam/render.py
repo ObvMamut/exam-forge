@@ -21,10 +21,10 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import jinja2
 
-from forge.course import DEFAULT_LABELS
+from forge.course import exam_labels
 from forge.exam.spec import Code, ExamSpec, Figure, Question, Text, item_numbers, load_spec
 from forge.exam.textfmt import make_env, tex
-from forge.exam.verify import BuildError, run_build
+from forge.exam.verify import LOG_NAME, BuildError, run_build
 
 if TYPE_CHECKING:
     from forge.course import Course
@@ -74,7 +74,7 @@ def _header(course: Course, spec: ExamSpec, today: date) -> dict[str, str]:
             f"course {course.config.code} has no exam format {spec.kind!r} "
             f"(known: {', '.join(course.config.formats)})"
         )
-    labels = {**DEFAULT_LABELS, **course.config.labels}
+    labels = exam_labels(course.config)
     h = fmt.header
     header = {
         "course_line": tex(h["course_line"]),
@@ -159,13 +159,13 @@ def build_tex(
     spec = load_spec(exam_dir / "spec.yaml")
     v = run_build(exam_dir) if values is None else values
     language = course.config.language
-    labels = {k: tex(w) for k, w in {**DEFAULT_LABELS, **course.config.labels}.items()}
-    spec_env = make_env()
+    labels = {k: tex(w) for k, w in exam_labels(course.config).items()}
+    spec_env = make_env()  # guarded: data strings must use | tex
 
     def render(text: str) -> str:
         return spec_env.from_string(text).render(v=v)
 
-    env = make_env(jinja2.PackageLoader("forge", "templates"))
+    env = make_env(jinja2.PackageLoader("forge", "templates"), guard=False)
     return env.get_template("exam.tex.j2").render(
         babel=BABEL.get(language, language),
         corrige=which == "corrige",
@@ -177,11 +177,36 @@ def build_tex(
     )
 
 
+def check_verified(exam_dir: Path) -> None:
+    """Raise ``RenderError`` unless ``verify.log`` is clean and newer than the sources."""
+    exam_dir = Path(exam_dir)
+    log = exam_dir / LOG_NAME
+    if not log.is_file():
+        raise RenderError(f"{log} not found: run forge verify first")
+    lines = log.read_text(encoding="utf-8").splitlines()
+    if not (lines and lines[0].startswith("OK:")):
+        raise RenderError(f"{log} reports errors: fix them and run forge verify first")
+    for name in ("exam.py", "spec.yaml"):
+        src = exam_dir / name
+        if src.is_file() and src.stat().st_mtime > log.stat().st_mtime:
+            raise RenderError(f"{src} changed after {LOG_NAME}: run forge verify first")
+
+
 def render_exam(
-    exam_dir: Path, course: Course, which: Which, today: date | None = None
+    exam_dir: Path,
+    course: Course,
+    which: Which,
+    today: date | None = None,
+    *,
+    values: dict[str, Any] | None = None,
 ) -> Path:
-    """Compile ``exam_dir/<which>.pdf`` and return its path."""
+    """Compile ``exam_dir/<which>.pdf`` and return its path.
+
+    ``values`` are the exam values (``run_build`` is called if omitted); pass
+    them to render several PDFs from a single build.
+    """
     exam_dir = Path(exam_dir).resolve()
+    (exam_dir / f"{which}.pdf").unlink(missing_ok=True)  # a failed render leaves no old PDF
     build = exam_dir / "build"
     build.mkdir(exist_ok=True)
     card_src = course.dir / REFCARD
@@ -189,7 +214,7 @@ def render_exam(
     if card_src.is_file():
         shutil.copyfile(card_src, build / REFCARD)
         card_name = REFCARD
-    source = build_tex(exam_dir, course, which, today, refcard=card_name)
+    source = build_tex(exam_dir, course, which, today, values=values, refcard=card_name)
     (build / f"{which}.tex").write_text(source, encoding="utf-8")
     log = build / f"{which}.log"
     log.unlink(missing_ok=True)
@@ -231,9 +256,12 @@ def _cmd_render(args: argparse.Namespace) -> int:
         print(f"error: {exam_dir} is not a directory", file=sys.stderr)
         return 1
     try:
+        if not args.no_verify_check:
+            check_verified(exam_dir)
         course = load_course(Path(args.course))
+        values = run_build(exam_dir)  # one build, shared by both PDFs
         for which in ("sujet", "corrige"):
-            print(render_exam(exam_dir, course, which))
+            print(render_exam(exam_dir, course, which, values=values))
     except (OSError, ValueError, yaml.YAMLError, BuildError, RenderError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -244,4 +272,9 @@ def register(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("render", help="compile sujet.pdf and corrige.pdf of an exam with XeLaTeX")
     p.add_argument("exam_dir", help="exam directory holding exam.py and spec.yaml")
     p.add_argument("--course", default="course", help="course directory (default: ./course)")
+    p.add_argument(
+        "--no-verify-check",
+        action="store_true",
+        help="render even if verify.log is missing, failing or older than the sources",
+    )
     p.set_defaults(func=_cmd_render)

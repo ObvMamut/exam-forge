@@ -17,18 +17,32 @@ DocKind = Literal["exam_subject", "exam_correction", "chapter", "refcard", "lab"
 _DOC_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 HEADER_KEYS = ("course_line", "year_label", "title", "rules")
 
-# Words printed on the exam; ``labels`` in course.yaml is merged over these.
-# ``pages_line`` takes ``{n}`` and ``duration_line`` takes ``{d}``.
-DEFAULT_LABELS: dict[str, str] = {
-    "question": "Question",
-    "code": "Code",
-    "exercise": "Exercice",
-    "points": "pt.",
-    "solution": "Solution",
-    "reference": "Référence",
-    "correction": "Corrigé",
-    "pages_line": "Ce sujet comporte {n} pages.",
-    "duration_line": "Durée : {d}",
+# Words printed on the exam, per course language (``fr`` is the fallback); ``labels``
+# in course.yaml is merged over them. ``pages_line`` takes ``{n}``, ``duration_line``
+# takes ``{d}``. ``correction`` titles the corrected paper.
+DEFAULT_LABELS: dict[str, dict[str, str]] = {
+    "fr": {
+        "question": "Question",
+        "code": "Code",
+        "exercise": "Exercice",
+        "points": "pt.",
+        "solution": "Solution",
+        "reference": "Référence",
+        "correction": "Corrigé",
+        "pages_line": "Ce sujet comporte {n} pages.",
+        "duration_line": "Durée : {d}",
+    },
+    "en": {
+        "question": "Question",
+        "code": "Code",
+        "exercise": "Exercise",
+        "points": "pts",
+        "solution": "Solution",
+        "reference": "Reference",
+        "correction": "Solutions",
+        "pages_line": "This paper has {n} pages.",
+        "duration_line": "Duration: {d}",
+    },
 }
 
 
@@ -178,14 +192,19 @@ def load_course(course_dir: Path) -> Course:
     )
 
 
+def exam_labels(config: CourseConfig) -> dict[str, str]:
+    """The exam's words: the language's defaults overridden by ``config.labels``."""
+    return {**DEFAULT_LABELS.get(config.language, DEFAULT_LABELS["fr"]), **config.labels}
+
+
 def validate_config(config: CourseConfig) -> list[str]:
     """Errors in the course configuration (format headers above all)."""
     errors: list[str] = []
-    unknown = sorted(set(config.labels) - set(DEFAULT_LABELS))
+    unknown = sorted(set(config.labels) - set(DEFAULT_LABELS["fr"]))
     if unknown:
         errors.append(
             f"labels: unknown key(s) {', '.join(unknown)} "
-            f"(known: {', '.join(DEFAULT_LABELS)})"
+            f"(known: {', '.join(DEFAULT_LABELS['fr'])})"
         )
     for key, fmt in config.formats.items():
         if fmt.kind != key:

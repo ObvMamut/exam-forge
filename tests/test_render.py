@@ -1,3 +1,4 @@
+import os
 import shutil
 import subprocess
 from datetime import date
@@ -14,7 +15,9 @@ from pypdf import PdfReader
 
 from forge.cli import main
 from forge.course import check_course, load_course
+from forge.exam import render as render_mod
 from forge.exam.render import RenderError, academic_year, build_tex, render_exam
+from forge.exam.verify import verify_exam, write_log
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -63,11 +66,27 @@ def edit_spec(exam_dir: Path, change) -> None:
     path.write_text(yaml.safe_dump(spec, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
 
+def set_name(exam_dir: Path, name: str) -> None:
+    """Make exam.py's build() return an extra string value ``v.name``."""
+    path = exam_dir / "exam.py"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace('"n": n,', f'"n": n,\n        "name": {name!r},'),
+        encoding="utf-8",
+    )
+
+
 def edit_course(course_dir: Path, change) -> None:
     path = course_dir / "course.yaml"
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     change(data)
     path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+
+def verified(exam_dir: Path, course_dir: Path) -> None:
+    """Run forge verify's engine and write verify.log, as the CLI requires."""
+    report = verify_exam(exam_dir, load_course(course_dir))
+    assert report.ok, report.text()
+    write_log(exam_dir, report)
 
 
 def fake_refcard(path: Path, pages: int = 2) -> None:
@@ -155,11 +174,7 @@ def test_render_special_chars(exam, course):
         )
 
     edit_spec(exam, change)
-    # a data string rendered through | tex: write a build that returns it
-    code = (exam / "exam.py").read_text(encoding="utf-8")
-    (exam / "exam.py").write_text(
-        code.replace('"n": n,', '"n": n,\n        "name": "d_x & #",'), encoding="utf-8"
-    )
+    set_name(exam, "d_x & #")
     out = render_exam(exam, course, "sujet")
     text = flat(pdf_text(out))
     assert "Taux : 50% — coût 5 €, 30 °C, l’été" in text
@@ -171,11 +186,12 @@ def test_render_error_surfaces_log(exam, course):
     def change(spec):
         spec["exercises"][1]["body"].insert(0, {"kind": "text", "body": "\\nosuchcommand"})
 
+    assert render_exam(exam, course, "sujet").is_file()  # an old PDF exists first
     edit_spec(exam, change)
     with pytest.raises(RenderError) as err:
         render_exam(exam, course, "sujet")
     assert "Undefined control sequence" in str(err.value)
-    assert not (exam / "sujet.pdf").exists()
+    assert not (exam / "sujet.pdf").exists()  # a failed render leaves no stale PDF
 
 
 def test_year_label_uses_injected_today(exam, course):
@@ -238,6 +254,7 @@ def test_unknown_kind_is_a_render_error(exam, course):
 
 @needs_latex
 def test_cli_render_writes_both(exam, course_dir):
+    verified(exam, course_dir)
     assert main(["render", str(exam), "--course", str(course_dir)]) == 0
     assert (exam / "sujet.pdf").is_file() and (exam / "corrige.pdf").is_file()
 
@@ -245,5 +262,67 @@ def test_cli_render_writes_both(exam, course_dir):
 @needs_latex
 def test_cli_render_reports_failure(exam, course_dir, capsys):
     edit_spec(exam, lambda s: s["exercises"][1]["body"].insert(0, {"kind": "text", "body": "\\nope"}))
-    assert main(["render", str(exam), "--course", str(course_dir)]) == 1
+    assert main(["render", str(exam), "--course", str(course_dir), "--no-verify-check"]) == 1
     assert "Undefined control sequence" in capsys.readouterr().err
+
+
+@needs_latex
+def test_cli_render_builds_once_for_both_pdfs(exam, course_dir, monkeypatch):
+    verified(exam, course_dir)
+    calls = []
+    real = render_mod.run_build
+    monkeypatch.setattr(render_mod, "run_build", lambda d: calls.append(d) or real(d))
+    assert main(["render", str(exam), "--course", str(course_dir)]) == 0
+    assert len(calls) == 1
+
+
+def test_cli_render_refuses_without_verify_log(exam, course_dir, capsys):
+    assert main(["render", str(exam), "--course", str(course_dir)]) == 1
+    err = capsys.readouterr().err
+    assert "forge verify" in err and "verify.log" in err
+    assert not (exam / "sujet.pdf").exists()
+
+
+def test_cli_render_refuses_stale_verify_log(exam, course_dir, capsys):
+    verified(exam, course_dir)
+    log = exam / "verify.log"
+    later = log.stat().st_mtime + 10
+    for name in ("spec.yaml", "exam.py"):  # either edit makes the log stale
+        os.utime(exam / name, (later, later))
+        assert main(["render", str(exam), "--course", str(course_dir)]) == 1
+        assert "run forge verify first" in capsys.readouterr().err
+        os.utime(exam / name, (log.stat().st_mtime - 10,) * 2)
+
+
+def test_cli_render_refuses_failing_verify_log(exam, course_dir, capsys):
+    (exam / "verify.log").write_text("FAIL: 1 error, 0 warnings\nerror: boom\n", encoding="utf-8")
+    assert main(["render", str(exam), "--course", str(course_dir)]) == 1
+    assert "run forge verify first" in capsys.readouterr().err
+
+
+def test_raw_percent_in_interpolated_value_fails_at_render(exam, course):
+    edit_spec(exam, lambda s: s["exercises"][1]["body"].insert(
+        0, {"kind": "text", "body": "<< v.name >>"}))
+    set_name(exam, "taux 50% fin de ligne")
+    with pytest.raises(ValueError, match=r"LaTeX special '%': use \| tex"):
+        build_tex(exam, course, "sujet")
+
+
+def test_tex_filter_value_renders_escaped_percent(exam, course):
+    edit_spec(exam, lambda s: s["exercises"][1]["body"].insert(
+        0, {"kind": "text", "body": "<< v.name | tex >>"}))
+    set_name(exam, "taux 50% fin de ligne")
+    assert r"taux 50\% fin de ligne" in build_tex(exam, course, "sujet")
+
+
+@needs_latex
+def test_english_course_without_labels_gets_english_words(exam, course_dir):
+    edit_course(course_dir, lambda d: d.update(language="en"))
+    course = load_course(course_dir)
+    sujet = flat(pdf_text(render_exam(exam, course, "sujet")))
+    assert "Duration: 2h" in sujet and "This paper has" in sujet
+    assert "Exercise 1: " in sujet and "Question 1.1 (1 pts):" in sujet
+    corrige = flat(pdf_text(render_exam(exam, course, "corrige")))
+    assert "Solutions" in corrige and "Solution:" in corrige and "Reference:" in corrige
+    for french in ("Durée :", "Corrigé", "Référence", "Ce sujet", "Exercice"):  # title "Durées de trajet" is spec text
+        assert french not in sujet + corrige
