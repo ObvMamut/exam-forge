@@ -17,7 +17,13 @@ from pypdf import PdfReader
 from forge.cli import main
 from forge.course import check_course, load_course
 from forge.exam import render as render_mod
-from forge.exam.render import RenderError, academic_year, build_tex, render_exam
+from forge.exam.render import (
+    RenderError,
+    academic_year,
+    build_tex,
+    render_exam,
+    sujet_page_count,
+)
 from forge.exam.verify import verify_exam, write_log
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -86,6 +92,33 @@ def pad_then_two_items(spec: dict, filler_cm: float) -> None:
         {"kind": "text", "body": rf"\noindent\rule{{0pt}}{{{filler_cm}cm}}"},
         {**item, "prompt": "ZZPROMPT un", "space": "L"},
         {**item, "prompt": "ZZNEXT deux", "space": "S"},
+    ]
+
+
+TEN_LINES = (
+    "ZZFIRST " + " ".join(["Un énoncé assez long qui occupe plusieurs lignes de la page."] * 9) + " ZZLAST"
+)
+PROMPTS = {
+    "plain": TEN_LINES,
+    "display maths": "ZZFIRST Soit $x_1$ tel que \\[ \\int_0^1 f(u)\\,du = x_1 \\] et " + TEN_LINES[8:],
+    "list": (
+        "ZZFIRST On considère\\begin{itemize}\\item le premier cas\\item le deuxième cas"
+        "\\item le troisième cas\\end{itemize}" + TEN_LINES[8:]
+    ),
+    "listing": (
+        "ZZFIRST Lire ce code :\\begin{lstlisting}\nx = 1\ny = x + 1\nprint(y)\n\\end{lstlisting}"
+        + TEN_LINES[8:]
+    ),
+}
+
+
+def pad_then_long_item(spec: dict, filler_cm: float, prompt: str) -> None:
+    """Exercise 1 = a filler of ``filler_cm``, then one item with a long prompt and a 3 cm space."""
+    item = {"kind": "question", "points": 1, "pattern": "p", "solution": "s", "ref": "r", "space": "S"}
+    spec["exercises"][0]["body"] = [
+        {"kind": "text", "body": rf"\noindent\rule{{0pt}}{{{filler_cm}cm}}"},
+        {**item, "prompt": prompt},
+        {**item, "prompt": "ZZNEXT deux"},
     ]
 
 
@@ -286,6 +319,57 @@ def test_prompt_keeps_its_answer_space_across_a_page_break(exam, course, filler_
     (p_page, p_top), (n_page, n_top) = tops["ZZPROMPT"], tops["ZZNEXT"]
     assert p_page == n_page, "prompt and the next item are split: the answer space was dropped"
     assert n_top - p_top >= 10 * 28.35, "less than the 10 cm of the L answer space"
+
+
+@needs_latex
+@pytest.mark.parametrize("filler_cm", [9.0, 11.0, 13.0, 15.0])
+@pytest.mark.parametrize("kind", PROMPTS)
+def test_whole_prompt_stays_on_one_page(exam, course, kind, filler_cm):
+    # Whatever the filler, a prompt that fits on a page is never split by a page break.
+    edit_spec(exam, lambda s: pad_then_long_item(s, filler_cm, PROMPTS[kind]))
+    tops = word_tops(render_exam(exam, course, "sujet"))
+    assert tops["ZZFIRST"][0] == tops["ZZLAST"][0], "the prompt straddles a page break"
+
+
+def many_answer_spaces(spec: dict) -> None:
+    """Five 10 cm answer spaces: the sujet runs to more pages than its short correction."""
+    item = {"kind": "question", "points": 2, "pattern": "mean-variance", "solution": "s", "ref": "r", "space": "L"}
+    spec["exercises"][0]["body"] = [{**item, "prompt": f"Question numéro {i}"} for i in range(5)]
+
+
+def pages_stated(pdf: Path) -> int:
+    m = re.search(r"Ce sujet comporte (\d+) pages", flat(pdf_text(pdf)))
+    assert m, "no pages line"
+    return int(m.group(1))
+
+
+@needs_latex
+def test_corrige_states_the_sujet_page_count_via_cli(exam, course_dir):
+    edit_spec(exam, many_answer_spaces)
+    verified(exam, course_dir)
+    assert main(["render", str(exam), "--course", str(course_dir)]) == 0
+    sujet_pages = len(PdfReader(exam / "sujet.pdf").pages)  # no reference card in course_min
+    corrige_pages = len(PdfReader(exam / "corrige.pdf").pages)
+    assert sujet_pages > corrige_pages, "the exam must have different page counts"
+    assert pages_stated(exam / "sujet.pdf") == sujet_pages
+    assert pages_stated(exam / "corrige.pdf") == sujet_pages
+    assert sujet_page_count(exam) == sujet_pages
+
+
+@needs_latex
+def test_corrige_alone_renders_the_sujet_first(exam, course):
+    edit_spec(exam, many_answer_spaces)
+    out = render_exam(exam, course, "corrige")
+    sujet_pages = len(PdfReader(exam / "sujet.pdf").pages)
+    assert sujet_pages > len(PdfReader(out).pages)
+    assert pages_stated(out) == sujet_pages
+
+
+def test_corrige_source_without_a_known_sujet_count_has_no_pages_line(exam, course):
+    tex = build_tex(exam, course, "corrige")
+    assert "Ce sujet comporte" not in tex
+    assert "Ce sujet comporte 7 pages." in build_tex(exam, course, "corrige", sujet_pages=7)
+    assert r"\pageref{bodyend}" in build_tex(exam, course, "sujet")
 
 
 @needs_latex

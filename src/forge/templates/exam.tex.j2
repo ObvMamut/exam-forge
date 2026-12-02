@@ -34,6 +34,8 @@
 \newtcolorbox{solutionbox}{breakable,colback=green!4!white,colframe=green!45!black,
   boxrule=0.5pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt}
 \graphicspath{{../}}
+\newsavebox{\promptbox}
+\newlength{\promptneed}
 
 \begin{document}
 \raggedbottom
@@ -50,7 +52,9 @@
 \begin{center}
   {\color{navy}\fontsize{22}{26}\selectfont << header.title >><% if corrige %> --- << labels.correction >><% endif %>}\\[6pt]
   {\footnotesize\bfseries\color{navy} << header.duration_line >>}\\
+<% if header.pages_line %>
   {\footnotesize\bfseries\color{navy} << header.pages_line >>}\\
+<% endif %>
   {\footnotesize\color{navy} << header.rules >>}
 \end{center}
 \vspace{1em}
@@ -81,7 +85,19 @@
 <% if b.last %>\par\label{bodyend}<% endif %>
 
 <% else %>
-\noindent\textbf{\color{navy}<< b.head >>} << b.prompt >>\par
+<% set prompt_tex %>\noindent\textbf{\color{navy}<< b.head >>} << b.prompt >>\par<% endset %>
+<% if not corrige %>
+<# Keep the whole prompt and its answer space on one page when they fit on one: measure
+   the prompt (set in a box of the same width, as an environment so listings work) and
+   ask for that much room. A prompt taller than 0.8 of the text height is left to break
+   normally. #>
+\begin{lrbox}{\promptbox}\begin{minipage}{\linewidth}\setlength{\parskip}{4pt}
+<< prompt_tex >>
+\end{minipage}\end{lrbox}
+\setlength{\promptneed}{\dimexpr\ht\promptbox+\dp\promptbox+<< b.space >>cm+2\baselineskip\relax}
+\ifdim\promptneed<0.8\textheight\Needspace{\promptneed}\fi
+<% endif %>
+<< prompt_tex >>
 <% if b.last and not corrige %>\par\label{bodyend}<% endif %>
 <% if corrige %>
 \begin{solutionbox}
