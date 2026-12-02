@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import cmath
 import math
+from collections.abc import Mapping
 from numbers import Integral, Number
 from typing import Any
 
@@ -27,7 +28,7 @@ def close(a: Any, b: Any, rel: float, abs: float) -> bool:
     Numbers, numpy arrays and pandas objects (via ``.to_numpy()``) compare
     numerically, but exactly when both sides are integer-typed. When both sides
     are a Series or DataFrame, the index labels (and the columns) must match
-    too, by value. Lists and tuples compare elementwise; bools and strings
+    too, by value. Lists and tuples compare elementwise, and so do mappings (same keys, values by ``close``); bools and strings
     exactly; anything else with the expected value's own ``__eq__``, which must answer a real bool.
     """
     if not (0 <= rel < math.inf and 0 <= abs < math.inf):
@@ -65,6 +66,8 @@ def _close(a: Any, b: Any, rel: float, atol: float) -> bool:
         if not (_is_sequence(a) and _is_sequence(b)) or len(a) != len(b):
             return False
         return all(_close(x, y, rel, atol) for x, y in zip(a, b))
+    if isinstance(a, Mapping) and isinstance(b, Mapping):
+        return set(a) == set(b) and all(_close(a[k], b[k], rel, atol) for k in a)
     if isinstance(a, (bool, np.bool_)) or isinstance(b, (bool, np.bool_)):
         return isinstance(a, (bool, np.bool_)) and isinstance(b, (bool, np.bool_)) and bool(a) == bool(b)
     if isinstance(a, str) or isinstance(b, str):
@@ -76,17 +79,14 @@ def _close(a: Any, b: Any, rel: float, atol: float) -> bool:
     # The expected value's own __eq__ decides (``b`` is the expected side). A plain ``a == b`` falls
     # back to the reflected ``a.__eq__`` when ``b`` answers NotImplemented, which lets a lax ``got``
     # (unittest.mock.ANY) match anything. dict.__eq__, frozenset.__eq__ and Timestamp.__eq__ accept
-    # their usual peers. Counter.__eq__ does not accept a plain dict, so a got of a builtin, numpy
-    # or pandas type may answer in its place: those types are not written by the code under test.
-    return _true(type(b).__eq__(b, a)) or (_is_library_type(a) and _true(type(a).__eq__(a, b)))
+    # their usual peers. Counter.__eq__ does not accept a plain dict, so ``a`` may answer in its
+    # place, but only when it is an instance of the expected type: the reflected __eq__ then belongs
+    # to a class in the MRO of ``b``'s type, never to a class of the code under test.
+    return _true(type(b).__eq__(b, a)) or (isinstance(a, type(b)) and _true(type(a).__eq__(a, b)))
 
 
 def _true(result: Any) -> bool:
     return result is True or (isinstance(result, np.bool_) and bool(result))
-
-
-def _is_library_type(x: Any) -> bool:
-    return type(x).__module__.partition(".")[0] in ("builtins", "numpy", "pandas")
 
 
 def _is_sequence(x: Any) -> bool:

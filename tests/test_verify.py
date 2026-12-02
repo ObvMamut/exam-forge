@@ -723,6 +723,50 @@ def test_close_library_pairs_still_match(got, want):
     assert close(got, want, rel=1e-6, abs=1e-9)
 
 
+def test_registered_lax_eq_class_fails_verification(exam, course):
+    # Code registers its class in builtins so that it pickles: its __eq__ must still not decide.
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = (
+            "import builtins\nclass Toujours:\n    def __eq__(self, autre):\n        return True\n"
+            "    __hash__ = None\nbuiltins.Toujours = Toujours\nr = Toujours()\n"
+        )
+        item["checks"] = [{"expr": "r", "expect": "moyenne"}]
+
+    edit_spec(exam, change)
+    assert not verify_exam(exam, course).ok
+
+
+def test_close_reflected_eq_only_within_the_expected_type():
+    class Toujours:
+        __module__ = "builtins"
+
+        def __eq__(self, other):
+            return True
+
+        __hash__ = None
+
+    assert not close(Toujours(), 1.5, rel=1e-6, abs=1e-9)
+    assert not close(Toujours(), {"a": 1}, rel=1e-6, abs=1e-9)
+
+
+def test_close_mappings_compare_values_with_tolerance():
+    tol = {"rel": 1e-6, "abs": 1e-9}
+    assert close({"moyenne": 0.1 + 0.2}, {"moyenne": 0.3}, **tol)
+    assert not close({"moyenne": 0.31}, {"moyenne": 0.3}, **tol)
+    assert not close({"a": 1.0}, {"b": 1.0}, **tol)  # same size, other keys
+    assert not close({"a": 1.0, "b": 2.0}, {"a": 1.0}, **tol)
+    assert close({"a": np.array([1.0, 2.0])}, {"a": np.array([1.0, 2.0 + 1e-12])}, **tol)
+    assert not close({"a": np.array([1.0, 2.0])}, {"a": np.array([1.0, 2.5])}, **tol)
+    assert close({"a": {"b": [1.0, 0.1 + 0.2]}}, {"a": {"b": [1.0, 0.3]}}, **tol)
+    assert not close({"a": 1}, [("a", 1)], **tol)
+    assert not close({"a": unittest.mock.ANY}, {"a": 1}, **tol)
+    assert close({"a": 1}, {"a": unittest.mock.ANY}, **tol)  # the expected side is trusted
+    assert close(Counter("aab"), {"a": 2, "b": 1}, **tol)
+    assert close({"a": 2, "b": 1}, Counter("aab"), **tol)
+    assert not close(Counter("aab"), {"a": 2, "b": 2}, **tol)
+
+
 def test_close_integers_are_exact():
     assert not close(1_000_001, 1_000_000, rel=1e-6, abs=1e-9)
     assert not close(np.int64(1_000_001), 1_000_000, rel=1e-6, abs=1e-9)
