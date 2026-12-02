@@ -15,7 +15,10 @@ import sys
 from forge import __version__
 
 # Dotted names of modules exposing ``register(sub)``. Later tasks append here.
-COMMAND_MODULES: tuple[str, ...] = ()
+COMMAND_MODULES: tuple[str, ...] = (
+    "forge.sources.pdfsplit",
+    "forge.sources.notebooks",
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
