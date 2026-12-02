@@ -161,10 +161,23 @@
 
   let uid = 0;
 
+  const STRINGS = {
+    en: {
+      aria: "Newton's method", step: "Step", play: "Play", pause: "Pause", reset: "Reset",
+      tangent: "tangent", quad: "quadratic model", flat: "flat tangent: stop", zero2: "f'' = 0: stop", done: "done",
+    },
+    fr: {
+      aria: "Méthode de Newton", step: "Pas suivant", play: "Lecture", pause: "Pause", reset: "Réinitialiser",
+      tangent: "tangente", quad: "modèle quadratique", flat: "tangente horizontale : arrêt", zero2: "f'' = 0 : arrêt", done: "terminé",
+    },
+  };
+  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+
   // ---------- widget ----------
   function mount(el, params, ctl) {
     ctl = ctl || {};
-    const L = Object.assign({ step: "Step", play: "Play", pause: "Pause", reset: "Reset" }, params.labels || {});
+    const T = strings(params.lang);
+    const L = Object.assign({ step: T.step, play: T.play, pause: T.pause, reset: T.reset }, params.labels || {});
     const isMin = params.mode === "min";
     const f = compileExpr(params.f, ["x"]);
     const df = params.df ? compileExpr(params.df, ["x"]) : null;
@@ -182,7 +195,7 @@
     }
     const wrap = html("div", "font:inherit;color:" + C.fg, el);
     const W = 640, H = 340, ml = 44, mr = 14, mt = 10, mb = 28;
-    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "newton" }, wrap);
+    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": T.aria }, wrap);
     root.setAttribute("style", "width:100%;height:auto;max-height:60vh;display:block");
 
     const ys = isMin ? [] : [0];
@@ -228,7 +241,7 @@
       html("span", "", it, text);
     };
     keyItem(C.s[0], "f(x)");
-    keyItem(C.s[1], L.model || (isMin ? "quadratic model" : "tangent"));
+    keyItem(C.s[1], L.model || (isMin ? T.quad : T.tangent));
 
     let k = 0, timer = null, playing = false;
 
@@ -247,7 +260,7 @@
         svg("line", { x1: sx(x), x2: sx(x), y1: base, y2: sy(fx), stroke: C.muted, "stroke-width": 1, "stroke-dasharray": "3 3" }, liveClipped);
         svg("circle", { cx: sx(x), cy: sy(fx), r: 5, fill: C.s[1], stroke: C.bg, "stroke-width": 2 }, liveClipped);
         info = [`x_${k} = ${fmt(x)}`, `f(x_${k}) = ${fmt(fx)}`, `f'(x_${k}) = ${fmt(t.slope)}`];
-        info.push(hasNext ? `x_${k + 1} = x_${k} - f/f' = ${fmt(xs[k + 1])}` : (k < n ? "flat tangent: stop" : "done"));
+        info.push(hasNext ? `x_${k + 1} = x_${k} - f/f' = ${fmt(xs[k + 1])}` : (k < n ? T.flat : T.done));
       } else {
         const mdl = quadModel(f, x), fx = mdl.f0;
         if (hasNext) {
@@ -261,7 +274,7 @@
         svg("line", { x1: sx(x), x2: sx(x), y1: base, y2: sy(fx), stroke: C.muted, "stroke-width": 1, "stroke-dasharray": "3 3" }, liveClipped);
         svg("circle", { cx: sx(x), cy: sy(fx), r: 5, fill: C.s[1], stroke: C.bg, "stroke-width": 2 }, liveClipped);
         info = [`x_${k} = ${fmt(x)}`, `f'(x_${k}) = ${fmt(g(x))}`, `f''(x_${k}) = ${fmt(dg(x))}`];
-        info.push(hasNext ? `x_${k + 1} = x_${k} - f'/f'' = ${fmt(xs[k + 1])}` : (k < n ? "f'' = 0: stop" : "done"));
+        info.push(hasNext ? `x_${k + 1} = x_${k} - f'/f'' = ${fmt(xs[k + 1])}` : (k < n ? T.zero2 : T.done));
       }
       // iterates on the horizontal axis; only the current one carries a label
       for (let i = 0; i <= k; i++) {
@@ -303,6 +316,7 @@
   function validate(params) {
     const bad = msg => { throw new Error(`${NAME}: ${msg}`); };
     if (!params) bad("params missing");
+    if (params.lang !== undefined && params.lang !== "en" && params.lang !== "fr") bad('lang must be "en" or "fr"');
     compileExpr(params.f, ["x"]);
     if (params.df != null) compileExpr(params.df, ["x"]);
     if (params.d2f != null) compileExpr(params.d2f, ["x"]);
@@ -315,9 +329,9 @@
   }
 
   ForgeWidgets.register(NAME, {
-    defaults: { f: "x^2 - 2", x0: 3, mode: "root", df: null, d2f: null, steps: 5, xmin: null, xmax: null, labels: null },
+    defaults: { lang: "en", f: "x^2 - 2", x0: 3, mode: "root", df: null, d2f: null, steps: 5, xmin: null, xmax: null, labels: null },
     validate,
     mount,
-    math: { compileExpr, deriv, deriv2, newtonStep, newtonRun, derivFns, tangentAt, quadModel },
+    math: { compileExpr, deriv, deriv2, newtonStep, newtonRun, derivFns, tangentAt, quadModel, strings },
   });
 })();

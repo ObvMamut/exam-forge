@@ -50,3 +50,14 @@ test("validate", () => {
   assert.throws(() => w.validate({ ...w.defaults, tp: 0.5 }), /confusion-matrix/);
   assert.throws(() => w.validate({ tp: 0, fp: 0, fn: 0, tn: 0 }), /confusion-matrix/);
 });
+
+test("UI strings follow lang (fr: taux d'erreur, matrice de confusion)", () => {
+  const fr = w.math.strings("fr"), en = w.math.strings("en");
+  assert.equal(fr.aria, "Matrice de confusion");
+  assert.equal(fr.errorRate, "taux d'erreur");
+  assert.equal(fr.reset, "Réinitialiser");
+  assert.deepEqual([...fr.labels], ["Positif", "Négatif"]);
+  assert.equal(en.errorRate, "error rate");
+  assert.equal(w.math.strings("de"), en);
+  assert.throws(() => w.validate({ ...w.defaults, lang: "xx" }), /lang/);
+});

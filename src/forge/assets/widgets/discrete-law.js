@@ -68,10 +68,25 @@
     raf = requestAnimationFrame(frame);
     return () => { dead = true; cancelAnimationFrame(raf); };
   }
-  const fmt = (v, d) => String(+Number(v).toFixed(d === undefined ? 3 : d)).replace(".", ",").replace("-", "−");
+  const fmt = (v, d) => String(+Number(v).toFixed(d === undefined ? 3 : d)).replace("-", "−");
 
   const STEPS = 2;
+  const STRINGS = {
+    en: {
+      eLegend: "E(X): balance point", aria: "Discrete law: probabilities, expectation and variance",
+      next: "Next step", reset: "Start over", law: "Law", sep: "; ", balance: "(the balance point of the bars)",
+      weight: "Weight of", colon: ": ",
+    },
+    fr: {
+      eLegend: "E(X) : point d'équilibre", aria: "Loi discrète : probabilités, espérance et variance",
+      next: "Étape suivante", reset: "Recommencer", law: "Loi", sep: " ; ", balance: "(le point d'équilibre des barres)",
+      weight: "Poids de", colon: " : ",
+    },
+  };
+  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+
   const defaults = {
+    lang: "en",
     values: [0, 1, 2, 3, 4, 5],
     probs: [0.05, 0.15, 0.3, 0.25, 0.15, 0.1],
     xLabel: "x",
@@ -79,6 +94,7 @@
   };
 
   function validate(p) {
+    if (p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") throw new Error("discrete-law: lang must be \"en\" or \"fr\"");
     if (!Array.isArray(p.values) || p.values.length === 0) throw new Error("discrete-law: values must be a non-empty array");
     if (!p.values.every((x) => typeof x === "number" && Number.isFinite(x))) throw new Error("discrete-law: values must be finite numbers");
     if (new Set(p.values).size !== p.values.length) throw new Error("discrete-law: values must be distinct");
@@ -90,6 +106,7 @@
 
   function mount(el, params, ctl) {
     const p = { ...defaults, ...params };
+    const T = strings(p.lang);
     // sort by value so bars are ordered left to right
     const order = p.values.map((_, i) => i).sort((i, j) => p.values[i] - p.values[j]);
     const vals = order.map((i) => p.values[i]);
@@ -113,17 +130,17 @@
     el.textContent = "";
     const root = html("div", { class: "fw-discrete-law" }, el);
     const legend = html("div", { style: `display:flex;flex-wrap:wrap;gap:1.2em;font-size:.9em;color:${C.fg};margin-bottom:.2em` }, root);
-    [["P(X = x)", C.s1], ["E(X) : point d'équilibre", C.s2], ["E(X) ± σ", C.s2]].forEach(([t, col], i) => {
+    [["P(X = x)", C.s1], [T.eLegend, C.s2], ["E(X) ± σ", C.s2]].forEach(([t, col], i) => {
       const it = html("span", {}, legend);
       html("span", { style: `display:inline-block;width:10px;height:10px;border-radius:2px;background:${col};opacity:${i === 2 ? 0.25 : 1};margin-right:.4em` }, it);
       html("span", { text: t }, it);
     });
-    const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Loi discrète : probabilités, espérance et variance",
+    const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": T.aria,
       style: "width:100%;max-height:60vh;display:block;font:inherit" }, root);
     const readout = html("div", { style: `margin:.4em 0;color:${C.fg};font-size:.95em;line-height:1.5`, "aria-live": "polite" }, root);
     const controls = html("div", { style: "display:flex;gap:.6em;font-size:.9em" }, root);
-    const nextBtn = html("button", { type: "button", text: "Étape suivante" }, controls);
-    const resetBtn = html("button", { type: "button", text: "Recommencer" }, controls);
+    const nextBtn = html("button", { type: "button", text: T.next }, controls);
+    const resetBtn = html("button", { type: "button", text: T.reset }, controls);
     const editHost = html("div", { style: "display:flex;flex-wrap:wrap;gap:.5em 1em;margin-top:.5em;font-size:.85em" }, root);
 
     const static_ = svg("g", {}, s);
@@ -168,9 +185,9 @@
       svg("text", { x: X(m), y: M.t + 12, "text-anchor": "middle", text: "E(X) = " + fmt(m), style: `fill:${C.fg};font-size:11px;font-weight:600` }, eG);
       bandG.style.opacity = stage >= 2 ? "1" : "0";
       eG.style.opacity = stage >= 1 ? "1" : "0";
-      const lines = [`Loi : ${vals.map((x, i) => `P(${fmt(x)}) = ${fmt(probs[i])}`).join(" ; ")}`];
-      if (stage >= 1) lines.push(`E(X) = Σ xᵢ pᵢ = ${fmt(m)}  (le point d'équilibre des barres)`);
-      if (stage >= 2) lines.push(`V(X) = Σ (xᵢ − E)² pᵢ = ${fmt(v)} = E(X²) − E(X)² = ${fmt(secondMoment(vals, probs))} − ${fmt(m * m)} ;  σ = ${fmt(sd)}`);
+      const lines = [`${T.law}${T.colon}${vals.map((x, i) => `P(${fmt(x)}) = ${fmt(probs[i])}`).join(T.sep)}`];
+      if (stage >= 1) lines.push(`E(X) = Σ xᵢ pᵢ = ${fmt(m)}  ${T.balance}`);
+      if (stage >= 2) lines.push(`V(X) = Σ (xᵢ − E)² pᵢ = ${fmt(v)} = E(X²) − E(X)² = ${fmt(secondMoment(vals, probs))} − ${fmt(m * m)}${T.sep} σ = ${fmt(sd)}`);
       readout.textContent = "";
       lines.forEach((t, i) => html("div", { text: i === 0 ? `${stage}/${STEPS} - ${t}` : t, style: i === 0 ? `color:${C.muted};font-size:.9em` : "" }, readout));
       nextBtn.disabled = stage >= STEPS;
@@ -190,7 +207,7 @@
       vals.forEach((v, i) => {
         const lab = html("label", { style: "display:flex;flex-direction:column;align-items:center" }, editHost);
         html("span", { text: "x = " + fmt(v) }, lab);
-        const r = html("input", { type: "range", min: "0", max: "100", step: "1", value: String(weights[i]), "aria-label": `Poids de x = ${fmt(v)}`, style: "width:5.5em" }, lab);
+        const r = html("input", { type: "range", min: "0", max: "100", step: "1", value: String(weights[i]), "aria-label": `${T.weight} x = ${fmt(v)}`, style: "width:5.5em" }, lab);
         r.addEventListener("input", () => { weights[i] = +r.value; probs = normalize(weights); growth = 1; if (cancel) { cancel(); cancel = null; } redraw(); });
       });
     }
@@ -216,6 +233,6 @@
 
   ForgeWidgets.register("discrete-law", {
     defaults, validate, mount,
-    math: { expectation, secondMoment, variance, stdDev, normalize, cdf, niceTicks },
+    math: { expectation, secondMoment, variance, stdDev, normalize, cdf, niceTicks, strings },
   });
 })();

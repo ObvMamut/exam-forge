@@ -64,6 +64,15 @@ def test_build_minimal_lecture_is_self_contained(tmp_path):
     assert "Cours fictif, chapitre 1" in html
 
 
+@pytest.mark.parametrize("lang", ["fr", "en"])
+def test_built_page_passes_lecture_lang_to_player(tmp_path, lang):
+    html = build(tmp_path, minimal(lang=lang))
+    blob = re.search(r'<script type="application/json" id="lecture-data">(.*?)</script>', html, re.S)
+    assert blob, "player config blob missing"
+    assert json.loads(blob.group(1))["lang"] == lang
+    assert f'<html lang="{lang}"' in html
+
+
 def test_only_used_widgets_are_inlined(tmp_path):
     data = minimal()
     data["steps"] = [s for s in data["steps"] if s["type"] != "viz"]
@@ -249,6 +258,13 @@ def test_player_keys_ignore_buttons_but_not_text_entry():
     assert out["after_aria_slider_page"] == "#1"  # ...PageUp navigates
     assert out["broken_widget_survives"] is True
     assert out["broken_widget_message"] == "demo: boom"
+    assert out["lang_inherited"] == "fr"  # params.lang defaults to the lecture language...
+    assert out["lang_explicit_wins"] == "en"  # ...but an explicit params.lang is kept
+    assert out["lang_inherited_en"] == "en"
+    assert out["lang_fr_FR"] == "fr"  # region tag is cut
+    assert out["lang_FR_upper"] == "fr"
+    assert out["lang_de"] == "en"  # unsupported language: widgets only know en/fr, so they must not throw
+    assert out["lang_missing"] == "en"
 
 
 REAL_WIDGETS = Path(__file__).parent.parent / "src" / "forge" / "assets" / "widgets"

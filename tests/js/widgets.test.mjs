@@ -33,6 +33,26 @@ for (const name of names) {
         assert.ok(key in w.defaults, `required key "${key}" missing from defaults`);
       }
     });
+    await t.test('validate accepts lang "en" and "fr" and rejects anything else', () => {
+      assert.ok("lang" in w.defaults, "defaults must carry lang");
+      assert.equal(w.defaults.lang, "en");
+      assert.ok(!meta.required.includes("lang"), "lang must not be required");
+      assert.doesNotThrow(() => w.validate({ ...w.defaults, lang: "en" }));
+      assert.doesNotThrow(() => w.validate({ ...w.defaults, lang: "fr" }));
+      for (const bad of ["xx", "FR", "", null, 3, "constructor"]) {
+        assert.throws(() => w.validate({ ...w.defaults, lang: bad }), /lang/, `lang ${JSON.stringify(bad)}`);
+      }
+    });
+    await t.test("UI strings: fr table mirrors en, unknown lang falls back to en", () => {
+      assert.equal(typeof w.math.strings, "function");
+      const en = w.math.strings("en"), fr = w.math.strings("fr");
+      const shape = (o) => JSON.stringify(o, (k, v) => (typeof v === "function" ? "fn" : typeof v === "string" ? "s" : v));
+      assert.equal(shape(fr), shape(en), "fr and en tables must have the same keys");
+      assert.notDeepEqual(JSON.stringify(fr), JSON.stringify(en));
+      assert.equal(w.math.strings("xx"), en);
+      assert.equal(w.math.strings(undefined), en);
+      assert.equal(w.math.strings("constructor"), en);
+    });
     await t.test("mount is a function", () => {
       assert.equal(typeof w.mount, "function");
     });

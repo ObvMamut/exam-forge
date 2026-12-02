@@ -139,10 +139,23 @@
   }
   const fmt = v => (Number.isFinite(v) ? String(+v.toPrecision(5)) : "-");
 
+  const STRINGS = {
+    en: {
+      aria: "Bisection method", step: "Step", play: "Play", pause: "Pause", reset: "Reset", width: "width",
+      endpoint: "endpoint is a root", rootFound: "f(m) = 0: root found", rootIn: ": root in ", approx: "m ≈ root",
+    },
+    fr: {
+      aria: "Méthode de dichotomie", step: "Pas suivant", play: "Lecture", pause: "Pause", reset: "Réinitialiser", width: "largeur",
+      endpoint: "une borne est une racine", rootFound: "f(m) = 0 : racine trouvée", rootIn: " : racine dans ", approx: "m ≈ racine",
+    },
+  };
+  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+
   // ---------- widget ----------
   function mount(el, params, ctl) {
     ctl = ctl || {};
-    const L = Object.assign({ step: "Step", play: "Play", pause: "Pause", reset: "Reset", width: "width" }, params.labels || {});
+    const T = strings(params.lang);
+    const L = Object.assign({ step: T.step, play: T.play, pause: T.pause, reset: T.reset, width: T.width }, params.labels || {});
     const f = compileExpr(params.f, ["x"]);
     const n = params.steps;
     const trace = bisectRun(f, params.a, params.b, n);
@@ -150,7 +163,7 @@
     const wrap = html("div", "font:inherit;color:" + C.fg, el);
     const rows = n + 1, rowH = Math.min(14, 120 / rows);
     const W = 640, ml = 40, mr = 14, mt = 10, plotH = 240, stripTop = mt + plotH + 34, H = stripTop + rows * rowH + 10;
-    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "dichotomy" }, wrap);
+    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": T.aria }, wrap);
     root.setAttribute("style", "width:100%;height:auto;max-height:60vh;display:block");
 
     const w0 = params.b - params.a, xa = params.a - 0.15 * w0, xb = params.b + 0.15 * w0;
@@ -210,8 +223,8 @@
       let why = "";
       if (k < n) {
         const left = f(cur.a) * fm < 0;
-        why = f(cur.a) === 0 || f(cur.b) === 0 ? "endpoint is a root" : fm === 0 ? "f(m) = 0: root found" : `f(a)·f(m) ${left ? "< 0" : "> 0"}: root in ${left ? "[a, m]" : "[m, b]"}`;
-      } else why = "m ≈ root";
+        why = f(cur.a) === 0 || f(cur.b) === 0 ? T.endpoint : fm === 0 ? T.rootFound : `f(a)·f(m) ${left ? "< 0" : "> 0"}${T.rootIn}${left ? "[a, m]" : "[m, b]"}`;
+      } else why = T.approx;
       readout.textContent = [`n = ${k}`, `[${fmt(cur.a)}, ${fmt(cur.b)}]`, `${L.width} = ${fmt(cur.b - cur.a)}`,
         `m = ${fmt(cur.m)}`, `f(m) = ${fmt(fm)}`, why].join("  |  ");
       playBtn.textContent = playing ? L.pause : L.play;
@@ -247,6 +260,7 @@
   function validate(params) {
     const bad = msg => { throw new Error(`${NAME}: ${msg}`); };
     if (!params) bad("params missing");
+    if (params.lang !== undefined && params.lang !== "en" && params.lang !== "fr") bad('lang must be "en" or "fr"');
     const f = compileExpr(params.f, ["x"]);
     const { a, b } = params;
     if (!Number.isFinite(a) || !Number.isFinite(b) || !(a < b)) bad("a and b must be numbers with a < b");
@@ -257,9 +271,9 @@
   }
 
   ForgeWidgets.register(NAME, {
-    defaults: { f: "x^3 - x - 2", a: 1, b: 2, steps: 6, labels: null },
+    defaults: { lang: "en", f: "x^3 - x - 2", a: 1, b: 2, steps: 6, labels: null },
     validate,
     mount,
-    math: { compileExpr, bisectStep, bisectRun },
+    math: { compileExpr, bisectStep, bisectRun, strings },
   });
 })();

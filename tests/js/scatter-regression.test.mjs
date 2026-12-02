@@ -73,3 +73,9 @@ test("sse(points, a, b) of the least-squares line equals linearFit().sse; the fl
   assert.ok(math.sse(pts, f.a + 0.1, f.b) > f.sse);
   assert.ok(math.sse(pts, f.a, f.b - 0.1) > f.sse);
 });
+
+test("UI strings follow lang (fr: n/d for an undefined number)", () => {
+  const { math } = loadWidget("scatter-regression");
+  assert.equal(math.strings("fr").na, "n/d");
+  assert.equal(math.strings("en").na, "n/a");
+});

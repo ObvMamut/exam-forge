@@ -30,14 +30,14 @@ class El {
   scrollIntoView() {}
 }
 
-function run(steps, setup) {
+function run(steps, setup, lang = "fr") {
   const ids = {};
   const mk = (id, tag) => (ids[id] = new El(tag || "div"));
   const bar = mk("progress-bar");
   bar.parentNode = new El("div");
   ["stage", "position", "prev", "next"].forEach((id) => mk(id, id === "prev" || id === "next" ? "button" : "div"));
   const data = mk("lecture-data");
-  data.textContent = JSON.stringify({ lang: "fr", steps });
+  data.textContent = JSON.stringify({ lang, steps });
   const docListeners = {};
   const document = {
     readyState: "loading",
@@ -110,5 +110,24 @@ const out = {};
     out.broken_widget_survives = false;
   }
   out.broken_widget_message = t.errors.length ? t.errors[0].message : null;
+}
+{
+  // the widget's params.lang follows the lecture language unless the step sets its own
+  const mounted = [];
+  const spy = (W) =>
+    W.register("demo", { defaults: { lang: "en" }, mount(el, params) { mounted.push(params.lang); return {}; } });
+  const viz = (params) => ({ type: "viz", title: "V", widget: "demo", params, caption_html: null });
+  run([viz({})], spy, "fr");
+  run([viz({ lang: "en" })], spy, "fr");
+  run([viz({})], spy, "en");
+  out.lang_inherited = mounted[0];
+  out.lang_explicit_wins = mounted[1];
+  out.lang_inherited_en = mounted[2];
+  // the lecture language is normalised: region tags are cut, unsupported or missing languages fall back to en
+  for (const l of ["fr-FR", "FR", "de", null]) run([viz({})], spy, l);
+  out.lang_fr_FR = mounted[3];
+  out.lang_FR_upper = mounted[4];
+  out.lang_de = mounted[5];
+  out.lang_missing = mounted[6];
 }
 process.stdout.write(JSON.stringify(out));

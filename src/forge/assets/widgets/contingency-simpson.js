@@ -75,20 +75,50 @@
     raf = requestAnimationFrame(frame);
     return () => { dead = true; cancelAnimationFrame(raf); };
   }
-  const pct = (r, d) => (r * 100).toFixed(d === undefined ? 0 : d).replace(".", ",") + " %";
+  const pct = (r, d) => (r * 100).toFixed(d === undefined ? 0 : d) + " %";
 
   const STEPS = 2;
+  const STRINGS = {
+    en: {
+      labels: { a: "Treatment A", b: "Treatment B" }, yLabel: "Success rate", defaultStrata: ["Small stones", "Large stones"],
+      colon: ": ", semi: "; ", stratum: "Stratum", stratumLower: "stratum", pooled: "Pooled", tie: "tie",
+      aria: "Success rate by subgroup, then pooled", next: "Next step", reset: "Start over",
+      table: "Counts table", ratio: "(successes/total)",
+      cap0: "Success rate in each subgroup.",
+      cap1: (w, l) => `Within every subgroup, ${w} does better than ${l}.`,
+      cap1none: "No single winner within the subgroups.",
+      cap2win: (w, x, y) => `Pooled: ${w} does better (${x} vs ${y}).`,
+      cap2tie: "Pooled: tie.",
+      simpson: "Simpson's paradox!",
+      cap2tail: "The pooled rate is a weighted average, weighted by subgroup size.",
+    },
+    fr: {
+      labels: { a: "Traitement A", b: "Traitement B" }, yLabel: "Taux de succès", defaultStrata: ["Petits calculs", "Gros calculs"],
+      colon: " : ", semi: " ; ", stratum: "Strate", stratumLower: "strate", pooled: "Regroupés", tie: "égalité",
+      aria: "Taux de succès par sous-groupe puis regroupés", next: "Étape suivante", reset: "Recommencer",
+      table: "Tableau des effectifs", ratio: "(succès/total)",
+      cap0: "Taux de succès dans chaque sous-groupe.",
+      cap1: (w, l) => `Dans chaque sous-groupe, ${w} fait mieux que ${l}.`,
+      cap1none: "Pas de gagnant unique dans les sous-groupes.",
+      cap2win: (w, x, y) => `Une fois regroupés : ${w} fait mieux (${x} contre ${y}).`,
+      cap2tie: "Une fois regroupés : égalité.",
+      simpson: "Renversement de Simpson !",
+      cap2tail: "Le taux regroupé est une moyenne pondérée par la taille des sous-groupes.",
+    },
+  };
+  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+
   const defaults = {
+    lang: "en",
     // Kidney-stone treatment study (Charig et al., 1986): success = stone removed.
     strata: [
-      { label: "Petits calculs", a: { success: 81, total: 87 }, b: { success: 234, total: 270 } },
-      { label: "Gros calculs", a: { success: 192, total: 263 }, b: { success: 55, total: 80 } },
+      { a: { success: 81, total: 87 }, b: { success: 234, total: 270 } },
+      { a: { success: 192, total: 263 }, b: { success: 55, total: 80 } },
     ],
-    labels: { a: "Traitement A", b: "Traitement B" },
-    yLabel: "Taux de succès",
   };
 
   function validate(p) {
+    if (p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") throw new Error("contingency-simpson: lang must be \"en\" or \"fr\"");
     if (!Array.isArray(p.strata) || p.strata.length < 2) throw new Error("contingency-simpson: strata must be an array of at least 2 strata");
     p.strata.forEach((s, i) => {
       for (const k of ["a", "b"]) {
@@ -104,7 +134,12 @@
 
   function mount(el, params, ctl) {
     const p = { ...defaults, ...params };
-    const names = p.labels;
+    const S = strings(p.lang);
+    const names = p.labels !== undefined ? p.labels : S.labels;
+    const yLabel = p.yLabel !== undefined ? p.yLabel : S.yLabel;
+    // the built-in kidney-stone strata carry translated names; lecture strata use their own label
+    const stratumName = (st, i, lower) => (st.label !== undefined ? st.label
+      : p.strata === defaults.strata ? S.defaultStrata[i] : `${lower ? S.stratumLower : S.stratum} ${i + 1}`);
     const res = analyse(p.strata);
     const N = p.strata.length;
     const W = 640, H = 340, M = { l: 52, r: 12, t: 60, b: 40 };
@@ -124,19 +159,19 @@
       html("span", { style: `display:inline-block;width:10px;height:10px;border-radius:2px;background:${col};margin-right:.4em` }, it);
       html("span", { text: names[k] }, it);
     });
-    const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Taux de succès par sous-groupe puis regroupés",
+    const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": S.aria,
       style: "width:100%;max-height:60vh;display:block;font:inherit" }, root);
     const caption = html("div", { style: `min-height:3em;margin:.3em 0;color:${C.fg};font-size:.95em`, "aria-live": "polite" }, root);
     const controls = html("div", { style: "display:flex;gap:.6em;font-size:.9em" }, root);
-    const nextBtn = html("button", { type: "button", text: "Étape suivante" }, controls);
-    const resetBtn = html("button", { type: "button", text: "Recommencer" }, controls);
+    const nextBtn = html("button", { type: "button", text: S.next }, controls);
+    const resetBtn = html("button", { type: "button", text: S.reset }, controls);
 
     // y axis
     [0, 0.25, 0.5, 0.75, 1].forEach((t) => {
       svg("line", { x1: M.l, x2: W - M.r, y1: Y(t), y2: Y(t), style: `stroke:${C.grid};stroke-width:1` }, s);
       svg("text", { x: M.l - 8, y: Y(t) + 4, "text-anchor": "end", text: pct(t), style: `fill:${C.muted};font-size:11px` }, s);
     });
-    svg("text", { x: 12, y: M.t + ph / 2, "text-anchor": "middle", transform: `rotate(-90 12 ${M.t + ph / 2})`, text: p.yLabel, style: `fill:${C.fg};font-size:12px` }, s);
+    svg("text", { x: 12, y: M.t + ph / 2, "text-anchor": "middle", transform: `rotate(-90 12 ${M.t + ph / 2})`, text: yLabel, style: `fill:${C.fg};font-size:12px` }, s);
 
     const bars = []; // {group, path, x, w, rate, label}
     const fades = []; // {node, from}
@@ -153,15 +188,15 @@
         bars.push({ group, path, val, x: bx, w: bw, rate: r });
       });
       const badge = svg("text", { x: cx, y: M.t - 16, "text-anchor": "middle",
-        text: winner ? `\u2713 ${names[winner]}` : "égalité",
+        text: winner ? `\u2713 ${names[winner]}` : S.tie,
         style: `fill:${C.fg};font-size:11px;font-weight:600` }, g); // text ink; the bars carry identity
       badge.style.transition = trans;
       fades.push({ node: badge, from });
       return g;
     }
-    p.strata.forEach((st, i) => panel(i, st.label || `Strate ${i + 1}`, st, [res.strata[i].rateA, res.strata[i].rateB], res.strata[i].winner, "strata", 1));
+    p.strata.forEach((st, i) => panel(i, stratumName(st, i), st, [res.strata[i].rateA, res.strata[i].rateB], res.strata[i].winner, "strata", 1));
     const sep = svg("line", { x1: M.l + slot * N, x2: M.l + slot * N, y1: M.t - 40, y2: Y(0) + 24, style: `stroke:${C.grid};stroke-width:1` }, s);
-    const pooledG = panel(N, "Regroupés", res.pooled, [res.pooled.rateA, res.pooled.rateB], res.pooledWinner, "pooled", 2);
+    const pooledG = panel(N, S.pooled, res.pooled, [res.pooled.rateA, res.pooled.rateB], res.pooledWinner, "pooled", 2);
     pooledG.style.transition = trans;
     fades.push({ node: pooledG, from: 2 });
     sep.style.transition = trans;
@@ -183,30 +218,31 @@
 
     // counts table (the table view)
     const details = html("details", { open: "", style: "margin-top:.4em;font-size:.9em" }, root);
-    html("summary", { text: "Tableau des effectifs" }, details);
+    html("summary", { text: S.table }, details);
     const tbl = html("table", { style: "border-collapse:collapse" }, details);
     const hr = html("tr", {}, tbl);
-    ["", `${names.a} (succès/total)`, `${names.b} (succès/total)`].forEach((c) => html("th", { text: c, style: "padding:0 .6em;text-align:right" }, hr));
+    ["", `${names.a} ${S.ratio}`, `${names.b} ${S.ratio}`].forEach((c) => html("th", { text: c, style: "padding:0 .6em;text-align:right" }, hr));
     const cellText = (c) => `${c.success}/${c.total} (${pct(rate(c), 1)})`;
     p.strata.forEach((st, i) => {
       const r = html("tr", {}, tbl);
-      [st.label || `Strate ${i + 1}`, cellText(st.a), cellText(st.b)].forEach((c) => html("td", { text: c, style: "padding:0 .6em;text-align:right" }, r));
+      [stratumName(st, i), cellText(st.a), cellText(st.b)].forEach((c) => html("td", { text: c, style: "padding:0 .6em;text-align:right" }, r));
     });
     const poolRow = html("tr", { style: "font-weight:600" }, tbl);
-    ["Regroupés", cellText(res.pooled.a), cellText(res.pooled.b)].forEach((c) => html("td", { text: c, style: "padding:0 .6em;text-align:right" }, poolRow));
+    [S.pooled, cellText(res.pooled.a), cellText(res.pooled.b)].forEach((c) => html("td", { text: c, style: "padding:0 .6em;text-align:right" }, poolRow));
 
     function captionFor() {
-      if (stage === 0) return "Taux de succès dans chaque sous-groupe.";
+      if (stage === 0) return S.cap0;
       if (stage === 1) {
         return res.uniformWinner
-          ? `Dans chaque sous-groupe, ${names[res.uniformWinner]} fait mieux que ${names[res.uniformWinner === "a" ? "b" : "a"]}.`
-          : "Pas de gagnant unique dans les sous-groupes.";
+          ? S.cap1(names[res.uniformWinner], names[res.uniformWinner === "a" ? "b" : "a"])
+          : S.cap1none;
       }
-      const share = (k) => res.weights[k].map((w, i) => `${pct(w)} ${p.strata[i].label || "strate " + (i + 1)}`).join(", ");
+      const share = (k) => res.weights[k].map((w, i) => `${pct(w)} ${stratumName(p.strata[i], i, true)}`).join(", ");
       const head = res.pooledWinner
-        ? `Une fois regroupés : ${names[res.pooledWinner]} fait mieux (${pct(res.pooled.rateA, 1)} contre ${pct(res.pooled.rateB, 1)}).`
-        : "Une fois regroupés : égalité.";
-      return `${head}${res.reversal ? " Renversement de Simpson ! " : " "}Le taux regroupé est une moyenne pondérée par la taille des sous-groupes. ${names.a} : ${share("a")} ; ${names.b} : ${share("b")}.`;
+        ? S.cap2win(names[res.pooledWinner], pct(res.pooled.rateA, 1), pct(res.pooled.rateB, 1))
+        : S.cap2tie;
+      const colon = S.colon, semi = S.semi;
+      return `${head}${res.reversal ? ` ${S.simpson} ` : " "}${S.cap2tail} ${names.a}${colon}${share("a")}${semi}${names.b}${colon}${share("b")}.`;
     }
 
     function apply(animate) {
@@ -242,6 +278,6 @@
 
   ForgeWidgets.register("contingency-simpson", {
     defaults, validate, mount,
-    math: { rate, pool, analyse },
+    math: { rate, pool, analyse, strings },
   });
 })();
