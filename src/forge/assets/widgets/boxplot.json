@@ -1,0 +1,1 @@
+{"required": ["groups"], "description": "Horizontal boxplots built step by step: points, median, quartile box, Tukey whiskers, outliers."}

@@ -1,0 +1,1 @@
+{"required": ["points"], "description": "Scatter plot with least-squares line, residual squares and live R2/SSE readout; drag a point to refit."}
