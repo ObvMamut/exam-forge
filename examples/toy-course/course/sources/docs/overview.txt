@@ -1,0 +1,27 @@
+                         STAT101 – Basic Statistics
+                                         Course notes
+     Three short chapters: describing a sample, simple linear regression, estimating a
+                                       proportion.
+
+
+
+
+Overview and notation
+This short course introduces three tools used throughout data analysis, each with the Python
+functions that implement it.
+
+
+Chapter    Topic                        Main Python tools
+1          Mean and variance            np.mean, np.var, np.std, DataFrame.groupby
+2          Simple linear regression     np.polyfit, np.polyval, np.corrcoef, plt.scatter
+3          Estimating a proportion      Series.mean, np.sqrt, np.ceil
+
+Notation. n is the sample size, x1 , . . . , xn a sample, x̄ its mean, s2 its sample variance, ˆ (a
+hat) marks an estimate computed from data, and p is a population proportion. Numerical
+results are given with three significant digits unless stated otherwise. All data sets in this
+course are small and invented for illustration.
+
+
+
+
+                                                1

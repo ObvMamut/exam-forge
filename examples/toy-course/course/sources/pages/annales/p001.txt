@@ -1,0 +1,26 @@
+                              STAT101 – Basic Statistics
+                                     Academic year 2023-2024
+                                     Final examination
+                              Duration: 1 hour. Total: 20 points.
+                                   This paper has 2 pages.
+
+Calculator allowed. No other documents except the reference card.
+
+Exercise 1 (10 pts) – Coffee-shop sales
+A coffee shop records the number of cups sold on six consecutive days:
+
+                         Day            1     2     3     4     5     6
+                         Cups sold     120   135   150   128   142   165
+
+
+Question 1.1 (2 pts). Compute the mean number of cups sold per day.
+
+Question 1.2 (3 pts). Compute the sample variance and the sample standard deviation of the
+series.
+
+Code 1.3 (2 pts). The series is stored in a NumPy array cups. Write the two lines of code that
+compute its mean and its sample variance.
+
+Code 1.4 (3 pts). The chain stores the daily sales of all its shops in a DataFrame df with
+columns shop, weekday and cups. Write code that computes the mean and the standard deviation
+of cups for each shop, and prints the name of the shop with the highest mean.

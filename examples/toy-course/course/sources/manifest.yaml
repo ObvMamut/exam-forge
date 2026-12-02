@@ -1,0 +1,44 @@
+docs:
+  - id: overview
+    kind: other
+    pdf: ../course.pdf
+    pages: [1, 1]
+  - id: ch01
+    kind: chapter
+    pdf: ../course.pdf
+    pages: [2, 2]
+    meta: {chapter: 1}
+  - id: ch02
+    kind: chapter
+    pdf: ../course.pdf
+    pages: [3, 3]
+    meta: {chapter: 2}
+  - id: ch03
+    kind: chapter
+    pdf: ../course.pdf
+    pages: [4, 4]
+    meta: {chapter: 3}
+  - id: 2024-final-subject
+    kind: exam_subject
+    pdf: ../annales.pdf
+    pages: [1, 2]
+    meta: {exam_kind: final, year: "2023-2024"}
+  - id: 2024-final-correction
+    kind: exam_correction
+    pdf: ../annales.pdf
+    pages: [3, 4]
+    meta: {exam_kind: final, year: "2023-2024"}
+  - id: 2025-final-subject
+    kind: exam_subject
+    pdf: ../annales.pdf
+    pages: [5, 6]
+    meta: {exam_kind: final, year: "2024-2025"}
+  - id: 2025-final-correction
+    kind: exam_correction
+    pdf: ../annales.pdf
+    pages: [7, 8]
+    meta: {exam_kind: final, year: "2024-2025"}
+  - id: refcard
+    kind: refcard
+    pdf: ../annales.pdf
+    pages: [9, 9]

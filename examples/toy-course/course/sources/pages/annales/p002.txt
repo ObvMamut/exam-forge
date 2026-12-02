@@ -1,0 +1,18 @@
+Exercise 2 (10 pts) – Bike-share rides and temperature
+A bike-share company records, on five days, the afternoon temperature x (in ◦ C) and the number
+of rides y (in hundreds):
+
+                             Temperature x      8   12   16   20   24
+                             Rides y           24   27   40   41   53
+
+
+Question 2.1 (3 pts). Compute x̄, ȳ, Sxx and Sxy , then the slope b and the intercept a of the
+least-squares line.
+
+Question 2.2 (2 pts). Interpret the slope, then predict the number of rides on a day at 18 ◦ C.
+
+Question 2.3 (2 pts). Given Syy = 550, compute R2 and say what it means.
+
+Code 2.4 (3 pts). The data are in the NumPy arrays temp and rides. Write code that fits the
+least-squares line, computes the prediction at 18 ◦ C, and draws the scatter plot together with the
+fitted line, with labelled axes.

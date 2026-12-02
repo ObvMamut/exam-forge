@@ -1,0 +1,289 @@
+\documentclass[a4paper,11pt]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{fontspec}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{enumitem}
+\lstset{language=Python,basicstyle=\ttfamily\small,frame=single,columns=fullflexible,keepspaces=true}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.6ex}
+\pagestyle{empty}
+\begin{document}
+
+\begin{center}
+{\Large STAT101 -- Basic Statistics}\\[1ex]
+Academic year 2023-2024\\[1ex]
+{\Large Final examination}\\[1ex]
+Duration: 1 hour. Total: 20 points.\\This paper has 2 pages.
+\end{center}
+\textit{Calculator allowed. No other documents except the reference card.}
+
+\subsection*{Exercise 1 (10 pts) -- Coffee-shop sales}
+A coffee shop records the number of cups sold on six consecutive days:
+\begin{center}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Day & 1 & 2 & 3 & 4 & 5 & 6\\
+Cups sold & 120 & 135 & 150 & 128 & 142 & 165\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\medskip\textbf{Question 1.1 (2 pts).} Compute the mean number of cups sold per day.
+
+\medskip\textbf{Question 1.2 (3 pts).} Compute the sample variance and the sample standard deviation of the series.
+
+\medskip\textbf{Code 1.3 (2 pts).} The series is stored in a NumPy array \texttt{cups}. Write the two lines of code that compute its mean and its sample variance.
+
+\medskip\textbf{Code 1.4 (3 pts).} The chain stores the daily sales of all its shops in a DataFrame \texttt{df} with columns \texttt{shop}, \texttt{weekday} and \texttt{cups}. Write code that computes the mean and the standard deviation of \texttt{cups} for each shop, and prints the name of the shop with the highest mean.
+
+\newpage
+
+\subsection*{Exercise 2 (10 pts) -- Bike-share rides and temperature}
+A bike-share company records, on five days, the afternoon temperature $x$ (in $^\circ$C) and the number of rides $y$ (in hundreds):
+\begin{center}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Temperature $x$ & 8 & 12 & 16 & 20 & 24\\
+Rides $y$ & 24 & 27 & 40 & 41 & 53\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\medskip\textbf{Question 2.1 (3 pts).} Compute $\bar{x}$, $\bar{y}$, $S_{xx}$ and $S_{xy}$, then the slope $b$ and the intercept $a$ of the least-squares line.
+
+\medskip\textbf{Question 2.2 (2 pts).} Interpret the slope, then predict the number of rides on a day at 18~$^\circ$C.
+
+\medskip\textbf{Question 2.3 (2 pts).} Given $S_{yy}=550$, compute $R^2$ and say what it means.
+
+\medskip\textbf{Code 2.4 (3 pts).} The data are in the NumPy arrays \texttt{temp} and \texttt{rides}. Write code that fits the least-squares line, computes the prediction at $18~^\circ$C, and draws the scatter plot together with the fitted line, with labelled axes.
+
+\newpage
+
+\begin{center}
+{\Large STAT101 -- Basic Statistics}\\[1ex]
+Academic year 2023-2024\\[1ex]
+{\Large Final examination -- \textsc{Solution}}\\[1ex]
+Duration: 1 hour. Total: 20 points.
+\end{center}
+\textit{Calculator allowed. No other documents except the reference card.}
+
+\subsection*{Exercise 1 (10 pts) -- Coffee-shop sales}
+A coffee shop records the number of cups sold on six consecutive days:
+\begin{center}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Day & 1 & 2 & 3 & 4 & 5 & 6\\
+Cups sold & 120 & 135 & 150 & 128 & 142 & 165\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\medskip\textbf{Question 1.1 (2 pts).} Compute the mean number of cups sold per day.
+
+
+\smallskip\textbf{Solution.} $\bar{x}=\dfrac{120+135+150+128+142+165}{6}=\dfrac{840}{6}=140$ cups per day.
+
+\medskip\textbf{Question 1.2 (3 pts).} Compute the sample variance and the sample standard deviation of the series.
+
+
+\smallskip\textbf{Solution.} The deviations from $140$ are $-20,\,-5,\,10,\,-12,\,2,\,25$, with squares $400,\,25,\,100,\,144,\,4,\,625$, whose sum is $1298$.\par
+$s^2=\dfrac{1298}{5}=259.6$ cups$^2$ and $s=\sqrt{259.6}\approx 16.11$ cups.\par
+Dividing by $n=6$ instead of $n-1=5$ would give $216.3$: this is the population formula, not the sample variance.
+
+\medskip\textbf{Code 1.3 (2 pts).} The series is stored in a NumPy array \texttt{cups}. Write the two lines of code that compute its mean and its sample variance.
+
+
+\smallskip\textbf{Solution.} \begin{lstlisting}
+m = np.mean(cups)            # 140.0
+v = np.var(cups, ddof=1)     # 259.6
+\end{lstlisting}
+Without \texttt{ddof=1}, NumPy divides by $n$ and returns $216.33$.
+
+\medskip\textbf{Code 1.4 (3 pts).} The chain stores the daily sales of all its shops in a DataFrame \texttt{df} with columns \texttt{shop}, \texttt{weekday} and \texttt{cups}. Write code that computes the mean and the standard deviation of \texttt{cups} for each shop, and prints the name of the shop with the highest mean.
+
+
+\smallskip\textbf{Solution.} \begin{lstlisting}
+stats = df.groupby("shop")["cups"].agg(["mean", "std"])
+print(stats)
+print(stats["mean"].idxmax())
+\end{lstlisting}
+The \texttt{agg} call returns one row per shop; \texttt{idxmax} gives the shop name because the shops form the index.
+
+\newpage
+
+\subsection*{Exercise 2 (10 pts) -- Bike-share rides and temperature}
+A bike-share company records, on five days, the afternoon temperature $x$ (in $^\circ$C) and the number of rides $y$ (in hundreds):
+\begin{center}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Temperature $x$ & 8 & 12 & 16 & 20 & 24\\
+Rides $y$ & 24 & 27 & 40 & 41 & 53\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\medskip\textbf{Question 2.1 (3 pts).} Compute $\bar{x}$, $\bar{y}$, $S_{xx}$ and $S_{xy}$, then the slope $b$ and the intercept $a$ of the least-squares line.
+
+
+\smallskip\textbf{Solution.} $\bar{x}=16$ and $\bar{y}=185/5=37$.\par
+$S_{xx}=64+16+0+16+64=160$ and $S_{xy}=(-8)(-13)+(-4)(-10)+0\cdot 3+4\cdot 4+8\cdot 16=104+40+0+16+128=288$.\par
+$b=\dfrac{288}{160}=1.8$ and $a=37-1.8\cdot 16=8.2$.
+
+\medskip\textbf{Question 2.2 (2 pts).} Interpret the slope, then predict the number of rides on a day at 18~$^\circ$C.
+
+
+\smallskip\textbf{Solution.} Each additional degree is associated with $1.8$ more hundred rides, that is about $180$ more rides.\par
+$\hat{y}=8.2+1.8\cdot 18=40.6$ hundred, about $4060$ rides. The value $18$ lies inside the observed range $[8,24]$, so this is an interpolation.
+
+\medskip\textbf{Question 2.3 (2 pts).} Given $S_{yy}=550$, compute $R^2$ and say what it means.
+
+
+\smallskip\textbf{Solution.} $R^2=\dfrac{S_{xy}^2}{S_{xx}S_{yy}}=\dfrac{288^2}{160\cdot 550}=\dfrac{82944}{88000}\approx 0.943$.\par
+About $94\%$ of the variance of the number of rides is explained by the temperature.
+
+\medskip\textbf{Code 2.4 (3 pts).} The data are in the NumPy arrays \texttt{temp} and \texttt{rides}. Write code that fits the least-squares line, computes the prediction at $18~^\circ$C, and draws the scatter plot together with the fitted line, with labelled axes.
+
+
+\smallskip\textbf{Solution.} \begin{lstlisting}
+b, a = np.polyfit(temp, rides, 1)       # slope first: 1.8, 8.2
+pred = np.polyval([b, a], 18)           # 40.6
+
+plt.scatter(temp, rides)
+plt.plot(temp, a + b * temp)
+plt.xlabel("temperature (C)")
+plt.ylabel("rides (hundreds)")
+plt.show()
+\end{lstlisting}
+
+\newpage
+
+\begin{center}
+{\Large STAT101 -- Basic Statistics}\\[1ex]
+Academic year 2024-2025\\[1ex]
+{\Large Final examination}\\[1ex]
+Duration: 1 hour. Total: 20 points.\\This paper has 2 pages.
+\end{center}
+\textit{Calculator allowed. No other documents except the reference card.}
+
+\subsection*{Exercise 1 (10 pts) -- Oat-milk survey}
+A caf\'e asks $n=250$ randomly chosen customers whether they would choose oat milk for their coffee. Of them, $k=160$ answer yes. Let $p$ be the proportion of all customers who would choose oat milk.
+
+\medskip\textbf{Question 1.1 (2 pts).} Give the estimate $\hat{p}$ of $p$ and its standard error.
+
+\medskip\textbf{Question 1.2 (3 pts).} Give a 95\% confidence interval for $p$, after checking that the approximation is valid.
+
+\medskip\textbf{Code 1.3 (2 pts).} The answers are stored in a pandas Series \texttt{oat} of booleans (\texttt{True} for yes). Write code that computes $\hat{p}$, its standard error and the 95\% confidence interval.
+
+\medskip\textbf{Question 1.4 (3 pts).} Before a new survey, the caf\'e wants a margin of error of at most $0.03$ at the 95\% level, whatever the true $p$. How many customers must be surveyed?
+
+\newpage
+
+\subsection*{Exercise 2 (10 pts) -- Bike-share rides and rainfall}
+For the same company, on five other days, the rainfall $x$ (in mm) and the number of rides $y$ (in hundreds) are:
+\begin{center}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Rainfall $x$ & 0 & 2 & 4 & 6 & 8\\
+Rides $y$ & 50 & 41 & 40 & 33 & 26\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\medskip\textbf{Question 2.1 (3 pts).} Compute $\bar{x}$, $\bar{y}$, $S_{xx}$ and $S_{xy}$, then the slope $b$ and the intercept $a$ of the least-squares line.
+
+\medskip\textbf{Question 2.2 (2 pts).} Interpret the slope, then predict the number of rides on a day with 5~mm of rain.
+
+\medskip\textbf{Question 2.3 (2 pts).} Given $S_{yy}=326$, compute $R^2$ and say what it means.
+
+\medskip\textbf{Code 2.4 (3 pts).} The data are in the NumPy arrays \texttt{rain} and \texttt{rides}. Write code that fits the least-squares line with NumPy and computes $R^2$ from the correlation coefficient.
+
+\newpage
+
+\begin{center}
+{\Large STAT101 -- Basic Statistics}\\[1ex]
+Academic year 2024-2025\\[1ex]
+{\Large Final examination -- \textsc{Solution}}\\[1ex]
+Duration: 1 hour. Total: 20 points.
+\end{center}
+\textit{Calculator allowed. No other documents except the reference card.}
+
+\subsection*{Exercise 1 (10 pts) -- Oat-milk survey}
+A caf\'e asks $n=250$ randomly chosen customers whether they would choose oat milk for their coffee. Of them, $k=160$ answer yes. Let $p$ be the proportion of all customers who would choose oat milk.
+
+\medskip\textbf{Question 1.1 (2 pts).} Give the estimate $\hat{p}$ of $p$ and its standard error.
+
+
+\smallskip\textbf{Solution.} $\hat{p}=\dfrac{160}{250}=0.64$.\par
+$\mathrm{SE}=\sqrt{\dfrac{0.64\cdot 0.36}{250}}=\sqrt{0.0009216}\approx 0.0304$.
+
+\medskip\textbf{Question 1.2 (3 pts).} Give a 95\% confidence interval for $p$, after checking that the approximation is valid.
+
+
+\smallskip\textbf{Solution.} $n\hat{p}=160\ge 10$ and $n(1-\hat{p})=90\ge 10$, so the normal approximation is valid.\par
+Margin: $1.96\cdot 0.03036\approx 0.0595$. The interval is $0.64\pm 0.0595$, that is $[0.581,\,0.700]$.\par
+The value $1.645$ belongs to a 90\% interval and would give a too narrow interval.
+
+\medskip\textbf{Code 1.3 (2 pts).} The answers are stored in a pandas Series \texttt{oat} of booleans (\texttt{True} for yes). Write code that computes $\hat{p}$, its standard error and the 95\% confidence interval.
+
+
+\smallskip\textbf{Solution.} \begin{lstlisting}
+p_hat = oat.mean()                          # 0.64
+se = np.sqrt(p_hat * (1 - p_hat) / len(oat))
+low, high = p_hat - 1.96 * se, p_hat + 1.96 * se
+\end{lstlisting}
+The mean of a boolean Series is the proportion of \texttt{True}; \texttt{len(oat)} is $n$.
+
+\medskip\textbf{Question 1.4 (3 pts).} Before a new survey, the caf\'e wants a margin of error of at most $0.03$ at the 95\% level, whatever the true $p$. How many customers must be surveyed?
+
+
+\smallskip\textbf{Solution.} Using $p(1-p)\le 1/4$: $n\ge\Bigl(\dfrac{1.96}{2\cdot 0.03}\Bigr)^2=(32.67)^2\approx 1067.1$.\par
+Round up: $n=1068$ customers.
+
+\newpage
+
+\subsection*{Exercise 2 (10 pts) -- Bike-share rides and rainfall}
+For the same company, on five other days, the rainfall $x$ (in mm) and the number of rides $y$ (in hundreds) are:
+\begin{center}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Rainfall $x$ & 0 & 2 & 4 & 6 & 8\\
+Rides $y$ & 50 & 41 & 40 & 33 & 26\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\medskip\textbf{Question 2.1 (3 pts).} Compute $\bar{x}$, $\bar{y}$, $S_{xx}$ and $S_{xy}$, then the slope $b$ and the intercept $a$ of the least-squares line.
+
+
+\smallskip\textbf{Solution.} $\bar{x}=4$ and $\bar{y}=190/5=38$.\par
+$S_{xx}=16+4+0+4+16=40$ and $S_{xy}=(-4)(12)+(-2)(3)+0\cdot 2+2(-5)+4(-12)=-48-6+0-10-48=-112$.\par
+$b=\dfrac{-112}{40}=-2.8$ and $a=38-(-2.8)\cdot 4=49.2$.
+
+\medskip\textbf{Question 2.2 (2 pts).} Interpret the slope, then predict the number of rides on a day with 5~mm of rain.
+
+
+\smallskip\textbf{Solution.} Each additional millimetre of rain is associated with $2.8$ fewer hundred rides, that is about $280$ fewer rides.\par
+$\hat{y}=49.2-2.8\cdot 5=35.2$ hundred, about $3520$ rides. The value $5$ lies inside the observed range $[0,8]$.
+
+\medskip\textbf{Question 2.3 (2 pts).} Given $S_{yy}=326$, compute $R^2$ and say what it means.
+
+
+\smallskip\textbf{Solution.} $R^2=\dfrac{S_{xy}^2}{S_{xx}S_{yy}}=\dfrac{112^2}{40\cdot 326}=\dfrac{12544}{13040}\approx 0.962$.\par
+About $96\%$ of the variance of the number of rides is explained by the rainfall. The correlation is negative: $r=-\sqrt{R^2}\approx -0.981$.
+
+\medskip\textbf{Code 2.4 (3 pts).} The data are in the NumPy arrays \texttt{rain} and \texttt{rides}. Write code that fits the least-squares line with NumPy and computes $R^2$ from the correlation coefficient.
+
+
+\smallskip\textbf{Solution.} \begin{lstlisting}
+b, a = np.polyfit(rain, rides, 1)       # -2.8, 49.2
+r = np.corrcoef(rain, rides)[0, 1]      # -0.981
+r2 = r ** 2                             # 0.962
+\end{lstlisting}
+The coefficient $r$ carries the sign of the slope; $R^2=r^2$ does not.
+
+\newpage
+
+\input{refcard.tex}
+\end{document}

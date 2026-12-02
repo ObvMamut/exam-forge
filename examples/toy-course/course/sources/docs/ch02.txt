@@ -1,0 +1,56 @@
+Chapter 2 – Simple linear regression
+We observe pairs∑ (xi , yi ) and fit the line ŷ = a + bx that minimises the sum of squared
+vertical errors i (yi − a − bxi ) . Write
+                                  2
+
+                  ∑                        ∑                     ∑
+            Sxx =    (xi − x̄)2 , Syy =       (yi − ȳ)2 , Sxy =   (xi − x̄)(yi − ȳ).
+                   i                       i                          i
+
+
+Least-squares line.
+                                        Sxy
+                                   b=       ,        a = ȳ − b x̄.
+                                        Sxx
+The line always passes through (x̄, ȳ). The slope b is the average change of y for one more
+unit of x.
+                                                  Sxy
+Correlation and R2 . The correlation is r = √             and
+                                                  Sxx Syy
+                                                   2
+                                                 Sxy
+                                  R2 = r 2 =            ∈ [0, 1].
+                                                Sxx Syy
+
+R2 is the share of the variance of y explained by the line.
+Prediction. For a new x0 , predict ŷ0 = a + bx0 . Predicting far outside the range of the
+observed xi (extrapolation) is unreliable.
+Worked example. A taxi fare (y, in euros) against the distance (x, in km) for five rides:
+x = 1, 2, 3, 4, 5 and y = 6, 9, 13, 14, 18. We get x̄ = 3, ȳ = 12, Sxx = 10, Sxy = 29, Syy = 86.
+Hence b = 2.9, a = 3.3 and R2 = 292 /(10 · 86) ≈ 0.978. A 6 km ride is predicted to cost
+3.3 + 2.9 · 6 = 20.7 euros.
+In Python.
+import numpy as np
+import matplotlib.pyplot as plt
+
+x = np.array([1, 2, 3, 4, 5])
+y = np.array([6, 9, 13, 14, 18])
+b, a = np.polyfit(x, y, 1)       # slope first, then intercept
+y_hat = np.polyval([b, a], 6)    # prediction at x = 6
+r = np.corrcoef(x, y)[0, 1]      # correlation; R^2 = r**2
+
+plt.scatter(x, y)
+plt.plot(x, a + b * x)
+plt.xlabel("distance␣(km)"); plt.ylabel("fare␣(EUR)")
+plt.show()
+
+Key points.
+   • Slope b = Sxy /Sxx , intercept a = ȳ − bx̄.
+   • R2 close to 1 means the line explains most of the variation of y.
+Pitfall: np.polyfit returns the coeﬀicients from the highest degree down, so the slope
+comes first.
+
+
+
+
+                                                 3

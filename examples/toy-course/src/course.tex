@@ -1,0 +1,169 @@
+\documentclass[a4paper,12pt]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{fontspec}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{enumitem}
+\lstset{language=Python,basicstyle=\ttfamily\small,frame=single,columns=fullflexible,keepspaces=true}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.6ex}
+\newcommand{\Var}{\operatorname{Var}}
+\newcommand{\phat}{\hat{p}}
+\begin{document}
+
+\begin{center}
+{\LARGE STAT101 -- Basic Statistics}\\[1ex]
+{\large Course notes}\\[0.5ex]
+Three short chapters: describing a sample, simple linear regression, estimating a proportion.
+\end{center}
+
+\bigskip
+\section*{Overview and notation}
+This short course introduces three tools used throughout data analysis, each with the Python functions that implement it.
+
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Chapter & Topic & Main Python tools\\
+\midrule
+1 & Mean and variance & \texttt{np.mean}, \texttt{np.var}, \texttt{np.std}, \texttt{DataFrame.groupby}\\
+2 & Simple linear regression & \texttt{np.polyfit}, \texttt{np.polyval}, \texttt{np.corrcoef}, \texttt{plt.scatter}\\
+3 & Estimating a proportion & \texttt{Series.mean}, \texttt{np.sqrt}, \texttt{np.ceil}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Notation.} $n$ is the sample size, $x_1,\dots,x_n$ a sample, $\bar{x}$ its mean, $s^2$ its sample variance, $\hat{\ }$ (a hat) marks an estimate computed from data, and $p$ is a population proportion. Numerical results are given with three significant digits unless stated otherwise. All data sets in this course are small and invented for illustration.
+
+\clearpage
+\section*{Chapter 1 -- Mean and variance}
+
+Let $x_1,\dots,x_n$ be a sample of $n$ numbers.
+
+\textbf{Mean.} $\bar{x}=\dfrac{1}{n}\sum_{i=1}^{n}x_i$. The deviations $x_i-\bar{x}$ always sum to $0$.
+
+\textbf{Sample variance and standard deviation.}
+\[
+s^2=\frac{1}{n-1}\sum_{i=1}^{n}(x_i-\bar{x})^2,\qquad s=\sqrt{s^2}.
+\]
+We divide by $n-1$, not $n$, because $\bar{x}$ was estimated from the same data: this makes $s^2$ an unbiased estimator of the population variance. The variance is in squared units; the standard deviation $s$ is in the units of the data.
+
+\textbf{Effect of a change of scale.} If $y_i=ax_i+b$, then $\bar{y}=a\bar{x}+b$ and $s_y^2=a^2s_x^2$. Adding a constant moves the mean but does not change the spread.
+
+\textbf{Worked example.} A bakery sells $30,\,34,\,28,\,36,\,32$ loaves on five days. Then $\bar{x}=160/5=32$, the squared deviations are $4,4,16,16,0$, so $s^2=40/4=10$ and $s\approx 3.16$ loaves.
+
+\textbf{In Python.}
+\begin{lstlisting}
+import numpy as np
+import pandas as pd
+
+x = np.array([30, 34, 28, 36, 32])
+x.mean()               # np.mean(x): 32.0
+np.var(x, ddof=1)      # sample variance: 10.0
+np.std(x, ddof=1)      # sample standard deviation: 3.162...
+
+df = pd.DataFrame({"shop": ["A", "A", "B", "B"], "sold": [30, 34, 28, 36]})
+df["sold"].describe()                          # count, mean, std, quartiles
+df.groupby("shop")["sold"].agg(["mean", "std"])   # one row per shop
+\end{lstlisting}
+\textbf{Key points.}
+\begin{itemize}[nosep]
+\item The mean locates the data; $s^2$ and $s$ measure the spread.
+\item Sample variance divides by $n-1$.
+\end{itemize}
+Pitfall: \texttt{np.var} and \texttt{np.std} divide by $n$ by default; pass \texttt{ddof=1} for the sample versions. The pandas methods \texttt{.var()} and \texttt{.std()} already divide by $n-1$.
+
+\clearpage
+\section*{Chapter 2 -- Simple linear regression}
+
+We observe pairs $(x_i,y_i)$ and fit the line $\hat{y}=a+bx$ that minimises the sum of squared vertical errors $\sum_i (y_i-a-bx_i)^2$. Write
+\[
+S_{xx}=\sum_i(x_i-\bar{x})^2,\quad
+S_{yy}=\sum_i(y_i-\bar{y})^2,\quad
+S_{xy}=\sum_i(x_i-\bar{x})(y_i-\bar{y}).
+\]
+
+\textbf{Least-squares line.}
+\[
+b=\frac{S_{xy}}{S_{xx}},\qquad a=\bar{y}-b\,\bar{x}.
+\]
+The line always passes through $(\bar{x},\bar{y})$. The slope $b$ is the average change of $y$ for one more unit of $x$.
+
+\textbf{Correlation and $R^2$.} The correlation is $r=\dfrac{S_{xy}}{\sqrt{S_{xx}S_{yy}}}$ and
+\[
+R^2=r^2=\frac{S_{xy}^2}{S_{xx}S_{yy}}\in[0,1].
+\]
+$R^2$ is the share of the variance of $y$ explained by the line.
+
+\textbf{Prediction.} For a new $x_0$, predict $\hat{y}_0=a+bx_0$. Predicting far outside the range of the observed $x_i$ (extrapolation) is unreliable.
+
+\textbf{Worked example.} A taxi fare ($y$, in euros) against the distance ($x$, in km) for five rides: $x=1,2,3,4,5$ and $y=6,9,13,14,18$. We get $\bar{x}=3$, $\bar{y}=12$, $S_{xx}=10$, $S_{xy}=29$, $S_{yy}=86$. Hence $b=2.9$, $a=3.3$ and $R^2=29^2/(10\cdot 86)\approx 0.978$. A 6~km ride is predicted to cost $3.3+2.9\cdot 6=20.7$ euros.
+
+\textbf{In Python.}
+\begin{lstlisting}
+import numpy as np
+import matplotlib.pyplot as plt
+
+x = np.array([1, 2, 3, 4, 5])
+y = np.array([6, 9, 13, 14, 18])
+b, a = np.polyfit(x, y, 1)       # slope first, then intercept
+y_hat = np.polyval([b, a], 6)    # prediction at x = 6
+r = np.corrcoef(x, y)[0, 1]      # correlation; R^2 = r**2
+
+plt.scatter(x, y)
+plt.plot(x, a + b * x)
+plt.xlabel("distance (km)"); plt.ylabel("fare (EUR)")
+plt.show()
+\end{lstlisting}
+\textbf{Key points.}
+\begin{itemize}[nosep]
+\item Slope $b=S_{xy}/S_{xx}$, intercept $a=\bar{y}-b\bar{x}$.
+\item $R^2$ close to $1$ means the line explains most of the variation of $y$.
+\end{itemize}
+Pitfall: \texttt{np.polyfit} returns the coefficients from the highest degree down, so the slope comes first.
+
+\clearpage
+\section*{Chapter 3 -- Estimating a proportion}
+
+Among $n$ independent units, $k$ have a given property. The unknown population proportion is $p$, estimated by
+\[
+\phat=\frac{k}{n}.
+\]
+$\phat$ is unbiased, $E(\phat)=p$, and $\Var(\phat)=\dfrac{p(1-p)}{n}$.
+
+\textbf{Standard error.} Replacing $p$ by $\phat$ gives $\mathrm{SE}=\sqrt{\dfrac{\phat(1-\phat)}{n}}$.
+
+\textbf{Confidence interval.} When $n\phat\ge 10$ and $n(1-\phat)\ge 10$, an approximate interval is
+\[
+\phat\pm z\cdot\mathrm{SE},\qquad z=1.645\ (90\%),\quad 1.96\ (95\%),\quad 2.576\ (99\%).
+\]
+The half-width $z\cdot\mathrm{SE}$ is the margin of error. A higher confidence level gives a wider interval; a larger $n$ gives a narrower one (the width shrinks like $1/\sqrt{n}$).
+
+\textbf{Sample size.} Since $p(1-p)\le 1/4$ for every $p$, a margin of error of at most $m$ at the level with quantile $z$ is guaranteed as soon as
+\[
+n\ \ge\ \Bigl(\frac{z}{2m}\Bigr)^2 .
+\]
+Always round $n$ up to the next integer.
+
+\textbf{Worked example.} In a batch of $n=200$ parts, $k=48$ are defective: $\phat=0.24$, $\mathrm{SE}=\sqrt{0.24\cdot 0.76/200}\approx 0.0302$, and the 95\% interval is $0.24\pm 1.96\cdot 0.0302$, that is $[0.181,\,0.299]$. To get a margin of $0.02$ whatever $p$, we need $n\ge (1.96/0.04)^2=2401$ parts.
+
+\textbf{In Python.}
+\begin{lstlisting}
+import numpy as np
+import pandas as pd
+
+defect = pd.Series([True, False, False, True, False])   # one row per part
+p_hat = defect.mean()                          # proportion of True
+se = np.sqrt(p_hat * (1 - p_hat) / len(defect))
+low, high = p_hat - 1.96 * se, p_hat + 1.96 * se
+n_needed = int(np.ceil((1.96 / (2 * 0.02)) ** 2))   # 2401
+\end{lstlisting}
+
+\textbf{Key points.}
+\begin{itemize}[nosep]
+\item $\phat=k/n$, $\mathrm{SE}=\sqrt{\phat(1-\phat)/n}$, interval $\phat\pm z\,\mathrm{SE}$.
+\item Worst-case sample size: $n\ge (z/2m)^2$, rounded up.
+\end{itemize}
+
+\end{document}

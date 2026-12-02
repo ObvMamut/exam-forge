@@ -1,0 +1,64 @@
+% Reference card, handed out with every STAT101 exam.
+% Body only: it is \input at the end of annales.tex (one page).
+\newpage
+\begin{center}
+{\Large STAT101 -- Basic Statistics}\\[1ex]
+{\Large Reference card: NumPy, pandas and matplotlib}
+\end{center}
+
+\textbf{NumPy} (\texttt{import numpy as np})
+\begin{center}
+\begin{tabular}{@{}p{0.42\textwidth}p{0.52\textwidth}@{}}
+\toprule
+Function & What it does\\
+\midrule
+\texttt{np.array(list)} & build an array\\
+\texttt{np.mean(x)} & mean $\bar{x}$\\
+\texttt{np.var(x, ddof=1)} & sample variance (divides by $n-1$; the default \texttt{ddof=0} divides by $n$)\\
+\texttt{np.std(x, ddof=1)} & sample standard deviation\\
+\texttt{np.sum(x)}, \texttt{len(x)} & sum, number of values\\
+\texttt{np.sqrt(x)}, \texttt{np.ceil(x)} & square root, round up\\
+\texttt{np.polyfit(x, y, 1)} & least-squares line, returns \texttt{(slope, intercept)}\\
+\texttt{np.polyval([b, a], x0)} & evaluate $b\,x_0+a$\\
+\texttt{np.corrcoef(x, y)[0, 1]} & correlation $r$ (so $R^2=r^2$)\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{pandas} (\texttt{import pandas as pd})
+\begin{center}
+\begin{tabular}{@{}p{0.42\textwidth}p{0.52\textwidth}@{}}
+\toprule
+Function & What it does\\
+\midrule
+\texttt{df["col"]} & one column, as a Series\\
+\texttt{s.mean()}, \texttt{s.std()} & mean, sample standard deviation (divides by $n-1$)\\
+\texttt{s.describe()} & count, mean, std, min, quartiles, max\\
+\texttt{df.groupby("k")["col"]} & group the values of \texttt{col} by key \texttt{k}\\
+\texttt{.agg(["mean", "std"])} & several statistics per group, one row each\\
+\texttt{s.idxmax()} & index label of the largest value\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{matplotlib} (\texttt{import matplotlib.pyplot as plt})
+\begin{center}
+\begin{tabular}{@{}p{0.42\textwidth}p{0.52\textwidth}@{}}
+\toprule
+Function & What it does\\
+\midrule
+\texttt{plt.scatter(x, y)} & scatter plot\\
+\texttt{plt.plot(x, y)} & line through the points\\
+\texttt{plt.xlabel("...")}, \texttt{plt.ylabel("...")} & axis labels\\
+\texttt{plt.show()} & display the figure\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Formulas and values}
+\begin{itemize}[nosep]
+\item $s^2=\dfrac{1}{n-1}\sum_i (x_i-\bar{x})^2$
+\item $b=\dfrac{S_{xy}}{S_{xx}}$, \quad $a=\bar{y}-b\bar{x}$, \quad $R^2=\dfrac{S_{xy}^2}{S_{xx}S_{yy}}$
+\item $\mathrm{SE}=\sqrt{\hat{p}(1-\hat{p})/n}$, \quad interval $\hat{p}\pm z\,\mathrm{SE}$, \quad $n\ge (z/2m)^2$
+\item $z=1.645$ (90\%), \quad $1.96$ (95\%), \quad $2.576$ (99\%)
+\end{itemize}
