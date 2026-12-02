@@ -277,11 +277,13 @@ Where each part prints (both PDFs unless stated):
   - A table from data: `<% for r in v.rows %><< r.name | tex >> & << r.x | num(1) >> \\ <% endfor %>`
     with `rows` a list of dicts (`df.iloc[...].to_dict("records")`).
   - An undefined name is an error.
-- **Decimals typed by hand**: `forge verify` warns about every `d.d` or `d,d` in a prompt
-  or solution outside `<< >>` and `<# #>` (`<% %>` included). Treat a warning as an error.
-  The one exception is a constant the statement itself sets (a 95 % level, a 0.5
-  threshold, a quantile 1.96); even then, prefer returning it from `build()` and printing
-  it, so the text and the checks share one value. Write integer lists with a space after
+- **Numbers typed by hand**: `forge verify` warns about every `d.d` or `d,d` in a prompt
+  or solution outside `<< >>` and `<# #>` (`<% %>` included), and about every integer of
+  two digits or more outside templates, indices and TeX dimensions (`selfcheck:` warnings,
+  also printed by `forge exam selfcheck`). Treat a warning as an error. The one exception
+  is a constant the statement itself sets (a 95 % level, a 0.5 threshold, a quantile
+  1.96, a year); even then, prefer returning it from `build()` and printing it, so the
+  text and the checks share one value. Write integer lists with a space after
   each comma (`\{1, 2, 3\}`): `1,2` reads as a decimal.
 - **Decimals shown**: as many as the real corrections show (2 or 3 significant digits).
   `num` rounds the binary value half-to-even (7.25 prints as 7.2 with `num(1)`): print one

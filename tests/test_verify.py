@@ -83,6 +83,13 @@ def test_selfcheck_problems_are_verify_errors(exam, course):
     assert "error: selfcheck: Question 1.1: printed v.z" in (exam / "verify.log").read_text(encoding="utf-8")
 
 
+def test_selfcheck_warnings_are_verify_warnings(exam, course):
+    edit_spec(exam, lambda spec: body(spec, 0, 1).update(prompt="Sur les 40 trajets, calculer la moyenne."))
+    report = verify_exam(exam, course)
+    assert report.ok
+    assert report.warnings == ["selfcheck: Question 1.1: integer 40 not templated"]
+
+
 def test_wrong_numeric_answer_fails(exam, course):
     def change(spec):
         check = body(spec, 0, 1)["checks"][0]

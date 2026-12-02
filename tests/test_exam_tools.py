@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from forge.cli import main
-from forge.exam.selfcheck import selfcheck
+from forge.exam.selfcheck import selfcheck, selfcheck_warnings
 
 ROOT = Path(__file__).parent.parent
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -90,7 +90,7 @@ def test_selfcheck_flags_rule_gaps(exam):
     edit_spec(exam, plant_gaps)
     out = selfcheck(exam)
     assert "Exercise 1 intro: << v.n >> has no | num(d), | int or | tex filter" in out
-    assert "Question 2.1: prints v.ic_bas, v.ic_haut but numeric is not true" in out
+    assert "Question 2.1: prints v.ic_bas, v.ic_haut, v.niveau, v.seuil but numeric is not true" in out
     assert "Question 2.1: printed v.ic_bas, v.ic_haut not covered by its checks" in out
     assert "Code 1.2: no hand-made edge case (a check calling the code on literal inputs only)" in out
     assert "Question 2.1: no trap" in out
@@ -172,6 +172,25 @@ def test_selfcheck_allows_format_arguments_and_arithmetic_on_values(exam):
 
     edit_spec(exam, change)
     assert not [p for p in selfcheck(exam) if "types the number" in p]
+
+
+def test_selfcheck_warns_about_integers_typed_by_hand(exam, capsys):
+    """Integers typed into a prompt or solution are listed for confirmation, not refused."""
+    def change(spec):
+        q = item(spec, 0, 1)
+        q["prompt"] += (
+            " Sur 40 trajets, 12 durent plus de << v.moyenne | num(0) >> min"
+            " ($x_{12}$, \\vspace{12pt}, \\texttt{fig12}, 21.63, 1,96, 3 fois)."
+        )
+        q["solution"] += " Soit 37 retards sur 200<# 99 #><% if 77 %><% endif %>."
+
+    edit_spec(exam, change)
+    assert selfcheck(exam) == []
+    expected = [f"Question 1.1: integer {n} not templated" for n in ("40", "12", "37", "200")]
+    assert selfcheck_warnings(exam) == expected
+    assert main(["exam", "selfcheck", str(exam)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out == [f"warning: {w}" for w in expected] + ["selfcheck OK (4 warnings)"]
 
 
 def test_selfcheck_expect_must_not_use_the_code(exam):

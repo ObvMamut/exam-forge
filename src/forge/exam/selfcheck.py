@@ -26,6 +26,11 @@ It reads ``spec.yaml`` and ``exam.py`` and runs nothing; it reports:
 - a Code item defining a function without a check on the exam data and a check on
   hand-made literal inputs, or defining no function with fewer than two checks;
 - a gradable item without a ``trap``.
+
+It also *warns*, without failing, about multi-digit integers typed into a prompt or a
+solution (outside ``<< >>``, ``<% %>``, ``<# #>``, sub- and superscripts and TeX
+dimensions): a count or a sample size must come from ``build()``, a constant the
+statement itself sets may stay.
 """
 
 from __future__ import annotations
@@ -50,6 +55,11 @@ _V_NAME = re.compile(r"\bv\.([A-Za-z_]\w*)")
 _SEED_LINE = re.compile(r"^SEED\s*=\s*(-?\d+)\s*(#.*)?$", re.MULTILINE)
 _NP_RANDOM = re.compile(r"np\.random\.(\w+)\s*\(([^)]*)\)")
 _PY_RANDOM = re.compile(r"^\s*(import\s+random\b|from\s+random\s+import\b)")
+_SKIPPED = re.compile(r"<<.*?>>|<%.*?%>|<#.*?#>", re.DOTALL)
+_SCRIPT = re.compile(r"[_^](?:\{[^{}]*\}|\d+)")  # x_{12}, 10^3: indices and exponents
+_TEX_DIMENSION = re.compile(r"\d+(?:[.,]\d+)?\s*(?:pt|cm|mm|em|ex|in|bp|pc|dd|cc|sp|mu)\b")
+_TEX_REF = re.compile(r"\\(?:label|ref|eqref|pageref|cite)\{[^{}]*\}")
+_INTEGER = re.compile(r"(?<![\w.,])\d{2,}(?!\w|[.,]\d)")  # not part of a name or a decimal
 _VARYING_MODULES = {"time": "the time module (the clock)", "uuid": "the uuid module", "secrets": "the secrets module"}
 _CLOCK_CALLS = frozenset({"now", "today", "utcnow"})
 # Calls whose result keeps the iteration order of their argument.
@@ -136,6 +146,23 @@ def _typed_problems(where: str, text: str | None) -> list[str]:
         f"{where}: << {expr} >> types the number {lit}: return it from build() and print it from v"
         for expr, lit in typed_numbers(text)
     ]
+
+
+def typed_integers(text: str | None) -> list[str]:
+    """Multi-digit integers typed into ``text``, outside templates and LaTeX commands."""
+    plain = _SKIPPED.sub(" ", text or "")
+    for pattern in (_TEX_REF, _SCRIPT, _TEX_DIMENSION):
+        plain = pattern.sub(" ", plain)
+    return list(dict.fromkeys(_INTEGER.findall(plain)))
+
+
+def integer_warnings(spec: ExamSpec) -> list[str]:
+    """One warning per integer typed into a prompt or solution, per item."""
+    warnings = []
+    for n, it in item_numbers(spec):
+        found = list(dict.fromkeys(lit for text in (it.prompt, it.solution) for lit in typed_integers(text)))
+        warnings += [f"{it.kind.capitalize()} {n}: integer {lit} not templated" for lit in found]
+    return warnings
 
 
 def _v_key(node: ast.AST) -> str | None:
@@ -415,3 +442,14 @@ def selfcheck(exam_dir: Path) -> list[str]:
     except (OSError, ValueError, yaml.YAMLError) as exc:  # the spec must load before the rest
         return [f"spec.yaml: {exc}"]
     return check_exam_py(exam_dir, spec.seed) + check_spec(spec)
+
+
+def selfcheck_warnings(exam_dir: Path) -> list[str]:
+    """What selfcheck lists for confirmation without failing (see ``integer_warnings``)."""
+    import yaml
+
+    try:
+        spec = load_spec(Path(exam_dir) / "spec.yaml")
+    except (OSError, ValueError, yaml.YAMLError):
+        return []  # selfcheck reports it
+    return integer_warnings(spec)

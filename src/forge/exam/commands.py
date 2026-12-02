@@ -23,15 +23,18 @@ def _cmd_stats(args: argparse.Namespace) -> int:
 
 
 def _cmd_selfcheck(args: argparse.Namespace) -> int:
-    from forge.exam.selfcheck import selfcheck
+    from forge.exam.selfcheck import selfcheck, selfcheck_warnings
 
     problems = selfcheck(Path(args.exam_dir))
+    warnings = selfcheck_warnings(Path(args.exam_dir))
     for p in problems:
         print(p)
+    for w in warnings:
+        print(f"warning: {w}")
     if problems:
         print(f"selfcheck: {len(problems)} problem{'s' if len(problems) != 1 else ''}")
         return 1
-    print("selfcheck OK")
+    print("selfcheck OK" + (f" ({len(warnings)} warning{'s' if len(warnings) != 1 else ''})" if warnings else ""))
     return 0
 
 

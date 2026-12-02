@@ -77,15 +77,18 @@ exercises:
         pattern: confidence-interval
         numeric: true
         prompt: >-
-          Donner un intervalle de confiance à 95 \% pour la durée moyenne. Peut-on
-          affirmer que la durée moyenne dépasse 20 minutes ?
+          Donner un intervalle de confiance à << v.niveau | int >> \% pour la durée
+          moyenne. Peut-on affirmer que la durée moyenne dépasse << v.seuil | int >>
+          minutes ?
         solution: >-
           $I = [<< v.ic_bas | num(2) >> \,;\, << v.ic_haut | num(2) >>]$. La valeur
-          20 n'appartient pas à $I$ et lui est inférieure : au niveau 95 \%, la
-          durée moyenne dépasse 20 minutes.
+          << v.seuil | int >> n'appartient pas à $I$ et lui est inférieure : au niveau
+          << v.niveau | int >> \%, la durée moyenne dépasse << v.seuil | int >> minutes.
         checks:
-          - expr: duree.mean() - z * duree.std(ddof=1) / np.sqrt(n) > 20
+          - expr: duree.mean() - z * duree.std(ddof=1) / np.sqrt(n) > seuil
             expect: "True"
+          - expr: "[niveau, seuil]"
+            expect: "[95, 20]"
           - expr: ic_bas
             expect: np.mean(duree) - z * np.std(duree, ddof=1) / len(duree) ** 0.5
           - expr: ic_haut

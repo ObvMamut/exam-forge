@@ -36,6 +36,8 @@ def build(out: Path) -> dict[str, object]:
         "moyenne": moyenne,
         "ecart_type": ecart_type,
         "z": z,
+        "niveau": 95,  # constants the statement sets, printed from v
+        "seuil": 20,
         "ic_bas": moyenne - marge,
         "ic_haut": moyenne + marge,
     }

@@ -122,6 +122,7 @@ def verify_exam(exam_dir: Path, course: Course) -> VerifyReport:
         errors += _check_points(spec, course)
         errors += _check_patterns(spec, course)
         warnings += _decimal_warnings(spec)
+        warnings += _selfcheck_warnings(spec)
         if v is not None:
             # First: an expect or a check's code could save a stale figure over itself.
             errors += _check_figures(exam_dir, spec, stamps)
@@ -398,6 +399,12 @@ def _selfcheck(exam_dir: Path, spec: ExamSpec) -> list[str]:
     from forge.exam.selfcheck import check_exam_py, check_spec
 
     return [f"selfcheck: {p}" for p in check_exam_py(exam_dir, spec.seed) + check_spec(spec)]
+
+
+def _selfcheck_warnings(spec: ExamSpec) -> list[str]:
+    from forge.exam.selfcheck import integer_warnings
+
+    return [f"selfcheck: {w}" for w in integer_warnings(spec)]
 
 
 def _check_points(spec: ExamSpec, course: Course) -> list[str]:
