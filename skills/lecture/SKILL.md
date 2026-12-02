@@ -206,23 +206,27 @@ merged over the widget's `defaults` (in `<name>.js`); keys listed as `required` 
 `<name>.json` must be given. Read `<name>.js` (`defaults`, `validate`, `mount`) before
 using a widget you have not used yet.
 
-| widget | required | main optional params | → presses | Space | label params |
+Every widget's own text (buttons, legends, readouts) follows the lecture's `lang`:
+English or French; any other language shows English. The word params replace some of
+those words, and the axis titles, in any language.
+
+| widget | required | main optional params | → presses | Space | word params |
 |---|---|---|---|---|---|
-| `histogram` | `data` | `bins` (1-100), `xLabel`, `yLabel` | none | regrow bars | built-in French |
-| `boxplot` | `groups` `[{label, values}]` (label ≤ 10 characters, longer is clipped) | `xLabel`, `captions` (exactly 5) | 4 stages: points, median, box, whiskers, outliers | play stages | built-in French |
-| `discrete-law` | `values` (distinct), `probs` (sum 1 ± 1e-6) | `xLabel`, `editable` | 2: E, then V | play | built-in French |
-| `contingency-simpson` | `strata` (≥ 2) `[{label, a: {success, total}, b: {…}}]` | `labels {a, b}`, `yLabel` | 2: per stratum, pooled | play | built-in French |
-| `scatter-regression` | `points` `[[x, y]…]` | `xLabel`, `yLabel`, `showResiduals` | none | animated refit (points are draggable) | built-in French |
-| `kmeans-stepper` | `k` (2-5) | `points` `[[x, y]…]` or `n` (≤ 500) + `seed`; `seed` also draws the k initial centres among the points; `steps` | `steps` presses, each one assignment **or** one update | run to convergence | `labels {step, play, pause, reset, iter, cluster}`; phase words (assign, update, converged) stay English |
+| `histogram` | `data` | `bins` (1-100), `xLabel`, `yLabel` | none | regrow bars | `xLabel`, `yLabel` |
+| `boxplot` | `groups` `[{label, values}]` (label ≤ 10 characters, longer is clipped) | `xLabel`, `captions` (exactly 5) | 4 stages: points, median, box, whiskers, outliers | play stages | `xLabel` |
+| `discrete-law` | `values` (distinct), `probs` (sum 1 ± 1e-6) | `xLabel`, `editable` | 2: E, then V | play | `xLabel` |
+| `contingency-simpson` | `strata` (≥ 2) `[{label, a: {success, total}, b: {…}}]` | `labels {a, b}`, `yLabel` | 2: per stratum, pooled | play | `labels {a, b}`, `yLabel` |
+| `scatter-regression` | `points` `[[x, y]…]` | `xLabel`, `yLabel`, `showResiduals` | none | animated refit (points are draggable) | `xLabel`, `yLabel` |
+| `kmeans-stepper` | `k` (2-5) | `points` `[[x, y]…]` or `n` (≤ 500) + `seed`; `seed` also draws the k initial centres among the points; `steps` | `steps` presses, each one assignment **or** one update | run to convergence | `labels {step, play, pause, reset, iter, cluster}` |
 | `dichotomy` | `f`, `a`, `b` (f(a)·f(b) < 0) | `steps` (1-30) | one halving each | play | `labels {step, play, pause, reset, width}` |
 | `newton-stepper` | `f`, `x0` | `mode` `"root"`/`"min"`, `df`, `d2f`, `steps` (1-20), `xmin`/`xmax` | one iteration each | play | `labels {step, play, pause, reset, model}` |
 | `gradient-descent` | `f` (in x, or x and y), `x0` (number or `[x, y]`) | `gamma`, `gammaMax`, `steps` (1-100), `df`, `xmin`…`ymax` | one iteration each | play; γ slider | `labels {step, play, pause, reset, gamma, diverges, levels, path}` |
 | `pdf-cdf-quantile` | `dist` `normal`/`exponential`/`uniform` | `mu`, `sigma`, `lambda`, `a`, `b`, `p` (0-1) | none | sweep p | `labels {play, pause, dist, p, normal, exponential, uniform}` |
-| `likelihood-curve` | `family` `bernoulli`/`poisson`/`normal` | `n`, `nMax` (≤ 2000), `theta`, `seed`, `yDrop` | none | grow n | none (English) |
-| `monte-carlo` | `fn` `quarter-circle`/`square`/`sine`/`exp` | `n`, `nMax`, `seed`, `estimator` `hit`/`mean` | none | throw darts | none (English) |
-| `logistic-threshold` | `a`, `b` (sliders: a ∈ [−20, 20], b ∈ [−4, 4]) | `threshold`, `n`, `seed`, `trueA`, `trueB`, `xMin`, `xMax` (data simulated from trueA, trueB) | none | slide (a, b) to the maximum-likelihood fit of the simulated data | none (English) |
-| `confusion-matrix` | `tp`, `fp`, `fn`, `tn` | `labels [positive, negative]`, `rowTitle` (true class, rows), `colTitle` (prediction, columns), `seed` | none | replay the tally | `labels`, `rowTitle`, `colTitle`; cell tags (TP, FN…) and readout stay English |
-| `cross-validation` | `n` (6-200), `p` (0-1) | `mode` `holdout`/`kfold`, `reps`, `folds`, `k` (k-NN neighbours, 1-15), `seed` | none | play the splits | none (English) |
+| `likelihood-curve` | `family` `bernoulli`/`poisson`/`normal` | `n`, `nMax` (≤ 2000), `theta`, `seed`, `yDrop` | none | grow n | none |
+| `monte-carlo` | `fn` `quarter-circle`/`square`/`sine`/`exp` | `n`, `nMax`, `seed`, `estimator` `hit`/`mean` | none | throw darts | none |
+| `logistic-threshold` | `a`, `b` (sliders: a ∈ [−20, 20], b ∈ [−4, 4]) | `threshold`, `n`, `seed`, `trueA`, `trueB`, `xMin`, `xMax` (data simulated from trueA, trueB) | none | slide (a, b) to the maximum-likelihood fit of the simulated data | none |
+| `confusion-matrix` | `tp`, `fp`, `fn`, `tn` | `labels [positive, negative]`, `rowTitle` (true class, rows), `colTitle` (prediction, columns), `seed` | none | replay the tally | `labels`, `rowTitle`, `colTitle` |
+| `cross-validation` | `n` (6-200), `p` (0-1) | `mode` `holdout`/`kfold`, `reps`, `folds`, `k` (k-NN neighbours, 1-15), `seed` | none | play the splits | none |
 
 Expressions (`f`, `df`, `d2f`) are strings in `x` (and `y`): `+ - * / ^`, parentheses,
 `sin cos tan exp log ln sqrt abs …`, constants `pi`, `e`. No implicit product: `2*x`.
@@ -245,8 +249,9 @@ How to use them well:
   the lecture moves on (`steps` presses for the steppers). Keep `steps` to what the
   lesson needs, e.g. the exact number of half-iterations to convergence; say in the
   caption what each press does.
-- **English widget text:** where a widget has no label param, the caption translates
-  each English word the student must read (legend, readout, phase).
+- **A lecture in neither English nor French:** the widgets show English. Pass the word
+  params in the course language where the widget has them; the caption translates the
+  remaining English words the student must read (legend, readout, phase).
 - One widget per idea. Two viz steps in a row (same data, two parameter values) teach a
   contrast well: two initialisations, raw vs standardised data, a small vs a large k.
 
