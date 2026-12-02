@@ -1,0 +1,1 @@
+{"required": ["values", "probs"], "description": "Discrete probability law as bars, with the expectation E (balance point) and the variance V (spread) revealed in 2 steps."}

@@ -1,0 +1,1 @@
+{"required": ["data"], "description": "Histogram with a bin-count slider, bars that grow in, frequency/density toggle and a hover readout."}

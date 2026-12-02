@@ -1,0 +1,1 @@
+{"required": ["strata"], "description": "Simpson's paradox on 2x2xK contingency data: rates per stratum, then the pooled rates reverse the winner (revealed in 2 steps)."}
