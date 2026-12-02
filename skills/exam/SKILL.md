@@ -493,7 +493,9 @@ Tell the user:
 
 `<skill-dir>/example/` (`<skill-dir>` is this skill's base directory) holds a worked
 example: `exam.py` and `spec.yaml`, one 7-point exercise of a fictional French course
-whose pack is in `course/`. Read both files before writing your own. They show:
+whose pack is in `course/`. Read both files before writing your own, with the Read tool
+(Glob lists the folder): no `ls`, `cat` or chained shell commands, which a headless run
+does not allow. They show:
 
 - givens printed as exact integers, and a solution whose every step gives the next
   printed value from the printed ones (the variance from the integer sums, then s from
