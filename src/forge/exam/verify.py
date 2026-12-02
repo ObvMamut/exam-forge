@@ -7,9 +7,10 @@ under ``out/"figures"`` and returns the values ``v`` used by the spec.
 
 Everything runs in this process: ``exam.py`` is imported under a unique module
 name, and every exec and eval runs under a SIGALRM time limit, so
-``verify_exam`` must be called from the main thread. Expected values are
-computed and frozen before any reference code runs (see ``_expected_values``),
-and texts are rendered last, on a copy.
+``verify_exam`` must be called from the main thread. Figures are checked right
+after ``build()``. Expected values are computed and frozen before any reference
+code runs (see ``_expected_values``); each check's result is frozen the same
+way before it is compared. Texts are rendered last, on a copy.
 """
 
 from __future__ import annotations
@@ -83,6 +84,9 @@ class _Timeout(BaseException):
 def verify_exam(exam_dir: Path, course: Course) -> VerifyReport:
     """Build the exam's data, run every check and cross-check the spec.
 
+    Order after ``build()``: the figures (mtimes only, before any expect or
+    check code could save over them), the expected values, the checks, then the
+    texts, on a copy. ``_run_checks`` states what that order leaves open.
     Always writes ``exam_dir/verify.log``; ``ok`` is false if there is any error.
     """
     exam_dir = Path(exam_dir).resolve()
@@ -108,6 +112,8 @@ def verify_exam(exam_dir: Path, course: Course) -> VerifyReport:
         errors += _check_patterns(spec, course)
         warnings += _decimal_warnings(spec)
         if v is not None:
+            # First: an expect or a check's code could save a stale figure over itself.
+            errors += _check_figures(exam_dir, spec, stamps)
             libs = _libs()
             try:
                 copy.deepcopy(v)
@@ -123,7 +129,6 @@ def verify_exam(exam_dir: Path, course: Course) -> VerifyReport:
                 errors += _run_checks(spec, v, libs, expected)
             # Last, and on a copy: Jinja is not sandboxed (``<< v.x.sort() or '' >>``).
             errors += _check_texts(spec, _copy_or_self(v))
-            errors += _check_figures(exam_dir, spec, stamps)
 
     report = VerifyReport(ok=not errors, errors=errors, warnings=warnings, values=values)
     write_log(exam_dir, report)
@@ -433,10 +438,15 @@ def _expected_values(
     return expected
 
 
+def _freeze(value: Any) -> Any:
+    """An independent copy by pickle round trip; only importable types survive it."""
+    return pickle.loads(pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL))
+
+
 def _snapshot_value(value: Any, label: str, k: int) -> tuple[Any, str | None]:
     """An independent copy of an expected value (pickle round trip), or the error."""
     try:
-        return pickle.loads(pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL)), None
+        return _freeze(value), None
     except Exception as exc:  # reported: a value we cannot freeze cannot be trusted
         return None, (
             f"{label}: expected value of check {k} is not picklable "
@@ -454,16 +464,28 @@ def _run_checks(
 
     The expected values were computed and snapshotted beforehand, so nothing
     run here can reach them. Each check gets a fresh deep copy of ``v`` and a
-    private builtins dict, and the code is re-run into it. Changes to the
+    private builtins dict, and the code is re-run into it. Each result goes
+    through the same pickle round trip as the expected values (under the
+    check's time limit, since pickling runs the result's own ``__reduce__``):
+    an instance of a class defined by the code under test, whose ``__eq__``
+    could accept anything, cannot be pickled and is an error. Changes to the
     public top-level attributes of the watched modules (``_watched``) are
     undone before comparing, and reported as errors.
 
-    Limits, which can only cause false failures or concern later items:
-    a deep copy shares closure state, ``lru_cache`` results and the objects
-    inside pandas object columns, so code that mutates those changes what later
-    checks' and items' ``code``/``expr`` see. Monkeypatching anything else
-    (``np.random.normal = ...``, a submodule, any unwatched module) is not
-    defended against: it persists in this process.
+    Limits:
+
+    - A deep copy shares closure state, ``lru_cache`` results and the objects
+      inside pandas object columns, so code that mutates those changes what
+      later checks' and items' ``code``/``expr`` see (a false failure), and
+      what the texts, rendered after the checks, see: a template error such as
+      ``<< v.notes()[3] >>`` goes unreported once a check appended to that
+      closure's list. Rendering the texts first would be worse: a template
+      could then change what the checks see and make a wrong answer pass.
+    - Monkeypatching anything else (``np.random.normal = ...``, a submodule,
+      any unwatched module) is not defended against: it persists in this
+      process. Nor is a result of an importable type whose ``__eq__`` accepts
+      anything (``unittest.mock.ANY``), returned as is or rebuilt by a
+      crafted ``__reduce__``.
     """
     modules = _watched(libs)
     errors: list[str] = []
@@ -479,6 +501,8 @@ def _run_checks(
                     _, code_err = _run(item.code, "exec", ns, timeout, label, "code")
                 if code_err is None:
                     got, err = _run(check.expr, "eval", ns, check.timeout, label, f"check {k} `{check.expr}`")
+                if code_err is None and err is None:  # watched: pickling runs exam code
+                    got, err = _frozen_result(got, check.timeout, label, k)
             finally:
                 libs["plt"].close("all")
                 patched += [n for n in _undo_patches(modules, before) if n not in patched]
@@ -494,6 +518,20 @@ def _run_checks(
         if patched:
             errors.append(f"{label}: changed {', '.join(patched)} ({_PATCHED})")
     return errors
+
+
+def _frozen_result(value: Any, timeout: float, label: str, k: int) -> tuple[Any, str | None]:
+    """A check's result after the pickle round trip, under a time limit, or the error."""
+    try:
+        with _time_limit(timeout) as limit:
+            return _freeze(value), None
+    except _Timeout:
+        return None, f"{label}: check {k} result timeout after {limit}s (while pickling it)"
+    except (Exception, SystemExit) as exc:  # reported: a false FAIL, never a false PASS
+        return None, (
+            f"{label}: check {k} returned an unpicklable value "
+            f"({type(exc).__name__}: {exc}); return plain data"
+        )
 
 
 def _compare(got: Any, want: Any, check: Check, label: str) -> str | None:

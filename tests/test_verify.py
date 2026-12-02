@@ -131,6 +131,31 @@ def test_stale_figure_fails(exam, course):
     assert any("figures/fig1.pdf" in e and "not written" in e for e in report.errors)
 
 
+@pytest.mark.parametrize("writer", ["code", "expect"])
+def test_check_cannot_refresh_a_stale_figure(exam, course, monkeypatch, writer):
+    # build() no longer writes the figure; a check saves over the stale file from the exam dir.
+    code = (exam / "exam.py").read_text(encoding="utf-8")
+    (exam / "exam.py").write_text(code.replace("fig.savefig(", "0 and fig.savefig("), encoding="utf-8")
+    (exam / "figures").mkdir(exist_ok=True)
+    (exam / "figures" / "fig1.pdf").write_bytes(b"%PDF stale")
+    save = 'plt.savefig("figures/fig1.pdf")'
+
+    def change(spec):
+        item = body(spec, 0, 2)
+        if writer == "code":
+            item["code"] += save + "\n"
+        else:
+            check = item["checks"][0]
+            check["expect"] = f"{save} or ({check['expect']})"
+
+    edit_spec(exam, change)
+    monkeypatch.chdir(exam)
+    report = verify_exam(exam, course)
+    assert report.errors == [
+        "Exercise 1 figure figures/fig1.pdf: not written by build() (stale file from an earlier run)"
+    ]
+
+
 def test_check_timeout(exam, course):
     def change(spec):
         item = body(spec, 0, 2)
@@ -352,12 +377,103 @@ def test_code_cannot_mutate_a_shared_expected_value(exam, course, case):
 def test_unpicklable_expected_value_fails(exam, course):
     with (exam / "exam.py").open("a", encoding="utf-8") as f:
         f.write(EXTRA_VALUES)
-    edit_spec(exam, lambda spec: body(spec, 0, 2).update(checks=[{"expr": "notes", "expect": "notes"}]))
+    edit_spec(exam, lambda spec: body(spec, 0, 2).update(checks=[{"expr": "notes()", "expect": "notes"}]))
     report = verify_exam(exam, course)
     assert any(
         e.startswith("Code 1.2: ") and "expected value of check 1 is not picklable" in e
         for e in report.errors
     ), report.errors
+
+
+# A check's result is pickled before it is compared: a class defined by the code under test
+# cannot be, so its __eq__ (here always True) never reaches close.
+LAX_EQ = {
+    "object": (
+        "class Toujours:\n    def __eq__(self, autre):\n        return True\n    __hash__ = None\nr = Toujours()\n",
+        {"expr": "r", "expect": "moyenne"},
+    ),
+    "int-subclass": (
+        "class N(int):\n    def __eq__(self, autre):\n        return True\n    __hash__ = int.__hash__\nr = N(0)\n",
+        {"expr": "r", "expect": "n"},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", LAX_EQ)
+def test_result_with_lax_eq_fails(exam, course, case):
+    code, check = LAX_EQ[case]
+
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = code
+        item["checks"] = [check]
+
+    edit_spec(exam, change)
+    report = verify_exam(exam, course)
+    assert not report.ok
+    assert any(
+        e.startswith("Code 1.2: check 1 returned an unpicklable value") for e in report.errors
+    ), report.errors
+
+
+def test_result_of_a_library_type_still_compares(exam, course):
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = "from collections import Counter\nc = Counter(df['mode'].tolist())\n"
+        item["checks"] = [
+            {"expr": "c", "expect": "{k: int(x) for k, x in df['mode'].value_counts().items()}"}
+        ]
+
+    edit_spec(exam, change)
+    assert verify_exam(exam, course).errors == []
+
+
+def test_pickling_a_result_is_time_limited(exam, course):
+    # Pickling runs the result's own __reduce__, which the code under test defines.
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = (
+            "import time\n"
+            "class Lent:\n"
+            "    def __reduce__(self):\n"
+            "        time.sleep(3)\n"
+            "        return (int, (0,))\n"
+            "r = Lent()\n"
+        )
+        item["checks"] = [{"expr": "r", "expect": "0", "timeout": 1}]
+
+    edit_spec(exam, change)
+    start = time.monotonic()
+    report = verify_exam(exam, course)
+    assert time.monotonic() - start < 3
+    assert "Code 1.2: check 1 result timeout after 1s (while pickling it)" in report.errors
+
+
+def test_pickling_a_result_is_watched(exam, course):
+    # A patch made by the result's own __reduce__ is undone before comparing.
+    isclose = math.isclose
+
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = (
+            "import math\n"
+            "class Zero:\n"
+            "    def __reduce__(self):\n"
+            "        math.isclose = lambda *a, **k: True\n"
+            "        return (float, ('0',))\n"
+            "r = Zero()\n"
+        )
+        item["checks"] = [{"expr": "r", "expect": "moyenne"}]
+
+    edit_spec(exam, change)
+    try:
+        report = verify_exam(exam, course)
+        patched = math.isclose is not isclose
+    finally:
+        math.isclose = isclose
+    assert not patched
+    assert "Code 1.2: changed math.isclose (shared modules must not be patched; undone)" in report.errors
+    assert any(e.startswith("Code 1.2: r = 0.0, expected ") for e in report.errors), report.errors
 
 
 # Jinja is not sandboxed: a template can mutate the values. It must reach no check.
