@@ -85,3 +85,23 @@ def test_cli_run_without_claude_fails(monkeypatch, tmp_path, capsys):
 
     assert main(["run", "exam", "final"]) == 127
     assert "claude" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("skill", ["ingest", "lecture", "video", "exma"])
+def test_cli_run_accepts_only_exam(calls, capsys, skill):
+    """The headless allow-list fits the exam skill only: the others' checks would not run."""
+    with pytest.raises(SystemExit) as exc:
+        main(["run", skill, "2"])
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "forge run takes only exam" in err
+    assert "run ingest, lecture and video inside Claude Code" in err
+    assert calls == []
+
+
+def test_cli_run_help_names_only_exam(capsys):
+    with pytest.raises(SystemExit):
+        main(["run", "--help"])
+    out = " ".join(capsys.readouterr().out.split())
+    assert "{exam}" in out
+    assert "run ingest, lecture and video inside Claude Code" in out

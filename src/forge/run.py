@@ -1,7 +1,10 @@
-"""``forge run``: run an exam-forge skill headless, with ``claude -p``.
+"""``forge run``: run the exam skill headless, with ``claude -p``.
 
 ``forge run exam final -d 3`` runs ``/exam-forge:exam final -d 3`` in the
 current directory (the course workspace) and returns claude's exit code.
+Only ``exam`` is accepted: the allow-list below has what the exam skill needs,
+and the ingest, lecture and video skills run checks (python3, node, ffmpeg) that
+it would block, so they run inside Claude Code.
 
 The child is meant to run on the Claude subscription login: its environment
 loses every ``ANTHROPIC_*`` variable (API keys, auth tokens, gateway URLs), every
@@ -21,6 +24,8 @@ from collections.abc import Mapping
 from pathlib import Path
 
 PLUGIN = "exam-forge"
+SKILLS = ("exam",)  # the skills whose every command ALLOWED_TOOLS permits
+_ELSEWHERE = "run ingest, lecture and video inside Claude Code (/exam-forge:<skill>)"
 # Rule syntax as documented by ``claude --help`` (2.1.334): ``"Bash(git *)"``; a
 # ``*`` matches any text and may sit anywhere in the rule.
 # pdftoppm rasterises the PDFs for the exam skill's layout check; Glob and Grep are
@@ -62,6 +67,12 @@ def run_skill(skill: str, args: list[str], cwd: Path) -> int:
     return subprocess.call(claude_command(skill, args), cwd=cwd, env=child_env())
 
 
+def _skill(name: str) -> str:
+    if name not in SKILLS:
+        raise argparse.ArgumentTypeError(f"forge run takes only exam, not {name!r}: {_ELSEWHERE}")
+    return name
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     try:
         return run_skill(args.skill, args.args, Path.cwd())
@@ -73,8 +84,9 @@ def _cmd_run(args: argparse.Namespace) -> int:
 def register(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser(
         "run",
-        help="run an exam-forge skill headless with claude -p (e.g. forge run exam final -d 3)",
+        help="run the exam skill headless with claude -p (e.g. forge run exam final -d 3)",
+        description=f"Run the exam skill headless with claude -p; {_ELSEWHERE}.",
     )
-    p.add_argument("skill", help="skill name, e.g. exam, ingest, lecture")
+    p.add_argument("skill", type=_skill, choices=SKILLS, help=f"exam only; {_ELSEWHERE}")
     p.add_argument("args", nargs=argparse.REMAINDER, help="arguments passed to the skill")
     p.set_defaults(func=_cmd_run)

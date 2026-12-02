@@ -124,11 +124,11 @@ so the exam history stays valid.
 forge run exam final -d 3
 ```
 
-`forge run <skill> [args]` runs the same skill headless with `claude -p`, in the current
-folder. The run may use `forge` and `pdftoppm` commands and Claude's file tools. It may
-not run `forge run` again or skip the verify gate of `forge render`. This is enough for
-`exam`. The other skills also run `python3`, `node`, `grep` or `ffmpeg` for their checks,
-so run them interactively in Claude Code.
+`forge run exam [args]` runs the exam skill headless with `claude -p`, in the current
+folder. The run may use `forge` and `pdftoppm` commands and Claude's file tools, and may
+not run `forge run` again. `forge run` takes only `exam`: the other skills also run
+`python3`, `node`, `grep` or `ffmpeg` for their checks, so run ingest, lecture and video
+inside Claude Code.
 
 ### Difficulty
 
@@ -162,7 +162,7 @@ The skills call these commands. You can also run them yourself.
 | `forge verify <exam>` | run every check, write `verify.log`, exit 1 on errors |
 | `forge render <exam>` | compile `sujet.pdf` and `corrige.pdf`; refuses an exam unless the last `forge verify` passed on the same sources, course and values |
 | `forge history add <exam>`, `forge history recent` | record generated exams, list the recent ones |
-| `forge run <skill> [args]` | run a skill headless with `claude -p` |
+| `forge run exam [args]` | run the exam skill headless with `claude -p` |
 | `forge lecture build <dir>` | build `index.html` from `lecture.json` |
 | `forge lecture gallery <outdir>` | a page showing every widget with its defaults |
 | `forge video tts\|render\|assemble\|frames\|build <dir>` | the video pipeline, step by step or all at once |
