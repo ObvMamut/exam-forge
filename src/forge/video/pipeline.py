@@ -41,6 +41,8 @@ class VideoSpec(BaseModel):
     title: str
     voice: str = DEFAULT_VOICE
     quality: Literal["l", "m", "h"] = "m"
+    # piper speaking pace: > 1 is slower; None keeps the voice's own default.
+    length_scale: float | None = Field(default=None, gt=0)
     scenes: list[VideoScene] = Field(default_factory=list)
 
 
@@ -145,8 +147,9 @@ def tts(project: Path) -> int:
     if not (onnx.exists() and config.exists()):
         print(f"voice {spec.voice} not found: run `forge setup-video`", file=sys.stderr)
         return 1
-    from piper import PiperVoice
+    from piper import PiperVoice, SynthesisConfig
 
+    syn_config = SynthesisConfig(length_scale=spec.length_scale)
     voice = None
     (project / "audio").mkdir(exist_ok=True)
     durations: dict[str, float] = {}
@@ -157,7 +160,7 @@ def tts(project: Path) -> int:
             print(f"tts: {scene.id}")
             tmp = _partial(wav)
             with wave.open(str(tmp), "wb") as out:
-                voice.synthesize_wav(scene.narration, out)
+                voice.synthesize_wav(scene.narration, out, syn_config=syn_config)
             tmp.replace(wav)
         with wave.open(str(wav), "rb") as w:
             durations[scene.id] = round(w.getnframes() / w.getframerate(), 3)

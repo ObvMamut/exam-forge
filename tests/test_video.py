@@ -171,3 +171,51 @@ def test_build_with_relative_project_dir(tmp_path, monkeypatch):
     assert main(["video", "build", "exams/v1"]) == 0
     assert (proj / "lecture.mp4").exists()
     assert not (proj / "exams").exists()
+
+
+def test_tts_passes_length_scale(monkeypatch, tmp_path):
+    """``length_scale`` in video.yaml reaches piper; absent, piper's default is kept."""
+    import types
+    import wave
+
+    from forge.video import pipeline
+
+    seen = []
+
+    class FakeConfig:
+        def __init__(self, length_scale=None):
+            self.length_scale = length_scale
+
+    class FakeVoice:
+        @classmethod
+        def load(cls, *args, **kwargs):
+            return cls()
+
+        def synthesize_wav(self, text, out, syn_config=None):
+            seen.append(syn_config.length_scale)
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(1000)
+            out.writeframes(b"\0\0" * 500)
+
+    monkeypatch.setitem(
+        sys.modules, "piper",
+        types.SimpleNamespace(PiperVoice=FakeVoice, SynthesisConfig=FakeConfig),
+    )
+    voice = (tmp_path / "v.onnx", tmp_path / "v.onnx.json")
+    for p in voice:
+        p.write_text("x")
+    monkeypatch.setattr(pipeline, "voice_paths", lambda name: voice)
+
+    for yaml_extra, expected in (("length_scale: 1.3\n", 1.3), ("", None)):
+        proj = tmp_path / f"p{len(seen)}"
+        proj.mkdir()
+        (proj / "video.yaml").write_text(
+            "title: T\n" + yaml_extra
+            + "scenes:\n  - id: a\n    cls: S1\n    narration: Bonjour.\n",
+            encoding="utf-8",
+        )
+        assert pipeline.tts(proj) == 0
+        assert seen[-1] == expected
+        with wave.open(str(proj / "audio" / "a.wav")) as w:
+            assert w.getnframes() == 500
