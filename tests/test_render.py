@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import subprocess
 from datetime import date
@@ -64,6 +65,28 @@ def edit_spec(exam_dir: Path, change) -> None:
     spec = yaml.safe_load(path.read_text(encoding="utf-8"))
     change(spec)
     path.write_text(yaml.safe_dump(spec, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+
+def word_tops(pdf: Path) -> dict[str, tuple[int, float]]:
+    """``{word: (page, top in pt)}`` for every word of the PDF, from ``pdftotext -bbox``."""
+    html = subprocess.run(
+        ["pdftotext", "-bbox", str(pdf), "-"], capture_output=True, text=True, check=True
+    ).stdout
+    tops: dict[str, tuple[int, float]] = {}
+    for page, chunk in enumerate(html.split("<page ")[1:], start=1):
+        for y, word in re.findall(r'<word xMin="[\d.]+" yMin="([\d.]+)"[^>]*>([^<]*)</word>', chunk):
+            tops.setdefault(word, (page, float(y)))
+    return tops
+
+
+def pad_then_two_items(spec: dict, filler_cm: float) -> None:
+    """Exercise 1 = a filler of ``filler_cm``, then two single-line items (space L, then S)."""
+    item = {"kind": "question", "points": 1, "pattern": "p", "solution": "s", "ref": "r"}
+    spec["exercises"][0]["body"] = [
+        {"kind": "text", "body": rf"\noindent\rule{{0pt}}{{{filler_cm}cm}}"},
+        {**item, "prompt": "ZZPROMPT un", "space": "L"},
+        {**item, "prompt": "ZZNEXT deux", "space": "S"},
+    ]
 
 
 def set_name(exam_dir: Path, name: str) -> None:
@@ -250,6 +273,33 @@ def test_unknown_kind_is_a_render_error(exam, course):
     edit_spec(exam, lambda s: s.update(kind="oral"))
     with pytest.raises(RenderError, match="oral"):
         render_exam(exam, course, "sujet")
+
+
+@needs_latex
+@pytest.mark.parametrize("filler_cm", [11.5, 13.0, 14.5])
+def test_prompt_keeps_its_answer_space_across_a_page_break(exam, course, filler_cm):
+    # The filler leaves room for the prompt at the foot of page 1 but not for its 10 cm
+    # of answer space. LaTeX would drop that space at the break and the next item would
+    # start on a fresh page: the student would get no room to write.
+    edit_spec(exam, lambda s: pad_then_two_items(s, filler_cm))
+    tops = word_tops(render_exam(exam, course, "sujet"))
+    (p_page, p_top), (n_page, n_top) = tops["ZZPROMPT"], tops["ZZNEXT"]
+    assert p_page == n_page, "prompt and the next item are split: the answer space was dropped"
+    assert n_top - p_top >= 10 * 28.35, "less than the 10 cm of the L answer space"
+
+
+@needs_latex
+def test_prompt_longer_than_a_page_still_renders(exam, course):
+    long_prompt = " ".join(["Un très long énoncé qui occupe beaucoup de place."] * 400)
+
+    def change(spec):
+        pad_then_two_items(spec, 1)
+        spec["exercises"][0]["body"][1]["prompt"] = "ZZPROMPT " + long_prompt
+
+    edit_spec(exam, change)
+    out = render_exam(exam, course, "sujet")
+    assert len(PdfReader(out).pages) >= 3
+    assert "ZZNEXT" in word_tops(out)
 
 
 @needs_latex
