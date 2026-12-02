@@ -184,7 +184,7 @@
     // legend
     const legend = html("div", "display:flex;gap:1em;flex-wrap:wrap;font-size:.85em;margin:.4em 0 0 .5em", wrap);
     for (let c = 0; c < k; c++) {
-      const item = html("span", "display:inline-flex;align-items:center;gap:.35em", legend);
+      const item = html("span", "display:inline-flex;align-items:center;gap:.35em;white-space:nowrap", legend);
       const s = svg("svg", { viewBox: "-9 -9 18 18", width: 14, height: 14 }, item);
       const m = marker(c, 5);
       svg(m.tag, Object.assign({ fill: C.s[c] }, m.attrs), s);

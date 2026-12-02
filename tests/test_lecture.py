@@ -245,6 +245,8 @@ def test_player_keys_ignore_buttons_but_not_text_entry():
     assert out["after_range_arrow"] == "#1.2"  # arrows belong to a slider...
     assert out["after_range_page"] == "#1.1"  # ...PageUp still navigates
     assert out["after_space_on_button"] == "#1.1"  # Space activates the button
+    assert out["after_aria_slider_arrow"] == "#1.1"  # arrows belong to a role="slider" element...
+    assert out["after_aria_slider_page"] == "#1"  # ...PageUp navigates
     assert out["broken_widget_survives"] is True
     assert out["broken_widget_message"] == "demo: boom"
 
