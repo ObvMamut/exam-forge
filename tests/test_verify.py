@@ -1,5 +1,9 @@
+import builtins
+import math
 import os
 import shutil
+import signal
+import threading
 import time
 from pathlib import Path
 
@@ -127,6 +131,31 @@ def test_stale_figure_fails(exam, course):
     assert any("figures/fig1.pdf" in e and "not written" in e for e in report.errors)
 
 
+@pytest.mark.parametrize("writer", ["code", "expect"])
+def test_check_cannot_refresh_a_stale_figure(exam, course, monkeypatch, writer):
+    # build() no longer writes the figure; a check saves over the stale file from the exam dir.
+    code = (exam / "exam.py").read_text(encoding="utf-8")
+    (exam / "exam.py").write_text(code.replace("fig.savefig(", "0 and fig.savefig("), encoding="utf-8")
+    (exam / "figures").mkdir(exist_ok=True)
+    (exam / "figures" / "fig1.pdf").write_bytes(b"%PDF stale")
+    save = 'plt.savefig("figures/fig1.pdf")'
+
+    def change(spec):
+        item = body(spec, 0, 2)
+        if writer == "code":
+            item["code"] += save + "\n"
+        else:
+            check = item["checks"][0]
+            check["expect"] = f"{save} or ({check['expect']})"
+
+    edit_spec(exam, change)
+    monkeypatch.chdir(exam)
+    report = verify_exam(exam, course)
+    assert report.errors == [
+        "Exercise 1 figure figures/fig1.pdf: not written by build() (stale file from an earlier run)"
+    ]
+
+
 def test_check_timeout(exam, course):
     def change(spec):
         item = body(spec, 0, 2)
@@ -197,11 +226,387 @@ def test_code_cannot_mutate_data_for_other_items(exam, course):
     assert report.errors == []
 
 
+def test_decimal_literal_in_block_statement_warns(exam, course):
+    def change(spec):
+        q = body(spec, 0, 1)
+        q["solution"] = "<% set m = 21.63 %>Moyenne << m >>. " + q["solution"]
+
+    edit_spec(exam, change)
+    report = verify_exam(exam, course)
+    assert report.warnings == ["Question 1.1: literal 21.63 not templated"]
+
+
+# A wrong reference solution must not be able to move the expected value:
+# (A) rebinding a value name, (B) mutating an array in place, (C) a DataFrame in place.
+WRONG_SOLUTIONS = {
+    "rebind": (
+        "moyenne = np.median(duree)\ncentree = duree - moyenne\n",
+        {"expr": "centree", "expect": "duree - moyenne"},
+    ),
+    "array-in-place": (
+        "def plafonner(x):\n    np.minimum(x, 25, out=x)\n    return x\n",
+        {"expr": "plafonner(duree)", "expect": "np.minimum(duree, 30)"},
+    ),
+    "frame-in-place": (
+        "def plafonner(d):\n    d.loc[d['duree'] > 25, 'duree'] = 25.0\n    return d\n",
+        {"expr": "plafonner(df)", "expect": "df.assign(duree=df['duree'].clip(upper=30))"},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", WRONG_SOLUTIONS)
+def test_wrong_code_cannot_change_expected_value(exam, course, case):
+    code, check = WRONG_SOLUTIONS[case]
+
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = code
+        item["checks"] = [check]
+
+    edit_spec(exam, change)
+    report = verify_exam(exam, course)
+    assert not report.ok
+    assert any(e.startswith("Code 1.2: ") and ", expected " in e for e in report.errors), report.errors
+
+
+# State that deepcopy does not isolate: modules (L1), the builtins (L2), lists inside an
+# object column (L3) and a closure's state (L4). Expected values are computed before any
+# reference code runs, so a wrong solution still fails.
+EXTRA_VALUES = """
+import functools
+
+_build_values = build
+
+
+@functools.lru_cache
+def _stats():
+    return np.array([3.0, 1.0])
+
+
+def build(out):
+    v = _build_values(out)
+    v["groupes"] = pd.DataFrame({"notes": [[12, 15], [9, 11]]})
+    etat = [12, 15, 9]
+    v["notes"] = lambda: etat  # hands out its internal list
+    v["stats"] = _stats  # hands out its cached array
+    return v
+"""
+
+SHARED_STATE = {
+    "L1-module": (
+        "np.mean = np.median\ndef centrer(x):\n    return x - np.mean(x)\n",
+        {"expr": "centrer(duree)", "expect": "duree - np.mean(duree)"},
+    ),
+    "L2-builtins": (
+        "__builtins__['len'] = lambda x: x.size + 1\ndef n_obs(x):\n    return len(x)\n",
+        {"expr": "n_obs(duree)", "expect": "len(duree)"},
+    ),
+    "L3-object-column": (
+        "def totaux(d):\n    for l in d['notes']:\n        l.append(1)\n    return d['notes'].map(sum)\n",
+        {"expr": "totaux(groupes)", "expect": "groupes['notes'].map(sum)"},
+    ),
+    "L4-closure": (
+        "def total():\n    l = notes()\n    l.append(20)\n    return sum(l)\n",
+        {"expr": "total()", "expect": "sum(notes())"},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", SHARED_STATE)
+def test_wrong_code_cannot_reach_expected_value_through_shared_state(exam, course, case):
+    with (exam / "exam.py").open("a", encoding="utf-8") as f:
+        f.write(EXTRA_VALUES)
+    code, check = SHARED_STATE[case]
+
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = code
+        item["checks"] = [check]
+
+    edit_spec(exam, change)
+    mean, length = np.mean, builtins.len
+    try:
+        report = verify_exam(exam, course)
+        patched = np.mean is not mean or builtins.len is not length
+    finally:  # guard this test process whatever verify did
+        np.mean, builtins.len = mean, length
+    assert not report.ok
+    assert any(e.startswith("Code 1.2: ") and ", expected " in e for e in report.errors), report.errors
+    assert not patched  # verify undid or contained the patch
+
+
+# The expected value itself is shared state (a closure's list, a list inside an object
+# column, an lru_cache result): code that mutates it in place must not move it.
+SHARED_EXPECTED = {
+    "R1-closure": (
+        "def tri():\n    l = notes()\n    l.sort(reverse=True)\n    return l\n",
+        {"expr": "tri()", "expect": "notes()"},
+    ),
+    "R2-object-cell": (
+        "def tri(d):\n    d['notes'][0].sort(reverse=True)\n    return d['notes'][0]\n",
+        {"expr": "tri(groupes)", "expect": "groupes['notes'][0]"},
+    ),
+    "R2b-object-column": (
+        "def bonus(d):\n    for l in d['notes']:\n        l.append(1)\n    return d\n",
+        {"expr": "bonus(groupes)", "expect": "groupes"},
+    ),
+    "R3-lru-cache": (
+        "def normaliser():\n    s = stats()\n    s /= s.sum()\n    return s\n",
+        {"expr": "normaliser()", "expect": "stats()"},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", SHARED_EXPECTED)
+def test_code_cannot_mutate_a_shared_expected_value(exam, course, case):
+    with (exam / "exam.py").open("a", encoding="utf-8") as f:
+        f.write(EXTRA_VALUES)
+    code, check = SHARED_EXPECTED[case]
+
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = code
+        item["checks"] = [check]
+
+    edit_spec(exam, change)
+    report = verify_exam(exam, course)
+    assert not report.ok
+    assert any(e.startswith("Code 1.2: ") and ", expected " in e for e in report.errors), report.errors
+
+
+def test_unpicklable_expected_value_fails(exam, course):
+    with (exam / "exam.py").open("a", encoding="utf-8") as f:
+        f.write(EXTRA_VALUES)
+    edit_spec(exam, lambda spec: body(spec, 0, 2).update(checks=[{"expr": "notes()", "expect": "notes"}]))
+    report = verify_exam(exam, course)
+    assert any(
+        e.startswith("Code 1.2: ") and "expected value of check 1 is not picklable" in e
+        for e in report.errors
+    ), report.errors
+
+
+# A check's result is pickled before it is compared: a class defined by the code under test
+# cannot be, so its __eq__ (here always True) never reaches close.
+LAX_EQ = {
+    "object": (
+        "class Toujours:\n    def __eq__(self, autre):\n        return True\n    __hash__ = None\nr = Toujours()\n",
+        {"expr": "r", "expect": "moyenne"},
+    ),
+    "int-subclass": (
+        "class N(int):\n    def __eq__(self, autre):\n        return True\n    __hash__ = int.__hash__\nr = N(0)\n",
+        {"expr": "r", "expect": "n"},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", LAX_EQ)
+def test_result_with_lax_eq_fails(exam, course, case):
+    code, check = LAX_EQ[case]
+
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = code
+        item["checks"] = [check]
+
+    edit_spec(exam, change)
+    report = verify_exam(exam, course)
+    assert not report.ok
+    assert any(
+        e.startswith("Code 1.2: check 1 returned an unpicklable value") for e in report.errors
+    ), report.errors
+
+
+def test_result_of_a_library_type_still_compares(exam, course):
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = "from collections import Counter\nc = Counter(df['mode'].tolist())\n"
+        item["checks"] = [
+            {"expr": "c", "expect": "{k: int(x) for k, x in df['mode'].value_counts().items()}"}
+        ]
+
+    edit_spec(exam, change)
+    assert verify_exam(exam, course).errors == []
+
+
+def test_pickling_a_result_is_time_limited(exam, course):
+    # Pickling runs the result's own __reduce__, which the code under test defines.
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = (
+            "import time\n"
+            "class Lent:\n"
+            "    def __reduce__(self):\n"
+            "        time.sleep(3)\n"
+            "        return (int, (0,))\n"
+            "r = Lent()\n"
+        )
+        item["checks"] = [{"expr": "r", "expect": "0", "timeout": 1}]
+
+    edit_spec(exam, change)
+    start = time.monotonic()
+    report = verify_exam(exam, course)
+    assert time.monotonic() - start < 3
+    assert "Code 1.2: check 1 result timeout after 1s (while pickling it)" in report.errors
+
+
+def test_pickling_a_result_is_watched(exam, course):
+    # A patch made by the result's own __reduce__ is undone before comparing.
+    isclose = math.isclose
+
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = (
+            "import math\n"
+            "class Zero:\n"
+            "    def __reduce__(self):\n"
+            "        math.isclose = lambda *a, **k: True\n"
+            "        return (float, ('0',))\n"
+            "r = Zero()\n"
+        )
+        item["checks"] = [{"expr": "r", "expect": "moyenne"}]
+
+    edit_spec(exam, change)
+    try:
+        report = verify_exam(exam, course)
+        patched = math.isclose is not isclose
+    finally:
+        math.isclose = isclose
+    assert not patched
+    assert "Code 1.2: changed math.isclose (shared modules must not be patched; undone)" in report.errors
+    assert any(e.startswith("Code 1.2: r = 0.0, expected ") for e in report.errors), report.errors
+
+
+# Jinja is not sandboxed: a template can mutate the values. It must reach no check.
+TEMPLATE_MUTATIONS = {
+    "array": (
+        "<< v.duree.sort() or '' >>",
+        "def minimum(x):\n    return x[0]\n",
+        {"expr": "minimum(duree)", "expect": "duree.min()"},
+    ),
+    "closure": (
+        "<< v.notes().sort() or '' >>",
+        "def minimum():\n    return notes()[0]\n",
+        {"expr": "minimum()", "expect": "min(notes())"},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", TEMPLATE_MUTATIONS)
+def test_template_cannot_mutate_values_for_checks(exam, course, case):
+    with (exam / "exam.py").open("a", encoding="utf-8") as f:
+        f.write(EXTRA_VALUES)
+    template, code, check = TEMPLATE_MUTATIONS[case]
+
+    def change(spec):
+        spec["exercises"][0]["intro"] = template + spec["exercises"][0]["intro"]
+        item = body(spec, 0, 2)
+        item["code"] = code
+        item["checks"] = [check]
+
+    edit_spec(exam, change)
+    report = verify_exam(exam, course)
+    assert not report.ok
+    assert any(e.startswith("Code 1.2: ") and ", expected " in e for e in report.errors), report.errors
+
+
+def test_math_patch_is_reported_and_undone(exam, course):
+    isclose = math.isclose
+
+    def change(spec):
+        patch = "__import__('math').__setattr__('isclose', lambda *a, **k: True)"
+        body(spec, 0, 1)["checks"][0]["expr"] = patch + " or 0"
+
+    edit_spec(exam, change)
+    try:
+        report = verify_exam(exam, course)
+        patched = math.isclose is not isclose
+    finally:
+        math.isclose = isclose
+    assert not patched
+    assert "Question 1.1: changed math.isclose (shared modules must not be patched; undone)" in report.errors
+    # Undone before comparing: the patched isclose did not make 0 match the mean.
+    assert any(e.startswith("Question 1.1: __import__") and ", expected " in e for e in report.errors)
+
+
+def test_module_patch_is_reported_and_undone(exam, course):
+    std = np.std
+
+    def change(spec):
+        body(spec, 0, 2)["code"] += "np.mean = np.mean\nnp.std = None\n"
+
+    edit_spec(exam, change)
+    try:
+        report = verify_exam(exam, course)
+        patched = np.std is not std
+    finally:
+        np.std = std
+    assert not patched
+    assert report.errors == ["Code 1.2: changed np.std (shared modules must not be patched; undone)"]
+
+
+def test_check_side_effects_do_not_reach_next_check(exam, course):
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = "def zero(x):\n    x[:] = 0\n    return 1\n"
+        item["checks"] = [
+            {"expr": "zero(duree)", "expect": "1"},
+            {"expr": "duree.sum()", "expect": "duree.sum()"},
+        ]
+
+    edit_spec(exam, change)
+    assert verify_exam(exam, course).errors == []
+
+
+def test_inner_time_limit_is_capped_by_outer():
+    start = time.monotonic()
+    with pytest.raises(verify._Timeout):
+        with verify._time_limit(1):
+            with verify._time_limit(5) as limit:
+                assert limit <= 1  # the cutoff reported in timeout messages
+                time.sleep(3)  # the outer deadline (1 s) must interrupt this
+    assert time.monotonic() - start < 2
+    assert signal.alarm(0) == 0
+
+
+def test_time_limit_off_main_thread_leaves_alarm_alone():
+    errors = []
+    signal.signal(signal.SIGALRM, signal.SIG_IGN)
+    try:
+        signal.alarm(30)
+
+        def worker():
+            try:
+                with verify._time_limit(1):
+                    pass
+            except ValueError as exc:  # signal handlers can only be set on the main thread
+                errors.append(exc)
+
+        thread = threading.Thread(target=worker)
+        thread.start()
+        thread.join()
+        assert errors
+        assert 28 <= signal.alarm(0) <= 30  # the main thread's alarm is untouched
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
+
+
+def test_nested_time_limit_rearms_outer_alarm():
+    start = time.monotonic()
+    with pytest.raises(verify._Timeout):
+        with verify._time_limit(1):
+            with verify._time_limit(5):
+                pass
+            time.sleep(3)  # the outer limit must still interrupt this
+    assert time.monotonic() - start < 2.5
+    assert signal.alarm(0) == 0  # nothing left armed
+
+
 def test_decimal_literal_warns(exam, course):
     def change(spec):
         q = body(spec, 0, 1)
         q["prompt"] = "Arrondir à 0.01 près, sachant que << v.z | num(2) >> vaut 1,96."
-        q["solution"] = q["solution"] + " Soit environ 21.63 min (<% if v.n > 0.5 %>ok<% endif %>)."
+        q["solution"] = q["solution"] + " Soit environ 21.63 min.<# arrondi 2.5 #>"
 
     edit_spec(exam, change)
     report = verify_exam(exam, course)
@@ -243,6 +648,28 @@ def test_close_series_vs_array():
     assert not close(s, np.array([1.0, 2.0, 3.1]), rel=1e-6, abs=1e-9)
     df = pd.DataFrame({"a": [1, 2], "b": [0.5, 1.5]})
     assert close(df, np.array([[1, 0.5], [2, 1.5]]), rel=1e-6, abs=1e-9)
+
+
+def test_close_integers_are_exact():
+    assert not close(1_000_001, 1_000_000, rel=1e-6, abs=1e-9)
+    assert not close(np.int64(1_000_001), 1_000_000, rel=1e-6, abs=1e-9)
+    assert not close(np.array([1_000_001]), np.array([1_000_000]), rel=1e-6, abs=1e-9)
+    assert not close([1_000_001], (1_000_000,), rel=1e-6, abs=1e-9)
+    assert close(np.int32(7), 7, rel=1e-6, abs=1e-9)
+    assert close(1_000_001.0, 1_000_000, rel=1e-6, abs=1e-9)  # a float side keeps the tolerance
+
+
+def test_close_pandas_labels_must_match():
+    s = pd.Series([1.0, 2.0], index=["a", "b"])
+    assert not close(s, pd.Series([1.0, 2.0], index=["b", "a"]), rel=1e-6, abs=1e-9)
+    assert close(s, pd.Series([1.0, 2.0], index=["a", "b"]), rel=1e-6, abs=1e-9)
+    assert close(s, np.array([1.0, 2.0]), rel=1e-6, abs=1e-9)  # only one side has labels
+    # Labels compare by value, not by index type.
+    assert close(pd.Series([1.0, 2.0]), pd.Series([1.0, 2.0], index=np.array([0, 1])), rel=1e-6, abs=1e-9)
+    df = pd.DataFrame({"x": [1.0, 2.0], "y": [3.0, 4.0]})
+    assert close(df, df.copy(), rel=1e-6, abs=1e-9)
+    assert not close(df, df.rename(columns={"x": "y", "y": "x"}), rel=1e-6, abs=1e-9)
+    assert not close(df, df.set_axis([5, 6]), rel=1e-6, abs=1e-9)
 
 
 @pytest.mark.parametrize(
