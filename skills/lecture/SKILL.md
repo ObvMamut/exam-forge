@@ -1,0 +1,405 @@
+---
+name: lecture
+description: Use when the user wants a lecture, lesson, course, explainer or step-by-step revision page for one chapter or topic of an ingested course (exam-forge course pack) - to understand or revise it before an exam - or wants an existing lecture rebuilt after the course pack changed.
+---
+
+# Build a lecture
+
+## Overview
+
+`/lecture` turns one chapter of a course pack into a **lecture**: a `lecture.json` that
+`forge lecture build` renders into one self-contained `index.html`, played one step at a
+time (→ / ← to move, Space to play a widget). `forge` does the rendering, the maths
+typesetting and the format checks. You do the teaching: what to show, in which order,
+every number, every proof line, the widget parameters.
+
+The reader is a student who wants to understand the chapter deeply and fast, a few
+weeks before the exam. Every step must either build understanding or train the exact
+moves the exam asks for. A step that only restates the sheet in other words is wasted.
+
+**Arguments:** `<chapter number | topic> [--course <dir>]`. The course pack is `course/`
+in the current directory unless `--course` names another directory. A topic is matched
+against `blueprint.json` chapter titles; ask if it matches none or several.
+
+**Output:** `<course>/../lectures/NN-<slug>/lecture.json` and `index.html`, where `NN` is
+the two-digit chapter number and `<slug>` a short kebab-case name of the topic
+(e.g. `03-linear-regression`).
+
+## Hard rules
+
+- **The course pack is read-only.** Write only the lecture directory and scratch files
+  (`<scratch>`: your scratchpad or a temporary directory). A lecture is private course
+  material: never copy it, or anything from the pack, into the engine repository or any
+  other git repository.
+- **Never quote personal data** from lab documents: names, student numbers, e-mails in
+  "who are you" cells or anywhere else. Never name the teachers either.
+- **One language:** everything the student reads is in `course.yaml` `language` (also
+  the lecture's `lang`). Widget labels too, wherever the widget accepts them.
+- **Every number is recomputed.** Extracted PDF text garbles maths (lost bars, hats,
+  exponents, fractions split over lines, wrong sums). Recompute every value you show
+  with Python before writing it. When a source is wrong, show the right value.
+- **Official solutions can be wrong.** The blueprint pitfalls flag known bugs in the
+  corrections (wrong counts, globals used instead of parameters, typos). Never reproduce
+  a bug: show the corrected answer and say in one line what the official one got wrong.
+- **Lab variants** (`meta.variant` in `sources/manifest.yaml`): `statement` docs are the
+  exercise text only, never reference code, even if the file name says "expected" or
+  "solution". Reference code style comes from `solution` docs, then `student` docs (a
+  student attempt can be wrong: keep only what agrees with the corrections).
+- **Self-contained output:** no links, no images (Markdown images are disabled), no
+  `http` anywhere. `forge lecture build` refuses external references.
+
+## 1. Read the inputs
+
+Read everything before writing a step.
+
+1. `course.yaml`: `language`.
+2. `blueprint.json`: the chapter (`chapters[]` entry: `n`, `title`, `doc_ids`) and every
+   pattern with `chapter == n`: `title`, `description`, `examples`, `occurrences`,
+   `pitfalls`, `refs`. `blueprint.md` shows the same patterns ranked by frequency.
+3. **The chapter doc** (`sources/docs/<id>.txt`, kind `chapter`), in full. List as you go:
+   - the **running example** (the example the sheet threads through its sections);
+   - every **definition** and **property**, with the sheet's notation and **equation
+     numbers**;
+   - every **proof** (in the sheet's language: "Proof", "Preuve", …): each one becomes
+     a derivation;
+   - the worked exercises and their corrections (good material for examples);
+   - the sheet's own warnings and the typos it corrects.
+4. **The lab docs** of the chapter (`doc_ids` of kind `lab`): what the student coded,
+   function names, the library idioms the course uses.
+5. **Every occurrence of the chapter's patterns**: open the correction doc at that item
+   and read the question with its full solution, and the exercise preamble above it (the
+   data, the notation, the given values).
+6. Neighbouring chapters only where a definition you need lives there (cite it).
+
+**A topic with no chapter doc** (a chapter whose `doc_ids` hold only labs and
+corrections): build it from the labs, the correction items and standard textbook
+material, in the notation of the corrections. Its `source_note` starts by saying that
+no revision sheet covers it. Flag standard material that no course doc contains in the
+step itself (a short "complement, not in the course docs" in the course language).
+
+## 2. Plan the lecture
+
+Write the outline in `<scratch>` first: one line per step, its type, and its source
+(sheet section, equation, correction item, pitfall). Then check the outline against
+this list. Typical size: 35 to 50 steps.
+
+| # | Part | Steps |
+|---|---|---|
+| 1 | Title | one `title` step: chapter title, one-line subtitle saying what the student will be able to do |
+| 2 | Intuition | 1-2 `text` `intuition` steps on the sheet's running example: the question it asks, the idea of the answer, before any formula. Say how much of the exam the chapter weighs (from the blueprint frequencies) |
+| 3 | Sections, in the sheet's order | per definition: `text` `definition` (notation, in words) then a `formula` step that builds it part by part; per proof: a `derivation`; per property: `text` `property` (statement) then its `derivation`; an `example` on real numbers (running example, sheet exercise, correction data); a `viz` step wherever a widget makes the idea visible |
+| 4 | Traps | `trap` steps covering **every** pitfall of the chapter's patterns (group 2-3 related ones per step) plus the sheet's own warnings |
+| 5 | Past exams | 3-5 `exam` steps from real occurrences (below) |
+| 6 | Summary | one `text` `summary` step: the formulas and rules to know by heart, with equation numbers |
+
+Traps may also sit right after the step they concern; the trap part then holds the rest.
+
+**Choosing the exam steps.** Take the most frequent patterns first (finals count more
+than midterms when the course has both), cover both `question` and `code` kinds when the
+chapter has both, and prefer items whose solution has several moves. An exam step may
+merge consecutive items of one exercise. Adapt: restate the data the item needs (the
+student has no paper), keep the item's wording and numbers, fix official bugs.
+`source` = `<correction doc id> <item>`, items as printed, e.g. `2025-final-correction
+Q2.3` or `2025-final-correction Q2.8-2.10`.
+
+### What each step type must contain
+
+- **Intuition:** concrete. Name the objects of the running example, the question, the
+  picture. No formula before the student knows what it is for.
+- **Definition / property:** the sheet's notation and wording, short. Equation numbers
+  in the title, e.g. `Variance decomposition (3)`.
+- **Formula build-up:** each part adds **one** idea, in reading order: the left-hand
+  side, then the main structure, then the detail. Side conditions, the domain and
+  "likewise for b" go in the caption. The caption names every symbol. Typical: 2-4
+  parts, within the width budget below.
+- **Derivation:** one line per algebraic move, every line a full equality or
+  equivalence; `why_md` names the move (expand the square, linearity of the sum, a term
+  that does not depend on the summation index leaves the sum, definition of the mean).
+  Never skip the step the exam grades (the cancellation of the cross term, the sign of
+  the coefficient, the 1/n²). Follow the sheet's proof; complete it where the sheet
+  says "it is easy to check".
+- **Example:** real numbers, every intermediate value shown, the conclusion in words.
+- **Viz:** see the widget section. The caption says what to press, then what to notice.
+- **Trap:** the wrong move as students write it, why it is wrong, the right move (with
+  the formula or the code line). Bold the rule.
+- **Exam:** `prompt_md` = the statement with its data; `steps_md` = the solution
+  revealed one move at a time (2-6 entries), the last one the final answer in the form
+  the correction expects (value with unit, code, sentence). Code in fenced blocks.
+- **Summary:** a compact formula sheet (Markdown table or list), equation numbers,
+  plus the three most common exam traps.
+
+## 3. Write `lecture.json`
+
+Generate it from a Python script in `<scratch>` (raw strings keep TeX backslashes
+intact), then `json.dump(lecture, f, ensure_ascii=False, indent=1)` into the lecture
+directory. Hand-written JSON with doubled backslashes is the first source of broken
+maths.
+
+```python
+lecture = {
+    "chapter": 3, "slug": "03-linear-regression", "title": "Linear regression",
+    "lang": "en",  # course.yaml language
+    "source_note": "Built from ch03 (revision sheet), lab03-solution, lab03-student, "
+                   "2024-final-correction (Q1.2-1.5), 2025-midterm-correction (Ex. 2). "
+                   "Widget data simulated.",
+    "steps": [
+        {"type": "title", "title": "…", "subtitle": "…"},
+        {"type": "text", "kind": "intuition", "title": "…", "md": "…"},  # kind: intuition | definition | property | example | summary; title optional
+        {"type": "formula", "title": "…", "parts": [r"…", r"…"], "caption_md": "…"},
+        {"type": "derivation", "title": "…", "lines": [{"tex": r"…", "why_md": "…"}]},
+        {"type": "viz", "title": "…", "widget": "scatter-regression", "params": {"points": [[1, 2], [2, 3]]}, "caption_md": "…"},
+        {"type": "trap", "md": "…"},
+        {"type": "exam", "source": "2024-final-correction Q1.4", "prompt_md": "…", "steps_md": ["…", "…"]},
+    ],
+}
+```
+
+`source_note` lists **every** doc id used (chapter, labs, corrections with their items,
+other chapters) and says which steps are standard material outside the course docs and
+which widget data is simulated.
+
+### Maths and Markdown
+
+- `md`, `caption_md`, `why_md`, `prompt_md`, `steps_md`: CommonMark with tables,
+  `$…$` inline maths, `$$…$$` display maths. No raw HTML, no images. A literal dollar
+  sign is `\$`.
+- **`$$…$$` is a paragraph of its own:** a blank line before and after it (in a list
+  item, a blank line and the item's indentation). Written inside a paragraph it renders
+  as a literal `$`, inline maths, and another `$`.
+- **No `\displaystyle` in inline maths.** An equation with sums, fractions or more than
+  about 40 characters goes in `$$…$$`; inline `$…$` stays short.
+- **In a Markdown table, maths never contains `|`**: it splits the cell, and `\|`
+  loses its backslash. Use `\lvert x\rvert`, `\lVert x\rVert`, `\mid`.
+- `title`, `subtitle`, `source` are **plain text**: no `$`. Use Unicode (π̂, x̄, ≤, ∑).
+- `formula.parts` and `derivation` `tex` are TeX **without** `$`, rendered in display
+  mode by KaTeX. Parts are concatenated and each is wrapped in its own group, so **each
+  part must be a complete TeX expression**: balanced braces, and no `\left…\right`,
+  `\begin…\end`, `&` across two parts. `\\` does not break the line. No `\tag`.
+- KaTeX, not LaTeX: `\operatorname{cov}`, `\mathbb{R}`, `\mathbf{1}`, `\text{…}`,
+  `\hat{\pi}`, `\bar{x}`, `\underbrace{…}_{\text{…}}`, `\Leftrightarrow`, `\dfrac` all
+  work; packages and macros do not.
+- Code: fenced blocks with the language (```` ```python ````), in the course's style:
+  the libraries, idioms and naming of its solutions.
+
+### Fit the page
+
+The step column is about 870 px wide on a 1280 px screen. A display formula or code line
+wider than that is cut off, with no error from the build: the later parts of a formula
+step can be entirely invisible. Budget:
+
+- **A formula step, all parts together: about 45 characters of typeset maths**, fewer
+  with sums or fractions carrying limits (`\sum_{i \in C_g}`, `\frac{1}{n_g}`) or
+  underbraces. Too long: split it into two formula steps (one equation each), or move
+  the side condition or the companion equation into the caption. The same budget holds
+  for each derivation line and each `$$…$$`.
+- **Code: at most 70 characters per line.** Put long comments on their own line and
+  break long expressions inside parentheses.
+- **Viz captions: at most 4 lines.** The widget fills most of the screen and the caption
+  sits under it. First sentence: what to press; then what to notice. Longer explanation
+  goes in the text step before the viz.
+
+## 4. Widgets
+
+A `viz` step mounts one widget from `src/forge/assets/widgets/` of the exam-forge plugin
+(`${CLAUDE_PLUGIN_ROOT}/src/forge/assets/widgets`; `<widgets>` below). `params` are
+merged over the widget's `defaults` (in `<name>.js`); keys listed as `required` in
+`<name>.json` must be given. Read `<name>.js` (`defaults`, `validate`, `mount`) before
+using a widget you have not used yet.
+
+| widget | required | main optional params | → presses | Space | label params |
+|---|---|---|---|---|---|
+| `histogram` | `data` | `bins` (1-100), `xLabel`, `yLabel` | none | regrow bars | built-in French |
+| `boxplot` | `groups` `[{label, values}]` (label ≤ 10 characters, longer is clipped) | `xLabel`, `captions` (exactly 5) | 4 stages: points, median, box, whiskers, outliers | play stages | built-in French |
+| `discrete-law` | `values` (distinct), `probs` (sum 1 ± 1e-6) | `xLabel`, `editable` | 2: E, then V | play | built-in French |
+| `contingency-simpson` | `strata` (≥ 2) `[{label, a: {success, total}, b: {…}}]` | `labels {a, b}`, `yLabel` | 2: per stratum, pooled | play | built-in French |
+| `scatter-regression` | `points` `[[x, y]…]` | `xLabel`, `yLabel`, `showResiduals` | none | animated refit (points are draggable) | built-in French |
+| `kmeans-stepper` | `k` (2-5) | `points` `[[x, y]…]` or `n` (≤ 500) + `seed`; `seed` also draws the k initial centres among the points; `steps` | `steps` presses, each one assignment **or** one update | run to convergence | `labels {step, play, pause, reset, iter, cluster}`; phase words (assign, update, converged) stay English |
+| `dichotomy` | `f`, `a`, `b` (f(a)·f(b) < 0) | `steps` (1-30) | one halving each | play | `labels {step, play, pause, reset, width}` |
+| `newton-stepper` | `f`, `x0` | `mode` `"root"`/`"min"`, `df`, `d2f`, `steps` (1-20), `xmin`/`xmax` | one iteration each | play | `labels {step, play, pause, reset, model}` |
+| `gradient-descent` | `f` (in x, or x and y), `x0` (number or `[x, y]`) | `gamma`, `gammaMax`, `steps` (1-100), `df`, `xmin`…`ymax` | one iteration each | play; γ slider | `labels {step, play, pause, reset, gamma, diverges, levels, path}` |
+| `pdf-cdf-quantile` | `dist` `normal`/`exponential`/`uniform` | `mu`, `sigma`, `lambda`, `a`, `b`, `p` (0-1) | none | sweep p | `labels {play, pause, dist, p, normal, exponential, uniform}` |
+| `likelihood-curve` | `family` `bernoulli`/`poisson`/`normal` | `n`, `nMax` (≤ 2000), `theta`, `seed`, `yDrop` | none | grow n | none (English) |
+| `monte-carlo` | `fn` `quarter-circle`/`square`/`sine`/`exp` | `n`, `nMax`, `seed`, `estimator` `hit`/`mean` | none | throw darts | none (English) |
+| `logistic-threshold` | `a`, `b` (sliders: a ∈ [−20, 20], b ∈ [−4, 4]) | `threshold`, `n`, `seed`, `trueA`, `trueB`, `xMin`, `xMax` (data simulated from trueA, trueB) | none | slide (a, b) to the maximum-likelihood fit of the simulated data | none (English) |
+| `confusion-matrix` | `tp`, `fp`, `fn`, `tn` | `labels [positive, negative]`, `rowTitle` (true class, rows), `colTitle` (prediction, columns), `seed` | none | replay the tally | `labels`, `rowTitle`, `colTitle`; cell tags (TP, FN…) and readout stay English |
+| `cross-validation` | `n` (6-200), `p` (0-1) | `mode` `holdout`/`kfold`, `reps`, `folds`, `k` (k-NN neighbours, 1-15), `seed` | none | play the splits | none (English) |
+
+Expressions (`f`, `df`, `d2f`) are strings in `x` (and `y`): `+ - * / ^`, parentheses,
+`sin cos tan exp log ln sqrt abs …`, constants `pi`, `e`. No implicit product: `2*x`.
+
+How to use them well:
+
+- **Parameterise for the lesson, not the defaults.** Use the course's own numbers when
+  the widget can take them (the sheet's exercise points, the correction's estimates or
+  counts). Simulated data is fine when the course data is not available: the caption
+  says so (in the course language) and what the data mimics.
+- **Choose seeds by computation.** Load the widget's `math` in Node (below) and try
+  seeds until the run shows what you want: initial centres that are the sheet's, a
+  bad local minimum next to a good one, a fit close to the exam's estimates.
+- **Quote what the widget shows.** Every number a caption quotes comes from running the
+  widget's `math` on the same params. Know what its readout means: `kmeans-stepper`
+  shows the within-cluster dispersion of the current partition **at that partition's
+  own centroids**, so after an assignment it is not the criterion at the old centres
+  that a hand computation lists.
+- **→ presses come first.** On a viz step, → advances the widget's own steps before
+  the lecture moves on (`steps` presses for the steppers). Keep `steps` to what the
+  lesson needs, e.g. the exact number of half-iterations to convergence; say in the
+  caption what each press does.
+- **English widget text:** where a widget has no label param, the caption translates
+  each English word the student must read (legend, readout, phase).
+- One widget per idea. Two viz steps in a row (same data, two parameter values) teach a
+  contrast well: two initialisations, raw vs standardised data, a small vs a large k.
+
+### Validate widget params before building
+
+`forge lecture build` checks only the `required` keys. The widget's own `validate()`
+runs in the browser, where a bad value shows an error box instead of the widget. Run
+it in Node first:
+
+```bash
+cat > <scratch>/check_widgets.mjs <<'EOF'
+// node check_widgets.mjs <lecture.json> <widgets dir>
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+const [lecturePath, dir] = process.argv.slice(2);
+const load = (name) => {
+  const reg = {};
+  vm.runInContext(readFileSync(`${dir}/${name}.js`, "utf8"),
+    vm.createContext({ ForgeWidgets: { register: (n, d) => { reg[n] = d; } }, Math, console }));
+  return reg[name];
+};
+let bad = 0;
+JSON.parse(readFileSync(lecturePath, "utf8")).steps.forEach((s, i) => {
+  if (s.type !== "viz") return;
+  const w = load(s.widget);
+  try { w.validate?.({ ...w.defaults, ...s.params }); }
+  catch (e) { bad++; console.log(`step ${i} (${s.widget}): ${e.message}`); }
+});
+console.log(bad ? `${bad} invalid viz step(s)` : "widgets OK");
+process.exit(bad ? 1 : 0);
+EOF
+node <scratch>/check_widgets.mjs <lecture dir>/lecture.json <widgets>
+```
+
+The same `load(name).math` gives the widget's pure functions (e.g. `kmeans-stepper`:
+`mulberry32`, `initCenters`, `assign`, `update`, `dintra`, `dtotal`;
+`logistic-threshold`: `makeData`, `fit`) for choosing seeds and checking the numbers your
+caption quotes. `kmeans-stepper` draws its initial centres with
+`initCenters(points, k, mulberry32(seed + 1))`.
+
+## 5. Build until clean
+
+```bash
+node <scratch>/check_widgets.mjs <lecture dir>/lecture.json <widgets>
+forge lecture build <lecture dir>
+grep -c 'src="http\|href="http' <lecture dir>/index.html   # must print 0
+grep -c '</span>\$' <lecture dir>/index.html                # must print 0 (a $$ block inside a paragraph)
+```
+
+`forge lecture build` names the failing step by its **0-based** index in `steps`
+(the page's `#N` address is 1-based). Fix and re-run until it prints the path of
+`index.html` and exits 0.
+
+**Then check the page in a browser.** The build cannot see a formula that is too wide,
+a clipped label or a widget that throws. With Chromium installed, run this script
+(Node 22 or later): it steps through the lecture with →, presses Space on each viz
+step, screenshots every state into `<scratch>/shots/` (`s12-2.png` = step 12, fragment
+2; `-space` after Space), and prints too-wide blocks, KaTeX and widget errors, console
+errors, or `page OK`.
+
+```bash
+cat > <scratch>/check_page.mjs <<'EOF'
+// node check_page.mjs <index.html> <shots dir>   (Node >= 22, Chromium; CHROME=<path> to override)
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import path from "node:path";
+const [file, out] = process.argv.slice(2);
+mkdirSync(out, { recursive: true });
+const port = 9300 + Math.floor(Math.random() * 500), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const chrome = spawn(process.env.CHROME || "chromium", ["--headless=new", `--remote-debugging-port=${port}`,
+  `--user-data-dir=${mkdtempSync(path.join(out, "profile-"))}`, "--hide-scrollbars", "about:blank"], { stdio: "ignore" });
+let tabs; for (let i = 0; i < 50 && !tabs; i++) { try { tabs = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json(); } catch { await sleep(200); } }
+const ws = new WebSocket(tabs.find((t) => t.type === "page").webSocketDebuggerUrl);
+await new Promise((r) => ws.addEventListener("open", r));
+let id = 0; const wait = new Map(), events = [], problems = [];
+ws.addEventListener("message", ({ data }) => {
+  const m = JSON.parse(data);
+  if (m.id) return wait.get(m.id)?.(m.result);
+  if (m.method === "Runtime.exceptionThrown") events.push("exception: " + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
+  if (m.method === "Runtime.consoleAPICalled" && /error|warn/.test(m.params.type)) events.push(`console.${m.params.type}: ` + m.params.args.map((a) => a.value ?? a.description).join(" "));
+  if (m.method === "Log.entryAdded" && m.params.entry.level !== "verbose") events.push(`log: ${m.params.entry.text}`);
+});
+const send = (method, params = {}) => new Promise((r) => { wait.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+const key = async (key, code, k) => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: k }); };
+const shot = async (name) => writeFileSync(path.join(out, name + ".png"), Buffer.from((await send("Page.captureScreenshot")).data, "base64"));
+const state = async () => (await send("Runtime.evaluate", { returnByValue: true, expression: `({
+  hash: location.hash, viz: !!document.querySelector('#stage .step-viz'), last: document.getElementById('next').disabled,
+  bad: [...document.querySelectorAll('#stage .plate, #stage .katex-display, #stage pre, #stage table')]
+         .filter((e) => e.scrollWidth > e.clientWidth + 2).map((e) => 'too wide: ' + (e.className || e.tagName))
+       .concat([...document.querySelectorAll('#stage .katex-error, #stage .viz-error')].map((e) => 'error: ' + e.textContent.slice(0, 80))) })` })).result.value;
+await send("Page.enable"); await send("Runtime.enable"); await send("Log.enable");
+await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+await send("Page.navigate", { url: "file://" + path.resolve(file) }); await sleep(1500);
+const name = (h) => "s" + h.slice(1).replace(".", "-");
+const played = new Set();
+for (let st = await state(), n = 0; n < 1000; n++) {
+  for (const b of st.bad) problems.push(`${st.hash} ${b}`);
+  await shot(name(st.hash));
+  const step = st.hash.split(".")[0];
+  if (st.viz && !played.has(step)) {
+    played.add(step); await key(" ", "Space", 32); await sleep(2500);
+    const after = await state();
+    if (after.hash === st.hash) { await shot(name(st.hash) + "-space"); await key(" ", "Space", 32); await sleep(300); }
+  }
+  if (st.last) break;
+  const before = st.hash; await key("ArrowRight", "ArrowRight", 39); await sleep(st.viz ? 900 : 300);
+  st = await state();
+  if (st.hash === before) { problems.push(`${before} → does not advance`); break; }
+}
+console.log([...new Set(problems)].concat(events).join("\n") || "page OK");
+ws.close(); chrome.kill(); process.exit(0);
+EOF
+node <scratch>/check_page.mjs <lecture dir>/index.html <scratch>/shots
+```
+
+With another browser tool, do the same by hand. Either way, **look at the
+screenshots**: at least the last state of every formula, derivation, table, code and
+exam step, and every viz step before and after Space. Check that the widget draws and
+moves, its labels are readable and not clipped, and the caption matches what it shows.
+Fix, rebuild and re-check until the script prints `page OK` and the screenshots look
+right.
+
+## 6. Report
+
+Tell the user: the lecture path, the number of steps by type, the widgets used, the
+exam items used, the doc ids read, the checks run and their result, any source error
+you corrected (sheet typo, wrong official solution), and anything you could not cover.
+
+## Common mistakes
+
+| Mistake | Fix |
+|---|---|
+| A value copied from extracted text (`x` for `x̄`, `2n` for `2^n`, a garbled sum) | Recompute every number in Python |
+| A proof summarised in one line | One derivation line per move, each with `why_md` |
+| A formula shown whole | 2-4 parts, one idea each |
+| A formula wider than the page (later parts invisible) | About 45 typeset characters per formula step; split it, side conditions to the caption |
+| `\\` used to break a long formula | It does not break inside a part: split into two formula steps |
+| Formula part with `\left(` in one part and `\right)` in the next | Each part a complete TeX expression |
+| `$$…$$` inside a paragraph or list item without blank lines | Its own paragraph; `grep -c '</span>\$'` prints 0 |
+| `\displaystyle` sums in inline maths | `$$…$$` on its own line |
+| `\|x\|` in a Markdown table cell | `\lVert x\rVert` |
+| `$` in a `title` or exam `source` | Plain text; Unicode symbols |
+| Code lines longer than 70 characters | Comment on its own line, break inside parentheses |
+| Viz caption of 8 lines, instructions at the end | What to press first, at most 4 lines, explanation in the step before |
+| Boxplot group labels longer than 10 characters | Short labels ("Wind, Y=0"), details in the caption |
+| Official solution copied with its bug | Fix it and say what was wrong |
+| Reference code taken from a `statement` lab doc | `solution`, then `student` docs |
+| Widget left on its defaults | The course's numbers, or simulated data that mimics them, seeds chosen by computation |
+| Caption quoting a number the widget does not show | Run the widget's `math` on the same params |
+| Widget params that build but fail in the browser | `check_widgets.mjs` before `forge lecture build` |
+| `steps: 20` on a stepper: the student presses → twenty times to leave | Only the presses the lesson needs |
+| Build passes, page never opened | `check_page.mjs`, then look at the screenshots |
+| Exam step without the data it needs | Restate the data in `prompt_md` |
+| Exam answer revealed in one block | 2-6 `steps_md`, one move each |
+| Topic outside the sheets presented as if a sheet covered it | `source_note` says so; standard material flagged in the step |
+| Personal data from a lab doc's header cell | Never quoted |
