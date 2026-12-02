@@ -1,0 +1,1 @@
+{"required": ["fn"], "description": "Darts thrown under a curve g on [0,1] with a running Monte-Carlo estimate of the integral and its 1.96 sigma/sqrt(n) band."}

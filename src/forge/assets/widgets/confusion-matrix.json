@@ -1,0 +1,1 @@
+{"required": ["tp", "fp", "fn", "tn"], "description": "2x2 confusion matrix with counts, error rate and an animated tally of individual predictions falling into the cells."}
