@@ -12,6 +12,15 @@ from pathlib import Path
 DEFAULT_VOICE = "fr_FR-siwis-medium"
 _HF_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
 _TOOLS = ("ffmpeg", "ffprobe", "latex", "dvisvgm")
+_TOOL_HINTS = {
+    "ffmpeg": "install ffmpeg with your package manager",
+    "ffprobe": "install ffmpeg (it brings ffprobe) with your package manager",
+    "latex": "install a TeX distribution such as TeX Live",
+    "dvisvgm": "install dvisvgm with your TeX distribution (TeX Live: tlmgr install dvisvgm) "
+    "or your package manager",
+}
+# The README's install line: it works outside a checkout of the repository too.
+_VIDEO_EXTRA = "uv tool install --force 'exam-forge[video] @ git+https://github.com/ObvMamut/exam-forge'"
 
 
 def voice_dir() -> Path:
@@ -54,8 +63,7 @@ def setup_video(voice: str = DEFAULT_VOICE) -> int:
             continue
         missing = True
         print(f"MISSING  {tool}")
-        if tool == "dvisvgm":
-            print("         sudo xbps-install -S dvisvgm")
+        print(f"         {_TOOL_HINTS[tool]}")
     for mod in ("manim", "piper"):
         try:
             _import_check(mod)
@@ -63,7 +71,7 @@ def setup_video(voice: str = DEFAULT_VOICE) -> int:
         except ImportError as exc:
             missing = True
             print(f"MISSING  python module {mod} ({exc})")
-            print("         uv sync --extra video")
+            print(f"         {_VIDEO_EXTRA}")
     for path, suffix in zip(voice_paths(voice), (".onnx", ".onnx.json")):
         if path.exists():
             print(f"ok       {path}")

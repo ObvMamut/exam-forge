@@ -165,8 +165,28 @@ def test_setup_video_reports_missing_dvisvgm(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(setup, "voice_dir", lambda: tmp_path)
     monkeypatch.setattr(setup, "_download", lambda url, dest: dest.write_text("x"))
     assert setup.setup_video() == 1
-    assert "sudo xbps-install -S dvisvgm" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "install dvisvgm with your TeX distribution (TeX Live: tlmgr install dvisvgm)" in out
+    assert "xbps" not in out and "sudo" not in out
     assert (tmp_path / "fr_FR-siwis-medium.onnx").exists()
+
+
+def test_setup_video_hint_for_python_modules_matches_the_readme(monkeypatch, tmp_path, capsys):
+    from forge.video import setup
+
+    def no_module(module):
+        raise ImportError(f"No module named {module!r}")
+
+    monkeypatch.setattr(setup.shutil, "which", lambda t: f"/bin/{t}")
+    monkeypatch.setattr(setup, "_import_check", no_module)
+    monkeypatch.setattr(setup, "voice_dir", lambda: tmp_path)
+    monkeypatch.setattr(setup, "_download", lambda url, dest: dest.write_text("x"))
+    assert setup.setup_video() == 1
+    out = capsys.readouterr().out
+    hint = "uv tool install --force 'exam-forge[video] @ git+https://github.com/ObvMamut/exam-forge'"
+    assert hint in out and "uv sync" not in out
+    readme = (Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8")
+    assert hint in readme
 
 
 @pytest.mark.slow
