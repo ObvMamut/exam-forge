@@ -1,0 +1,56 @@
+{
+  "course": "TEST101",
+  "chapters": [
+    {"n": 1, "title": "Statistiques descriptives", "doc_ids": ["ch1"]},
+    {"n": 2, "title": "Estimation", "doc_ids": ["ch2"]}
+  ],
+  "exercise_themes": [
+    {
+      "id": "describe-a-sample",
+      "title": "Décrire un échantillon",
+      "kinds": ["final", "midterm"],
+      "points_range": [6, 8],
+      "chapters": [1],
+      "occurrences": ["final-2022-corr", "final-2023-corr", "midterm-2023-corr"]
+    }
+  ],
+  "patterns": [
+    {
+      "id": "histogram-code",
+      "kind": "code",
+      "chapter": 1,
+      "title": "Tracer un histogramme",
+      "description": "Écrire le code qui trace l'histogramme d'une série.",
+      "examples": ["Tracer l'histogramme des notes."],
+      "occurrences": [{"doc": "final-2022-corr", "item": "3.1", "points": 4}],
+      "pitfalls": ["oublier les étiquettes d'axes"],
+      "refs": ["ch1"]
+    },
+    {
+      "id": "mean-variance",
+      "kind": "question",
+      "chapter": 1,
+      "title": "Moyenne et variance",
+      "description": "Calculer la moyenne et la variance d'une série.",
+      "examples": ["Calculer la variance de la série donnée."],
+      "occurrences": [
+        {"doc": "final-2022-corr", "item": "1.1", "points": 2},
+        {"doc": "final-2023-corr", "item": "1.2", "points": 3},
+        {"doc": "midterm-2023-corr", "item": "1.1", "points": 2}
+      ],
+      "pitfalls": ["diviser par n au lieu de n-1"],
+      "refs": ["ch1"]
+    },
+    {
+      "id": "confidence-interval",
+      "kind": "question",
+      "chapter": 2,
+      "title": "Intervalle de confiance",
+      "description": "Construire un intervalle de confiance pour une moyenne.",
+      "examples": ["Donner un intervalle de confiance à 95 %."],
+      "occurrences": [{"doc": "final-2023-corr", "item": "2.1", "points": 4}],
+      "pitfalls": [],
+      "refs": ["ch2"]
+    }
+  ]
+}

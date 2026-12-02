@@ -1,0 +1,26 @@
+docs:
+  - id: ch1
+    kind: chapter
+    pdf: sources/cours.pdf
+    pages: [1, 10]
+    meta: {chapter: 1}
+  - id: ch2
+    kind: chapter
+    pdf: sources/cours.pdf
+    pages: [11, 20]
+    meta: {chapter: 2}
+  - id: final-2022-corr
+    kind: exam_correction
+    pdf: sources/annales.pdf
+    pages: [1, 4]
+    meta: {exam_kind: final, year: 2022}
+  - id: final-2023-corr
+    kind: exam_correction
+    pdf: sources/annales.pdf
+    pages: [5, 8]
+    meta: {exam_kind: final, year: 2023}
+  - id: midterm-2023-corr
+    kind: exam_correction
+    pdf: sources/annales.pdf
+    pages: [9, 10]
+    meta: {exam_kind: midterm, year: 2023}

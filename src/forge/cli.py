@@ -18,6 +18,7 @@ from forge import __version__
 COMMAND_MODULES: tuple[str, ...] = (
     "forge.sources.pdfsplit",
     "forge.sources.notebooks",
+    "forge.blueprint",
 )
 
 

@@ -1,0 +1,236 @@
+"""Exam blueprint: recurring question patterns and exercise themes per chapter.
+
+The blueprint is written by the ingest skill as ``blueprint.json`` next to
+``course.yaml``. This module defines its schema, cross-checks it against the
+source manifest, computes how often a pattern shows up in past exams, and renders
+the human-readable ``blueprint.md``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from collections import defaultdict
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal
+
+from pydantic import BaseModel, Field
+
+if TYPE_CHECKING:
+    from forge.course import Course
+
+_KEBAB = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+
+
+class Occurrence(BaseModel):
+    """One appearance of a pattern: item ``item`` of the correction ``doc``."""
+
+    doc: str
+    item: str
+    points: float
+
+
+class Pattern(BaseModel):
+    id: str
+    kind: Literal["question", "code"]
+    chapter: int
+    title: str
+    description: str
+    examples: list[str] = Field(default_factory=list)
+    occurrences: list[Occurrence] = Field(default_factory=list)
+    pitfalls: list[str] = Field(default_factory=list)
+    refs: list[str] = Field(default_factory=list)
+
+
+class ChapterInfo(BaseModel):
+    n: int
+    title: str
+    doc_ids: list[str] = Field(default_factory=list)
+
+
+class Theme(BaseModel):
+    """A recurring exercise theme; ``occurrences`` are exam_correction doc ids."""
+
+    id: str
+    title: str
+    kinds: list[str] = Field(default_factory=list)
+    points_range: tuple[float, float]
+    chapters: list[int] = Field(default_factory=list)
+    occurrences: list[str] = Field(default_factory=list)
+
+
+class Blueprint(BaseModel):
+    course: str
+    chapters: list[ChapterInfo]
+    exercise_themes: list[Theme] = Field(default_factory=list)
+    patterns: list[Pattern] = Field(default_factory=list)
+
+
+def _corrections(course: Course) -> dict[str, str | None]:
+    """Map each exam_correction doc id to its ``meta['exam_kind']`` (or None)."""
+    return {
+        d.id: d.meta.get("exam_kind")
+        for d in course.manifest.docs
+        if d.kind == "exam_correction"
+    }
+
+
+def validate_blueprint(bp: Blueprint, course: Course) -> list[str]:
+    """Return human-readable errors; an empty list means the blueprint is sound."""
+    errors: list[str] = []
+    kinds = {d.id: d.kind for d in course.manifest.docs}
+    corrections = _corrections(course)
+
+    def check_doc(doc: str, where: str) -> None:
+        if doc not in kinds:
+            errors.append(f"{where}: unknown doc id {doc!r}")
+        elif kinds[doc] != "exam_correction":
+            errors.append(
+                f"{where}: doc {doc!r} is a {kinds[doc]!r}, expected 'exam_correction'"
+            )
+
+    seen: set[str] = set()
+    for p in bp.patterns:
+        if p.id in seen:
+            errors.append(f"duplicate pattern id {p.id!r}")
+        seen.add(p.id)
+        if not _KEBAB.match(p.id):
+            errors.append(f"pattern id {p.id!r} is not kebab-case")
+        for occ in p.occurrences:
+            check_doc(occ.doc, f"pattern {p.id!r} occurrence {occ.item}")
+    for t in bp.exercise_themes:
+        for doc in t.occurrences:
+            check_doc(doc, f"theme {t.id!r}")
+
+    defined = {c.n for c in bp.chapters}
+    referenced: dict[int, list[str]] = defaultdict(list)
+    for p in bp.patterns:
+        referenced[p.chapter].append(f"pattern {p.id!r}")
+    for t in bp.exercise_themes:
+        for n in t.chapters:
+            referenced[n].append(f"theme {t.id!r}")
+    for n in sorted(referenced):
+        if n not in defined:
+            errors.append(
+                f"chapter {n} is referenced by {', '.join(referenced[n])} "
+                "but not defined in 'chapters'"
+            )
+    for c in bp.chapters:
+        for doc in c.doc_ids:
+            if doc not in kinds:
+                errors.append(f"chapter {c.n}: unknown doc id {doc!r}")
+
+    used = {o.doc for p in bp.patterns for o in p.occurrences}
+    used.update(doc for t in bp.exercise_themes for doc in t.occurrences)
+    for doc, exam_kind in corrections.items():
+        if doc not in used:
+            errors.append(f"correction doc {doc!r} has no occurrence in the blueprint")
+        if not exam_kind:
+            errors.append(
+                f"correction doc {doc!r} has no meta 'exam_kind' "
+                "(needed to count exam frequencies)"
+            )
+    return errors
+
+
+def frequency(
+    bp: Blueprint, course: Course, pattern_id: str, exam_kind: str
+) -> tuple[int, int]:
+    """(# exams of ``exam_kind`` containing the pattern, # exams of that kind).
+
+    An exam is an exam_correction doc whose ``meta['exam_kind']`` equals
+    ``exam_kind``; several occurrences in one exam count once.
+    """
+    pattern = next((p for p in bp.patterns if p.id == pattern_id), None)
+    if pattern is None:
+        raise ValueError(f"unknown pattern id {pattern_id!r}")
+    exams = {doc for doc, k in _corrections(course).items() if k == exam_kind}
+    hits = {o.doc for o in pattern.occurrences} & exams
+    return len(hits), len(exams)
+
+
+def _fmt_points(value: float) -> str:
+    return f"{value:.1f}".rstrip("0").rstrip(".")
+
+
+def render_markdown(bp: Blueprint, course: Course) -> str:
+    """Patterns grouped by chapter, most frequent in finals first."""
+    titles = {c.n: c.title for c in bp.chapters}
+    by_chapter: dict[int, list[Pattern]] = defaultdict(list)
+    for p in bp.patterns:
+        by_chapter[p.chapter].append(p)
+
+    out = [f"# Blueprint — {bp.course}", ""]
+    for n in sorted(set(titles) | set(by_chapter)):
+        patterns = by_chapter.get(n, [])
+        heading = f"## Chapter {n}" + (f" — {titles[n]}" if n in titles else "")
+        out += [heading, ""]
+        ranked = sorted(
+            patterns,
+            key=lambda p: (-frequency(bp, course, p.id, "final")[0], p.id),
+        )
+        for p in ranked:
+            fk, fn = frequency(bp, course, p.id, "final")
+            mk, mn = frequency(bp, course, p.id, "midterm")
+            line = (
+                f"- **{p.title}** ({p.kind.capitalize()}) "
+                f"final {fk}/{fn} · midterm {mk}/{mn}"
+            )
+            if p.occurrences:
+                mean = sum(o.points for o in p.occurrences) / len(p.occurrences)
+                line += f" · ~{_fmt_points(mean)} pt"
+            if p.pitfalls:
+                line += " — " + "; ".join(p.pitfalls)
+            out.append(line)
+        out.append("")
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+def _cmd_blueprint_md(args: argparse.Namespace) -> int:
+    from forge.course import load_course
+
+    course_dir = Path(args.course_dir)
+    try:
+        course = load_course(course_dir)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    if course.blueprint is None:
+        print(f"error: {course_dir / 'blueprint.json'} not found", file=sys.stderr)
+        return 1
+    target = course_dir / "blueprint.md"
+    target.write_text(render_markdown(course.blueprint, course), encoding="utf-8")
+    print(target)
+    return 0
+
+
+def _cmd_course_check(args: argparse.Namespace) -> int:
+    from forge.course import check_course, load_course
+
+    try:
+        errors = check_course(load_course(Path(args.course_dir)))
+    except (OSError, ValueError) as exc:
+        errors = [str(exc)]
+    for err in errors:
+        print(f"error: {err}", file=sys.stderr)
+    if errors:
+        return 1
+    print("course OK")
+    return 0
+
+
+def register(sub: argparse._SubParsersAction) -> None:
+    course = sub.add_parser("course", help="course configuration commands")
+    course_sub = course.add_subparsers(dest="course_command", metavar="<subcommand>", required=True)
+    check = course_sub.add_parser(
+        "check", help="validate course.yaml, the manifest and blueprint.json"
+    )
+    check.add_argument("course_dir", help="course directory")
+    check.set_defaults(func=_cmd_course_check)
+
+    blueprint = sub.add_parser("blueprint", help="blueprint commands")
+    bp_sub = blueprint.add_subparsers(dest="blueprint_command", metavar="<subcommand>", required=True)
+    md = bp_sub.add_parser("md", help="write blueprint.md from blueprint.json")
+    md.add_argument("course_dir", help="course directory")
+    md.set_defaults(func=_cmd_blueprint_md)

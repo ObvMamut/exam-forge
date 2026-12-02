@@ -1,0 +1,28 @@
+name: Statistique de base
+code: TEST101
+language: fr
+formats:
+  final:
+    duration: 2h
+    total_points: 20
+    exercises: 3
+    header:
+      course_line: "TEST101 - Statistique de base"
+      year_label: "Année {year}"
+      title: "Examen final"
+      rules: "Calculatrice autorisée. Aucun autre document."
+  midterm:
+    duration: 1h
+    total_points: 20
+    exercises: 2
+    header:
+      course_line: "TEST101 - Statistique de base"
+      year_label: "Année {year}"
+      title: "Examen partiel"
+      rules: "Calculatrice autorisée. Aucun autre document."
+difficulty:
+  1: "Application directe du cours"
+  2: "Raisonnement en plusieurs étapes"
+  3: "Question ouverte"
+sources:
+  - sources/manifest.yaml

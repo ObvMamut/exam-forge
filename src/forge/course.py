@@ -1,14 +1,21 @@
-"""Course models: source manifest (and, later, course configuration)."""
+"""Course models: source manifest, course configuration, and the loaded course."""
 
 from __future__ import annotations
 
+import datetime
+import re
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from forge.blueprint import Blueprint, validate_blueprint
 
 DocKind = Literal["exam_subject", "exam_correction", "chapter", "refcard", "lab", "other"]
+
+_DOC_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+HEADER_KEYS = ("course_line", "year_label", "title", "rules")
 
 
 class SourceDoc(BaseModel):
@@ -25,6 +32,31 @@ class SourceDoc(BaseModel):
     pages: tuple[int, int] | None = None
     notebook: Path | None = None
     meta: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("id")
+    @classmethod
+    def _check_id(cls, value: str) -> str:
+        if not _DOC_ID.match(value):
+            raise ValueError(
+                f"invalid doc id {value!r}: use letters, digits, '.', '_' or '-', "
+                "starting with a letter or digit (no path separators)"
+            )
+        return value
+
+    @field_validator("meta", mode="before")
+    @classmethod
+    def _coerce_meta(cls, value: Any) -> Any:
+        """YAML parses ``chapter: 3`` as an int; keep meta values as strings."""
+        if not isinstance(value, dict):
+            return value
+        coerced: dict[Any, Any] = {}
+        for key, item in value.items():
+            if isinstance(item, bool):
+                item = str(item).lower()
+            elif isinstance(item, int | float | datetime.date):
+                item = str(item)
+            coerced[key] = item
+        return coerced
 
     @model_validator(mode="after")
     def _check_source(self) -> SourceDoc:
@@ -65,3 +97,100 @@ def load_manifest(course_dir: Path) -> SourceManifest:
         raise ValueError(f"{path}: expected a mapping with a top-level 'docs' list")
     data["course_dir"] = course_dir
     return SourceManifest.model_validate(data)
+
+
+class ExamFormat(BaseModel):
+    """Layout of one kind of exam (``final``, ``midterm``, ...).
+
+    ``header`` holds ``course_line``, ``year_label`` (a format string containing
+    ``{year}``), ``title`` and ``rules`` (the verbatim rules paragraph).
+    """
+
+    kind: str
+    duration: str
+    total_points: float
+    exercises: int
+    header: dict[str, str]
+
+
+class CourseConfig(BaseModel):
+    name: str
+    code: str
+    language: str
+    formats: dict[str, ExamFormat]
+    difficulty: dict[int, str] = Field(default_factory=dict)
+    sources: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _default_format_kind(cls, data: Any) -> Any:
+        """In course.yaml formats are keyed by kind, so ``kind`` may be omitted."""
+        if isinstance(data, dict) and isinstance(data.get("formats"), dict):
+            formats = {
+                key: {"kind": key, **val} if isinstance(val, dict) else val
+                for key, val in data["formats"].items()
+            }
+            data = {**data, "formats": formats}
+        return data
+
+
+class Course(BaseModel):
+    dir: Path
+    config: CourseConfig
+    manifest: SourceManifest
+    blueprint: Blueprint | None = None
+
+
+def load_course(course_dir: Path) -> Course:
+    """Load ``course.yaml``, ``sources/manifest.yaml`` and, if present, ``blueprint.json``."""
+    course_dir = Path(course_dir)
+    config_path = course_dir / "course.yaml"
+    data = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    if not isinstance(data, dict):
+        raise ValueError(f"{config_path}: expected a mapping")
+    blueprint_path = course_dir / "blueprint.json"
+    blueprint = (
+        Blueprint.model_validate_json(blueprint_path.read_text(encoding="utf-8"))
+        if blueprint_path.exists()
+        else None
+    )
+    return Course(
+        dir=course_dir,
+        config=CourseConfig.model_validate(data),
+        manifest=load_manifest(course_dir),
+        blueprint=blueprint,
+    )
+
+
+def validate_config(config: CourseConfig) -> list[str]:
+    """Errors in the course configuration (format headers above all)."""
+    errors: list[str] = []
+    for key, fmt in config.formats.items():
+        if fmt.kind != key:
+            errors.append(f"format {key!r}: kind {fmt.kind!r} does not match its key")
+        missing = [k for k in HEADER_KEYS if k not in fmt.header]
+        if missing:
+            errors.append(f"format {key!r}: header lacks {', '.join(missing)}")
+        year_label = fmt.header.get("year_label")
+        if year_label is not None and "{year}" not in year_label:
+            errors.append(
+                f"format {key!r}: header year_label {year_label!r} must contain '{{year}}'"
+            )
+    return errors
+
+
+def check_course(course: Course) -> list[str]:
+    """Everything ``forge course check`` reports: config, then blueprint."""
+    errors = validate_config(course.config)
+    if course.blueprint is None:
+        errors.append(
+            f"{course.dir / 'blueprint.json'} not found (the ingest step writes it)"
+        )
+    else:
+        errors += validate_blueprint(course.blueprint, course)
+        if course.blueprint.course != course.config.code:
+            errors.append(
+                f"blueprint course {course.blueprint.course!r} does not match "
+                f"course code {course.config.code!r}"
+            )
+    return errors

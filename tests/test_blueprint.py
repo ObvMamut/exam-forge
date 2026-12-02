@@ -1,0 +1,232 @@
+import shutil
+from pathlib import Path
+
+import pytest
+import yaml
+from pydantic import ValidationError
+
+from forge.blueprint import (
+    Blueprint,
+    Occurrence,
+    frequency,
+    render_markdown,
+    validate_blueprint,
+)
+from forge.cli import main
+from forge.course import Course, SourceDoc, check_course, load_course
+
+FIXTURE = Path(__file__).parent / "fixtures" / "course_min"
+
+
+@pytest.fixture
+def course_dir(tmp_path: Path) -> Path:
+    dest = tmp_path / "course"
+    shutil.copytree(FIXTURE, dest)
+    return dest
+
+
+def _with_blueprint(course: Course, **changes) -> tuple[Blueprint, Course]:
+    bp = course.blueprint.model_copy(update=changes)
+    return bp, course.model_copy(update={"blueprint": bp})
+
+
+def test_load_course_min():
+    course = load_course(FIXTURE)
+    assert course.config.code == "TEST101"
+    assert course.config.language == "fr"
+    assert course.config.difficulty[2] == "Raisonnement en plusieurs étapes"
+    final = course.config.formats["final"]
+    assert final.kind == "final"
+    assert final.total_points == 20
+    assert final.header["year_label"] == "Année {year}"
+    assert [d.id for d in course.manifest.docs][:2] == ["ch1", "ch2"]
+    assert course.manifest.docs[2].meta == {"exam_kind": "final", "year": "2022"}
+    assert course.blueprint is not None
+    assert {p.id for p in course.blueprint.patterns} == {
+        "histogram-code",
+        "mean-variance",
+        "confidence-interval",
+    }
+    assert validate_blueprint(course.blueprint, course) == []
+    assert check_course(course) == []
+
+
+def test_load_course_without_blueprint(course_dir):
+    (course_dir / "blueprint.json").unlink()
+    course = load_course(course_dir)
+    assert course.blueprint is None
+    assert any("blueprint" in e for e in check_course(course))
+
+
+def test_validate_flags_unknown_doc():
+    course = load_course(FIXTURE)
+    patterns = list(course.blueprint.patterns)
+    patterns[1] = patterns[1].model_copy(
+        update={"occurrences": [*patterns[1].occurrences, Occurrence(doc="nope", item="9.9", points=1)]}
+    )
+    bp, course = _with_blueprint(course, patterns=patterns)
+    errors = validate_blueprint(bp, course)
+    assert any("nope" in e and "mean-variance" in e for e in errors)
+
+
+def test_validate_flags_non_correction_doc_and_theme_doc():
+    course = load_course(FIXTURE)
+    patterns = list(course.blueprint.patterns)
+    patterns[0] = patterns[0].model_copy(
+        update={"occurrences": [Occurrence(doc="ch1", item="1", points=1)]}
+    )
+    themes = [course.blueprint.exercise_themes[0].model_copy(update={"occurrences": ["ghost"]})]
+    bp, course = _with_blueprint(course, patterns=patterns, exercise_themes=themes)
+    errors = validate_blueprint(bp, course)
+    assert any("ch1" in e and "exam_correction" in e for e in errors)
+    assert any("ghost" in e for e in errors)
+
+
+def test_validate_flags_duplicate_pattern():
+    course = load_course(FIXTURE)
+    patterns = [*course.blueprint.patterns, course.blueprint.patterns[0]]
+    bp, course = _with_blueprint(course, patterns=patterns)
+    errors = validate_blueprint(bp, course)
+    assert any("duplicate" in e and "histogram-code" in e for e in errors)
+
+
+def test_validate_flags_bad_pattern_id():
+    course = load_course(FIXTURE)
+    patterns = [course.blueprint.patterns[0].model_copy(update={"id": "Not_Kebab"})]
+    bp, course = _with_blueprint(course, patterns=patterns)
+    assert any("Not_Kebab" in e and "kebab" in e for e in validate_blueprint(bp, course))
+
+
+def test_validate_flags_undefined_chapter():
+    course = load_course(FIXTURE)
+    patterns = [course.blueprint.patterns[0].model_copy(update={"chapter": 7})]
+    themes = [course.blueprint.exercise_themes[0].model_copy(update={"chapters": [8]})]
+    bp, course = _with_blueprint(course, patterns=patterns, exercise_themes=themes)
+    errors = validate_blueprint(bp, course)
+    assert any("chapter 7" in e for e in errors)
+    assert any("chapter 8" in e for e in errors)
+
+
+def test_validate_flags_correction_without_occurrence():
+    course = load_course(FIXTURE)
+    patterns = [p for p in course.blueprint.patterns if p.id != "mean-variance"]
+    # midterm-2023-corr is only referenced by mean-variance and by the theme.
+    themes = [
+        t.model_copy(update={"occurrences": ["final-2022-corr", "final-2023-corr"]})
+        for t in course.blueprint.exercise_themes
+    ]
+    bp, course = _with_blueprint(course, patterns=patterns, exercise_themes=themes)
+    errors = validate_blueprint(bp, course)
+    assert any("midterm-2023-corr" in e and "no occurrence" in e for e in errors)
+    assert not any("final-2022-corr" in e for e in errors)
+
+
+def test_validate_flags_correction_without_exam_kind():
+    course = load_course(FIXTURE)
+    docs = [*course.manifest.docs, SourceDoc(id="orphan-corr", kind="exam_correction", pdf="x.pdf")]
+    course = course.model_copy(update={"manifest": course.manifest.model_copy(update={"docs": docs})})
+    errors = validate_blueprint(course.blueprint, course)
+    assert any("orphan-corr" in e and "exam_kind" in e for e in errors)
+
+
+def test_frequency_counts_exams_not_occurrences():
+    course = load_course(FIXTURE)
+    patterns = list(course.blueprint.patterns)
+    mv = patterns[1]
+    assert mv.id == "mean-variance"
+    twice = mv.model_copy(
+        update={
+            "occurrences": [
+                Occurrence(doc="final-2022-corr", item="1.1", points=2),
+                Occurrence(doc="final-2022-corr", item="1.3", points=1),
+            ]
+        }
+    )
+    patterns[1] = twice
+    bp, course = _with_blueprint(course, patterns=patterns)
+    assert frequency(bp, course, "mean-variance", "final") == (1, 2)
+    assert frequency(bp, course, "mean-variance", "midterm") == (0, 1)
+
+
+def test_frequency_fixture_and_unknown_pattern():
+    course = load_course(FIXTURE)
+    bp = course.blueprint
+    assert frequency(bp, course, "mean-variance", "final") == (2, 2)
+    assert frequency(bp, course, "mean-variance", "midterm") == (1, 1)
+    assert frequency(bp, course, "confidence-interval", "final") == (1, 2)
+    assert frequency(bp, course, "confidence-interval", "unknown-kind") == (0, 0)
+    with pytest.raises(ValueError, match="nope"):
+        frequency(bp, course, "nope", "final")
+
+
+def test_markdown_sorted_by_final_frequency():
+    course = load_course(FIXTURE)
+    md = render_markdown(course.blueprint, course)
+    lines = md.splitlines()
+    mean = "- **Moyenne et variance** (Question) final 2/2 · midterm 1/1 · ~2.3 pt — diviser par n au lieu de n-1"
+    hist = "- **Tracer un histogramme** (Code) final 1/2 · midterm 0/1 · ~4 pt — oublier les étiquettes d'axes"
+    assert mean in lines
+    assert hist in lines
+    assert lines.index(mean) < lines.index(hist)
+    assert any("Statistiques descriptives" in ln and ln.startswith("#") for ln in lines)
+    assert lines.index(hist) < next(i for i, ln in enumerate(lines) if "Estimation" in ln)
+    # No pitfalls: no trailing dash.
+    assert "- **Intervalle de confiance** (Question) final 1/2 · midterm 0/1 · ~4 pt" in lines
+
+
+def test_header_check_reports_missing_keys_and_year_placeholder(course_dir):
+    path = course_dir / "course.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    del data["formats"]["final"]["header"]["rules"]
+    data["formats"]["midterm"]["header"]["year_label"] = "Année"
+    path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+    errors = check_course(load_course(course_dir))
+    assert any("final" in e and "rules" in e for e in errors)
+    assert any("midterm" in e and "{year}" in e for e in errors)
+
+
+def test_cli_course_check_ok_and_failing(course_dir, capsys):
+    assert main(["course", "check", str(course_dir)]) == 0
+    bp = course_dir / "blueprint.json"
+    bp.write_text(bp.read_text(encoding="utf-8").replace('"final-2023-corr", "item": "2.1"', '"ghost", "item": "2.1"'), encoding="utf-8")
+    capsys.readouterr()
+    assert main(["course", "check", str(course_dir)]) == 1
+    assert "ghost" in capsys.readouterr().err
+
+
+def test_cli_course_check_missing_config(tmp_path, capsys):
+    assert main(["course", "check", str(tmp_path)]) == 1
+    assert "course.yaml" in capsys.readouterr().err
+
+
+def test_cli_blueprint_md_writes_file(course_dir):
+    assert main(["blueprint", "md", str(course_dir)]) == 0
+    text = (course_dir / "blueprint.md").read_text(encoding="utf-8")
+    assert "**Moyenne et variance**" in text
+
+
+def test_cli_blueprint_md_without_blueprint(course_dir, capsys):
+    (course_dir / "blueprint.json").unlink()
+    assert main(["blueprint", "md", str(course_dir)]) == 1
+    assert "blueprint.json" in capsys.readouterr().err
+
+
+def test_source_doc_meta_coerces_scalars():
+    doc = SourceDoc(
+        id="d", kind="chapter", pdf="a.pdf", meta={"chapter": 3, "year": 2024, "x": 1.5, "s": "t"}
+    )
+    assert doc.meta == {"chapter": "3", "year": "2024", "x": "1.5", "s": "t"}
+    with pytest.raises(ValidationError):
+        SourceDoc(id="d", kind="chapter", pdf="a.pdf", meta={"bad": [1, 2]})
+
+
+@pytest.mark.parametrize("bad", ["a/b", ".hidden", "..", "", "-x", "a b", "a\\b"])
+def test_source_doc_rejects_bad_ids(bad):
+    with pytest.raises(ValidationError) as exc:
+        SourceDoc(id=bad, kind="chapter", pdf="a.pdf")
+    assert repr(bad) in str(exc.value) or bad in str(exc.value)
+
+
+@pytest.mark.parametrize("good", ["ch1", "final-2022-corr", "a.b_c-1", "7zip"])
+def test_source_doc_accepts_good_ids(good):
+    assert SourceDoc(id=good, kind="chapter", pdf="a.pdf").id == good
