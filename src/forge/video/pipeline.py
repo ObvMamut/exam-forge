@@ -110,6 +110,15 @@ def _ffmpeg(*args: str) -> None:
     _run(["ffmpeg", "-y", "-loglevel", "error", "-nostdin", *args])
 
 
+def _partial(path: Path) -> Path:
+    """Sibling temp name keeping the extension, so ffmpeg still picks the format.
+
+    Outputs are written there and renamed, so a killed run cannot leave a
+    partial file that looks fresh.
+    """
+    return path.with_name(f"{path.stem}.part{path.suffix}")
+
+
 def _probe(path: Path) -> float:
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration",
@@ -130,6 +139,7 @@ def _read_durations(project: Path) -> dict[str, float]:
 
 
 def tts(project: Path) -> int:
+    project = project.resolve()
     spec = load_spec(project)
     onnx, config = voice_paths(spec.voice)
     if not (onnx.exists() and config.exists()):
@@ -145,8 +155,10 @@ def tts(project: Path) -> int:
         if not _fresh(wav, project / "video.yaml"):
             voice = voice or PiperVoice.load(onnx, config_path=config)
             print(f"tts: {scene.id}")
-            with wave.open(str(wav), "wb") as out:
+            tmp = _partial(wav)
+            with wave.open(str(tmp), "wb") as out:
                 voice.synthesize_wav(scene.narration, out)
+            tmp.replace(wav)
         with wave.open(str(wav), "rb") as w:
             durations[scene.id] = round(w.getnframes() / w.getframerate(), 3)
     path = project / "durations.json"
@@ -163,6 +175,7 @@ def render_scene(
     project: Path, spec: VideoSpec, scene: VideoScene, duration: float
 ) -> Path:
     """Render one scene with manim into ``render/<id>.mp4`` (always)."""
+    project = project.resolve()  # manim runs with cwd=project
     media = project / "render" / "_media"
     env = {**os.environ, "FORGE_SCENE_DURATION": str(duration)}
     _run(
@@ -176,11 +189,14 @@ def render_scene(
     # Several quality dirs can coexist; take the newest.
     newest = max(produced, key=lambda p: p.stat().st_mtime_ns)
     dest = project / "render" / f"{scene.id}.mp4"
-    shutil.copyfile(newest, dest)
+    tmp = _partial(dest)
+    shutil.copyfile(newest, tmp)
+    tmp.replace(dest)
     return dest
 
 
 def render(project: Path, only: str | None = None) -> int:
+    project = project.resolve()
     spec = load_spec(project)
     durations = _read_durations(project)
     scenes = [s for s in spec.scenes if only in (None, s.id)]
@@ -204,6 +220,7 @@ def render(project: Path, only: str | None = None) -> int:
 def _mux_scene(video: Path, audio: Path, out: Path) -> float:
     """Mux one scene; return its length (the longer of video and audio)."""
     vdur, adur = _probe(video), _probe(audio)
+    tmp = _partial(out)
     length = max(vdur, adur)
     _ffmpeg(
         "-i", str(video), "-i", str(audio),
@@ -212,12 +229,14 @@ def _mux_scene(video: Path, audio: Path, out: Path) -> float:
         "[1:a]apad[a]",
         "-map", "[v]", "-map", "[a]", "-t", f"{length:.3f}",
         "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
-        "-ar", "44100", "-ac", "1", str(out),
+        "-ar", "44100", "-ac", "1", str(tmp),
     )
+    tmp.replace(out)
     return length
 
 
 def assemble(project: Path) -> int:
+    project = project.resolve()
     spec = load_spec(project)
     build = project / "build"
     build.mkdir(exist_ok=True)
@@ -238,8 +257,10 @@ def assemble(project: Path) -> int:
         listing.write_text(
             "".join(f"file '{p.name}'\n" for p in parts), encoding="utf-8"
         )
+        tmp = _partial(lecture)
         _ffmpeg("-f", "concat", "-safe", "0", "-i", str(listing),
-                "-c", "copy", str(lecture))
+                "-c", "copy", str(tmp))
+        tmp.replace(lecture)
     srt = project / "lecture.srt"
     if not _fresh(srt, lecture, project / "video.yaml"):
         srt.write_text(srt_cues(lengths), encoding="utf-8")
@@ -250,6 +271,7 @@ def assemble(project: Path) -> int:
 
 
 def frames(project: Path) -> int:
+    project = project.resolve()
     spec = load_spec(project)
     out_dir = project / "frames"
     out_dir.mkdir(exist_ok=True)
@@ -259,7 +281,9 @@ def frames(project: Path) -> int:
                           ("end", ["-sseof", "-0.1"])):
             png = out_dir / f"{scene.id}_{tag}.png"
             if not _fresh(png, video):
-                _ffmpeg(*seek, "-i", str(video), "-frames:v", "1", str(png))
+                tmp = _partial(png)
+                _ffmpeg(*seek, "-i", str(video), "-frames:v", "1", str(tmp))
+                tmp.replace(png)
     return 0
 
 
@@ -267,6 +291,7 @@ def frames(project: Path) -> int:
 
 
 def build(project: Path) -> int:
+    project = project.resolve()
     for step in (tts, render, assemble, frames):
         if (code := step(project)) != 0:
             return code

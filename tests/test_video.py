@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from forge.video.pipeline import split_sentences, srt_cues
+from forge.video.setup import DEFAULT_VOICE, voice_paths
 
 _HAVE_STACK = (
     importlib.util.find_spec("manim") is not None
@@ -24,8 +25,10 @@ _HAVE_STACK = (
     and shutil.which("dvisvgm") is not None
     and shutil.which("ffmpeg") is not None
 )
+_HAVE_VOICE = all(p.exists() for p in voice_paths(DEFAULT_VOICE))
 needs_stack = pytest.mark.skipif(
-    not _HAVE_STACK, reason="needs manim, piper, dvisvgm and ffmpeg"
+    not (_HAVE_STACK and _HAVE_VOICE),
+    reason="needs manim, piper, dvisvgm, ffmpeg and the voice (run forge setup-video)",
 )
 
 
@@ -148,8 +151,23 @@ def test_setup_video_reports_missing_dvisvgm(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(
         setup.shutil, "which", lambda t: None if t == "dvisvgm" else f"/bin/{t}"
     )
+    monkeypatch.setattr(setup, "_import_check", lambda module: None)
     monkeypatch.setattr(setup, "voice_dir", lambda: tmp_path)
     monkeypatch.setattr(setup, "_download", lambda url, dest: dest.write_text("x"))
     assert setup.setup_video() == 1
     assert "sudo xbps-install -S dvisvgm" in capsys.readouterr().out
     assert (tmp_path / "fr_FR-siwis-medium.onnx").exists()
+
+
+@pytest.mark.slow
+@needs_stack
+def test_build_with_relative_project_dir(tmp_path, monkeypatch):
+    from forge.cli import main
+
+    proj = tmp_path / "exams" / "v1"
+    proj.mkdir(parents=True)
+    _write_project(proj, [("a", "Bonjour tout le monde.")])
+    monkeypatch.chdir(tmp_path)
+    assert main(["video", "build", "exams/v1"]) == 0
+    assert (proj / "lecture.mp4").exists()
+    assert not (proj / "exams").exists()

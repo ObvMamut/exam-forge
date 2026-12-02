@@ -11,7 +11,7 @@ from pathlib import Path
 
 DEFAULT_VOICE = "fr_FR-siwis-medium"
 _HF_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
-_TOOLS = ("ffmpeg", "latex", "dvisvgm")
+_TOOLS = ("ffmpeg", "ffprobe", "latex", "dvisvgm")
 
 
 def voice_dir() -> Path:
@@ -42,6 +42,10 @@ def _download(url: str, dest: Path) -> None:
     tmp.replace(dest)
 
 
+def _import_check(module: str) -> None:
+    importlib.import_module(module)
+
+
 def setup_video(voice: str = DEFAULT_VOICE) -> int:
     missing = False
     for tool in _TOOLS:
@@ -54,7 +58,7 @@ def setup_video(voice: str = DEFAULT_VOICE) -> int:
             print("         sudo xbps-install -S dvisvgm")
     for mod in ("manim", "piper"):
         try:
-            importlib.import_module(mod)
+            _import_check(mod)
             print(f"ok       python module {mod}")
         except ImportError as exc:
             missing = True
