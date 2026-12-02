@@ -329,6 +329,43 @@ def test_whole_prompt_stays_on_one_page(exam, course, kind, filler_cm):
     edit_spec(exam, lambda s: pad_then_long_item(s, filler_cm, PROMPTS[kind]))
     tops = word_tops(render_exam(exam, course, "sujet"))
     assert tops["ZZFIRST"][0] == tops["ZZLAST"][0], "the prompt straddles a page break"
+    # ... and its 3 cm answer space still fits below the last line (A4 is 842 pt tall,
+    # the bottom margin 2 cm = 57 pt), whether or not the next item shares the page.
+    assert tops["ZZLAST"][1] + 3 * 28.35 <= 842 - 57, "no room left for the answer space"
+
+
+def heading_then_long_item(spec: dict, filler_cm: float) -> None:
+    """Exercise 1 is only a filler; exercise 2 (title ZZHEADING) opens with a long prompt."""
+    item = {"kind": "question", "points": 1, "pattern": "p", "solution": "s", "ref": "r", "space": "S"}
+    spec["exercises"][0]["body"] = [{"kind": "text", "body": rf"\noindent\rule{{0pt}}{{{filler_cm}cm}}"}]
+    spec["exercises"][1]["title"] = "ZZHEADING"
+    spec["exercises"][1]["body"] = [{**item, "prompt": PROMPTS["plain"]}]
+
+
+@needs_latex
+@pytest.mark.parametrize("filler_cm", [7.0, 9.0, 11.0, 13.0, 15.0])
+def test_exercise_heading_stays_with_its_first_item(exam, course, filler_cm):
+    # When the first item does not fit, it moves to the next page: the heading and the
+    # intro must follow instead of being stranded at the foot of the previous page.
+    edit_spec(exam, lambda s: heading_then_long_item(s, filler_cm))
+    tops = word_tops(render_exam(exam, course, "sujet"))
+    assert tops["ZZHEADING"][0] == tops["ZZFIRST"][0], "the heading is stranded from its item"
+
+
+@needs_latex
+def test_measuring_a_prompt_does_not_step_counters(exam, course):
+    # The prompt is typeset once to measure it, then for real: equation numbers must
+    # not count the measuring pass.
+    def change(spec):
+        item = {"kind": "question", "points": 5, "pattern": "p", "solution": "s", "ref": "r"}
+        spec["exercises"][0]["body"] = [
+            {**item, "prompt": r"Soit \begin{equation} a = 1 \end{equation} Calculer $a$."},
+            {**item, "prompt": r"Soit \begin{align} b &= 2 \\ c &= 3 \end{align} Calculer $b$."},
+        ]
+
+    edit_spec(exam, change)
+    text = flat(pdf_text(render_exam(exam, course, "sujet")))
+    assert re.findall(r"\((\d+)\)", text) == ["1", "2", "3"]  # equation (1), align (2) and (3)
 
 
 def many_answer_spaces(spec: dict) -> None:

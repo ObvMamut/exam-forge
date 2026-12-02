@@ -1,4 +1,26 @@
 <# One template for the blank paper (sujet) and the correction (corrige). #>
+<# Keep ``body`` (a block of LaTeX) plus ``space`` cm of answer space on one page when they
+   fit on one: set it in a box of the same width (as an environment, so listings work),
+   measure it and ask for that much room. Taller than 0.8 of the text height: run
+   ``fallback`` instead and let it break normally. #>
+<% macro keep(body, space, fallback) -%>
+\savecounters
+\begin{lrbox}{\promptbox}\begin{minipage}{\linewidth}\setlength{\parskip}{4pt}
+<< body >>
+\end{minipage}\end{lrbox}
+\restorecounters
+\setlength{\promptneed}{\dimexpr\ht\promptbox+\dp\promptbox+<< space >>cm+2\baselineskip\relax}
+\ifdim\promptneed<0.8\textheight\Needspace{\promptneed}\else<< fallback >>\fi
+<%- endmacro %>
+<% macro prompt_tex(b) %>\noindent\textbf{\color{navy}<< b.head >>} << b.prompt >>\par<% endmacro %>
+<% macro heading_tex(ex) %>\noindent{\color{navy}\large << labels.exercise >> << ex.number >><< colon >> << ex.title >>\hfill\small\itshape << ex.points >> << labels.points >>}\\[-6pt]
+{\color{navy}\rule{\linewidth}{0.5pt}}
+
+<% if ex.intro %>
+<< ex.intro >>
+
+<% endif %>
+<% endmacro %>
 \documentclass[11pt,a4paper]{article}
 \usepackage{fontspec}
 \usepackage[<< babel >>]{babel}
@@ -36,6 +58,17 @@
 \graphicspath{{../}}
 \newsavebox{\promptbox}
 \newlength{\promptneed}
+\makeatletter
+% Measuring a block typesets it once more: save every counter before and restore them
+% after (the way \include checkpoints them), so equation numbers and the like do not
+% count the measuring pass.
+\newcommand{\savecounters}{%
+  \def\@elt##1{\expandafter\xdef\csname svctr@##1\endcsname{\the\csname c@##1\endcsname}}%
+  \cl@@ckpt\let\@elt\relax}
+\newcommand{\restorecounters}{%
+  \def\@elt##1{\global\csname c@##1\endcsname=\csname svctr@##1\endcsname\relax}%
+  \cl@@ckpt\let\@elt\relax}
+\makeatother
 
 \begin{document}
 \raggedbottom
@@ -60,15 +93,15 @@
 \vspace{1em}
 <% for ex in exercises %>
 
+<# Sujet: the heading and intro stay with the exercise's first item (measured together,
+   with its answer space); the other cases keep the heading with a few lines. #>
+<% if not corrige and ex.blocks and ex.blocks[0].kind == "item" %>
+<< keep(heading_tex(ex) ~ prompt_tex(ex.blocks[0]), ex.blocks[0].space, "\\Needspace{6\\baselineskip}") >>
+<% else %>
 \Needspace{6\baselineskip}
-\bigskip
-\noindent{\color{navy}\large << labels.exercise >> << ex.number >><< colon >> << ex.title >>\hfill\small\itshape << ex.points >> << labels.points >>}\\[-6pt]
-{\color{navy}\rule{\linewidth}{0.5pt}}
-
-<% if ex.intro %>
-<< ex.intro >>
-
 <% endif %>
+\bigskip
+<< heading_tex(ex) >>
 <% if ex.last and not ex.blocks %>
 \par\label{bodyend}
 <% endif %>
@@ -85,19 +118,10 @@
 <% if b.last %>\par\label{bodyend}<% endif %>
 
 <% else %>
-<% set prompt_tex %>\noindent\textbf{\color{navy}<< b.head >>} << b.prompt >>\par<% endset %>
 <% if not corrige %>
-<# Keep the whole prompt and its answer space on one page when they fit on one: measure
-   the prompt (set in a box of the same width, as an environment so listings work) and
-   ask for that much room. A prompt taller than 0.8 of the text height is left to break
-   normally. #>
-\begin{lrbox}{\promptbox}\begin{minipage}{\linewidth}\setlength{\parskip}{4pt}
-<< prompt_tex >>
-\end{minipage}\end{lrbox}
-\setlength{\promptneed}{\dimexpr\ht\promptbox+\dp\promptbox+<< b.space >>cm+2\baselineskip\relax}
-\ifdim\promptneed<0.8\textheight\Needspace{\promptneed}\fi
+<< keep(prompt_tex(b), b.space, "") >>
 <% endif %>
-<< prompt_tex >>
+<< prompt_tex(b) >>
 <% if b.last and not corrige %>\par\label{bodyend}<% endif %>
 <% if corrige %>
 \begin{solutionbox}
