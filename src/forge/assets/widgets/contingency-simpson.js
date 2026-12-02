@@ -75,7 +75,7 @@
     raf = requestAnimationFrame(frame);
     return () => { dead = true; cancelAnimationFrame(raf); };
   }
-  const pct = (r, d) => (r * 100).toFixed(d === undefined ? 0 : d).replace(".", ",") + " %";
+  const pct = (r, d) => (r * 100).toFixed(d === undefined ? 0 : d) + " %";
 
   const STEPS = 2;
   const STRINGS = {

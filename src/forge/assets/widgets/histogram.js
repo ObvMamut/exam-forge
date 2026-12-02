@@ -60,7 +60,7 @@
     if (parent) parent.appendChild(n);
     return n;
   }
-  const fmt = (v) => String(+Number(v).toPrecision(4)).replace(".", ",");
+  const fmt = (v) => String(+Number(v).toPrecision(4));
   // Bar with 4px rounded data end (top), square at the baseline.
   function barPath(x, y, w, h, r) {
     r = Math.max(0, Math.min(r, w / 2, h));

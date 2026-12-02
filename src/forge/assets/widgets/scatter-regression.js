@@ -82,8 +82,8 @@
     raf = requestAnimationFrame(frame);
     return () => { dead = true; cancelAnimationFrame(raf); };
   }
-  const fmt = (v, d) => (Number.isFinite(v) ? v.toFixed(d === undefined ? 2 : d).replace(".", ",").replace("-", "−") : "n/a");
-  const tickFmt = (v) => String(+Number(v).toPrecision(4)).replace(".", ",");
+  const fmt = (v, d) => (Number.isFinite(v) ? v.toFixed(d === undefined ? 2 : d).replace("-", "−") : "n/a");
+  const tickFmt = (v) => String(+Number(v).toPrecision(4));
 
   const STRINGS = {
     en: {

@@ -58,7 +58,7 @@
     if (parent) parent.appendChild(n);
     return n;
   }
-  const fmt = (v) => String(+Number(v).toPrecision(4)).replace(".", ",");
+  const fmt = (v) => String(+Number(v).toPrecision(4));
 
   const STEPS = 4;
   const STRINGS = {
@@ -76,7 +76,7 @@
       head: ["Groupe", "Min", "Q1", "Médiane", "Q3", "Max", "Atypiques"], med: "méd. ", outlier: "Valeur atypique : ",
       captions: [
         "Les données", "La médiane partage les données en deux", "Les quartiles Q1 et Q3 : la boîte contient 50 % des données (IQR = Q3 − Q1)",
-        "Les moustaches vont jusqu'aux points dans [Q1 − 1,5·IQR ; Q3 + 1,5·IQR]", "Au-delà des barrières : valeurs atypiques",
+        "Les moustaches vont jusqu'aux points dans [Q1 − 1.5·IQR ; Q3 + 1.5·IQR]", "Au-delà des barrières : valeurs atypiques",
       ],
     },
   };

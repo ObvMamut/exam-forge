@@ -68,7 +68,7 @@
     raf = requestAnimationFrame(frame);
     return () => { dead = true; cancelAnimationFrame(raf); };
   }
-  const fmt = (v, d) => String(+Number(v).toFixed(d === undefined ? 3 : d)).replace(".", ",").replace("-", "−");
+  const fmt = (v, d) => String(+Number(v).toFixed(d === undefined ? 3 : d)).replace("-", "−");
 
   const STEPS = 2;
   const STRINGS = {
