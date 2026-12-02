@@ -6,6 +6,7 @@ to avoid clashing with braces and percent signs. Undefined names raise.
 
 from __future__ import annotations
 
+import math
 import re
 
 import jinja2
@@ -26,14 +27,22 @@ _TEX_SPECIAL = re.compile("[" + re.escape("".join(_TEX_ESCAPES)) + "]")
 _NEG_ZERO = re.compile(r"^-(0(\.0+)?)$")
 
 
+def _finite(x: object) -> float:
+    """``float(x)``, refusing nan and infinities: they must never reach an exam."""
+    f = float(x)  # type: ignore[arg-type]
+    if not math.isfinite(f):
+        raise ValueError(f"non-finite value {f!r} cannot be printed")
+    return f
+
+
 def num(x: object, d: int = 2) -> str:
     """Fixed ``d`` decimals, ASCII minus, and never ``-0.00``."""
-    s = f"{float(x):.{d}f}"  # type: ignore[arg-type]
+    s = f"{_finite(x):.{d}f}"
     return _NEG_ZERO.sub(r"\1", s)
 
 
 def int_(x: object) -> str:
-    return str(int(round(float(x))))  # type: ignore[arg-type]
+    return str(int(round(_finite(x))))
 
 
 def tex(x: object) -> str:

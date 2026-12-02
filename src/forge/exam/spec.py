@@ -6,10 +6,16 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import yaml
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
-class Check(BaseModel):
+class _Strict(BaseModel):
+    """Unknown keys are errors, so a typo like ``nummeric: true`` fails loudly."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class Check(_Strict):
     """Assert ``eval(expr)`` against ``expect`` (both evaluated by ``forge verify``)."""
 
     expr: str
@@ -19,7 +25,7 @@ class Check(BaseModel):
     timeout: float = 10.0
 
 
-class Question(BaseModel):
+class Question(_Strict):
     kind: Literal["question"]
     points: float = Field(gt=0)
     pattern: str
@@ -38,7 +44,7 @@ class Question(BaseModel):
         return self
 
 
-class Code(BaseModel):
+class Code(_Strict):
     kind: Literal["code"]
     points: float = Field(gt=0)
     pattern: str
@@ -51,12 +57,12 @@ class Code(BaseModel):
     space: Literal["S", "M", "L"] = "M"
 
 
-class Text(BaseModel):
+class Text(_Strict):
     kind: Literal["text"]
     body: str
 
 
-class Figure(BaseModel):
+class Figure(_Strict):
     kind: Literal["figure"]
     path: str
     caption: str
@@ -66,14 +72,14 @@ class Figure(BaseModel):
 BodyItem = Annotated[Question | Code | Text | Figure, Field(discriminator="kind")]
 
 
-class Exercise(BaseModel):
+class Exercise(_Strict):
     title: str
     points: float = Field(gt=0)
     intro: str
     body: list[BodyItem]
 
 
-class ExamSpec(BaseModel):
+class ExamSpec(_Strict):
     course: str
     kind: str
     difficulty: int = Field(ge=1, le=5)

@@ -129,3 +129,27 @@ def test_num_and_int_filters():
 def test_make_env_custom_delimiters_and_loader():
     env = make_env(jinja2.DictLoader({"t": "<% if true %>x<< 1 >><% endif %><# c #>"}))
     assert env.get_template("t").render() == "x1"
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        _spec([_exercise([_question(nummeric=True)])]),
+        _spec([_exercise([_code(checks=[CHECK | {"timout": 1}])])]),
+        _spec([_exercise([{"kind": "text", "body": "x", "bodyy": "y"}])]),
+        _spec([_exercise([{"kind": "figure", "path": "f.pdf", "caption": "c", "widht": 1}])]),
+        _spec([_exercise([_question()]) | {"pts": 5}]),
+        _spec([], seeed=3),
+    ],
+    ids=["question", "check", "text", "figure", "exercise", "spec"],
+)
+def test_spec_rejects_unknown_keys(spec):
+    with pytest.raises(pydantic.ValidationError, match="Extra inputs are not permitted"):
+        ExamSpec.model_validate(spec)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize("flt", ["num", "num(1)", "int"])
+def test_num_rejects_non_finite(flt, bad):
+    with pytest.raises(ValueError, match="non-finite"):
+        render_text(f"<< v.x | {flt} >>", {"x": bad})
