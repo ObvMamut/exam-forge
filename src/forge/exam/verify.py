@@ -56,6 +56,8 @@ _TEMPLATE_SPAN = re.compile(r"<<.*?>>|<#.*?#>", re.DOTALL)
 _TRACEBACK_LINES = 15
 _REARM_MIN = 0.05  # seconds: an outer alarm whose deadline passed meanwhile fires this soon
 _MISSING = object()
+_DEFAULT_REL = Check.model_fields["rel"].default
+_DEFAULT_ABS = Check.model_fields["abs"].default
 _PATCHED = "shared modules must not be patched; undone"
 
 
@@ -65,13 +67,17 @@ class VerifyReport:
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     values: dict[str, str] = field(default_factory=dict)
+    tolerances: list[str] = field(default_factory=list)  # checks with a non-default rel or abs
 
     def text(self) -> str:
-        """The human-readable report: OK/FAIL line, errors, warnings, then values."""
+        """The human-readable report: OK/FAIL line, errors, warnings, widened tolerances, values."""
         head = "OK" if self.ok else "FAIL"
         lines = [f"{head}: {_count(self.errors, 'error')}, {_count(self.warnings, 'warning')}"]
         lines += [_entry("error", e) for e in self.errors]
         lines += [_entry("warning", w) for w in self.warnings]
+        if self.tolerances:
+            lines.append(f"tolerances other than the default (rel={_DEFAULT_REL:g}, abs={_DEFAULT_ABS:g}):")
+            lines += [f"  {t}" for t in self.tolerances]
         if self.values:
             lines.append("values:")
             lines += [f"  {name} = {value}" for name, value in self.values.items()]
@@ -142,7 +148,13 @@ def verify_exam(exam_dir: Path, course: Course) -> VerifyReport:
             # Last, and on a copy: Jinja is not sandboxed (``<< v.x.sort() or '' >>``).
             errors += _check_texts(spec, _copy_or_self(v))
 
-    report = VerifyReport(ok=not errors, errors=errors, warnings=warnings, values=values)
+    report = VerifyReport(
+        ok=not errors,
+        errors=errors,
+        warnings=warnings,
+        values=values,
+        tolerances=_tolerances(spec) if spec is not None else [],
+    )
     if report.ok and v is not None:
         write_state(exam_dir, hashes, course.dir, v)
     write_log(exam_dir, report)
@@ -437,6 +449,16 @@ def _check_patterns(spec: ExamSpec, course: Course) -> list[str]:
         f"{label}: pattern {item.pattern!r} is not in the blueprint"
         for label, item in _labelled(spec)
         if item.pattern not in known
+    ]
+
+
+def _tolerances(spec: ExamSpec) -> list[str]:
+    """Every check whose ``rel`` or ``abs`` is not the default: a wider one checks less."""
+    return [
+        f"{label} check {k} `{check.expr}`: rel={check.rel:g}, abs={check.abs:g}"
+        for label, item in _labelled(spec)
+        for k, check in enumerate(item.checks, start=1)
+        if (check.rel, check.abs) != (_DEFAULT_REL, _DEFAULT_ABS)
     ]
 
 

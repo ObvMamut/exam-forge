@@ -90,6 +90,25 @@ def test_selfcheck_warnings_are_verify_warnings(exam, course):
     assert report.warnings == ["selfcheck: Question 1.1: integer 40 not templated"]
 
 
+def test_log_lists_every_widened_tolerance(exam, course):
+    """A widened rel or abs makes a check weaker: the log shows each one to the reader."""
+    def change(spec):
+        body(spec, 0, 1)["checks"][1]["rel"] = 0.01
+        body(spec, 1, 1)["checks"][2].update(abs=100, rel=0.5)
+
+    log = exam / "verify.log"
+    assert verify_exam(exam, course).ok and "tolerance" not in log.read_text(encoding="utf-8")
+    edit_spec(exam, change)
+    assert verify_exam(exam, course).ok
+    lines = log.read_text(encoding="utf-8").splitlines()
+    start = lines.index("tolerances other than the default (rel=1e-06, abs=1e-09):")
+    assert lines[start + 1 : start + 3] == [
+        "  Question 1.1 check 2 `np.sqrt(((duree - duree.mean()) ** 2).sum() / (n - 1))`: rel=0.01, abs=1e-09",
+        "  Question 2.1 check 3 `ic_bas`: rel=0.5, abs=100",
+    ]
+    assert lines[start + 3] == "values:"
+
+
 def test_wrong_numeric_answer_fails(exam, course):
     def change(spec):
         check = body(spec, 0, 1)["checks"][0]

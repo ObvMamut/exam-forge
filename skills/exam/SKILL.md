@@ -420,7 +420,8 @@ forge verify <exam_dir> --course <course>
 It runs `build()`, checks that items add up to their exercise and exercises to the
 format's total, that every `pattern` is in `blueprint.json`, that every text renders, that
 the figures were written by this build, and runs every check. It writes `verify.log` and
-prints `OK`/`FAIL`, the errors, the warnings, then the values. Loop until it prints
+prints `OK`/`FAIL`, the errors, the warnings, every check whose `rel` or `abs` is not the
+default (the reader sees each widened tolerance), then the values. Loop until it prints
 `OK: 0 errors, 0 warnings`, or `OK` with only warnings about constants the statement
 itself sets (5c).
 
