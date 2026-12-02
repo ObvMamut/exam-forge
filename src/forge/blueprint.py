@@ -206,12 +206,17 @@ def _cmd_blueprint_md(args: argparse.Namespace) -> int:
 
 
 def _cmd_course_check(args: argparse.Namespace) -> int:
-    from forge.course import check_course, load_course
+    from forge.course import check_course, course_warnings, load_course
 
+    warnings: list[str] = []
     try:
-        errors = check_course(load_course(Path(args.course_dir)))
+        course = load_course(Path(args.course_dir))
+        errors = check_course(course)
+        warnings = course_warnings(course)
     except (OSError, ValueError) as exc:
         errors = [str(exc)]
+    for warning in warnings:
+        print(f"warning: {warning}", file=sys.stderr)
     for err in errors:
         print(f"error: {err}", file=sys.stderr)
     if errors:

@@ -17,8 +17,8 @@ DocKind = Literal["exam_subject", "exam_correction", "chapter", "refcard", "lab"
 _DOC_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 HEADER_KEYS = ("course_line", "year_label", "title", "rules")
 
-# Words printed on the exam, per course language (``fr`` is the fallback); ``labels``
-# in course.yaml is merged over them. ``pages_line`` takes ``{n}``, ``duration_line``
+# Words printed on the exam, per course language (``en`` is the fallback, as for the
+# lecture player and widgets); ``labels`` in course.yaml is merged over them. ``pages_line`` takes ``{n}``, ``duration_line``
 # takes ``{d}``. ``correction`` titles the corrected paper.
 DEFAULT_LABELS: dict[str, dict[str, str]] = {
     "fr": {
@@ -194,7 +194,7 @@ def load_course(course_dir: Path) -> Course:
 
 def exam_labels(config: CourseConfig) -> dict[str, str]:
     """The exam's words: the language's defaults overridden by ``config.labels``."""
-    return {**DEFAULT_LABELS.get(config.language, DEFAULT_LABELS["fr"]), **config.labels}
+    return {**DEFAULT_LABELS.get(config.language, DEFAULT_LABELS["en"]), **config.labels}
 
 
 def validate_config(config: CourseConfig) -> list[str]:
@@ -218,6 +218,18 @@ def validate_config(config: CourseConfig) -> list[str]:
                 f"format {key!r}: header year_label {year_label!r} must contain '{{year}}'"
             )
     return errors
+
+
+def course_warnings(course: Course) -> list[str]:
+    """What ``forge course check`` warns about without failing: exam words left in English."""
+    language = course.config.language
+    missing = [key for key in DEFAULT_LABELS["en"] if key not in course.config.labels]
+    if language in DEFAULT_LABELS or not missing:
+        return []
+    return [
+        f"language {language!r} has no built-in exam words: labels lacks "
+        f"{', '.join(missing)}, which will print in English"
+    ]
 
 
 def check_course(course: Course) -> list[str]:

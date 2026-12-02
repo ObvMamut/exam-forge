@@ -216,6 +216,13 @@ sources:
   (an older paper on another scale, a different number of exercises), the format follows
   the most recent paper and the older paper records its own value in its meta.
 - Copy the `difficulty` table above verbatim: `/exam` reads it.
+- **`labels`: the words the exam paper prints.** forge has them for `fr` and `en`; for
+  those, write `labels` only to match a word the papers print differently. For **any
+  other language**, write every key, in the papers' language and wording: `question`,
+  `code`, `exercise`, `points`, `solution`, `reference`, `correction` (the correction's
+  title), `pages_line` (with `{n}`, e.g. "Diese Klausur hat {n} Seiten."),
+  `duration_line` (with `{d}`). A missing key prints in English: `forge course check`
+  warns about it.
 
 ### 6. Write `blueprint.json`
 

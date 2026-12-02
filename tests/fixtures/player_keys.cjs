@@ -130,4 +130,10 @@ const out = {};
   out.lang_de = mounted[5];
   out.lang_missing = mounted[6];
 }
+{
+  // the player's own words: English for a language it has no words for
+  out.chrome_de = run([formula], null, "de").ids.prev.attrs["aria-label"];
+  out.chrome_fr_FR = run([formula], null, "fr-FR").ids.prev.attrs["aria-label"];
+  out.chrome_missing = run([formula], null, null).ids.prev.attrs["aria-label"];
+}
 process.stdout.write(JSON.stringify(out));

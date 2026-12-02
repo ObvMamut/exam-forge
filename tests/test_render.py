@@ -296,6 +296,48 @@ def test_english_labels_from_course_yaml(exam, course_dir):
     assert "Reference : TEST101 ch1" in corrige or "Reference: TEST101 ch1" in corrige
 
 
+@pytest.mark.parametrize(
+    ("language", "babel"),
+    [("fr", "french"), ("en", "english"), ("de", "ngerman"), ("es", "spanish"), ("it", "italian"),
+     ("pt", "portuguese"), ("nl", "dutch"), ("xx", "english")],
+)
+def test_babel_option_from_the_iso_code(exam, course_dir, language, babel):
+    edit_course(course_dir, lambda d: d.update(language=language))
+    tex = build_tex(exam, load_course(course_dir), "sujet")
+    assert rf"\usepackage[{babel}]{{babel}}" in tex
+
+
+def test_unknown_language_without_labels_gets_english_words(exam, course_dir):
+    edit_course(course_dir, lambda d: d.update(language="de"))
+    tex = build_tex(exam, load_course(course_dir), "sujet")
+    assert "Exercise" in tex and "Duration: 2h" in tex and "Exercice" not in tex
+
+
+GERMAN = {
+    "question": "Frage",
+    "code": "Code",
+    "exercise": "Aufgabe",
+    "points": "Pkt.",
+    "solution": "Lösung",
+    "reference": "Quelle",
+    "correction": "Lösungen",
+    "pages_line": "Diese Klausur hat {n} Seiten.",
+    "duration_line": "Dauer: {d}",
+}
+
+
+@needs_latex
+def test_german_course_renders(exam, course_dir):
+    edit_course(course_dir, lambda d: d.update(language="de", labels=GERMAN))
+    course = load_course(course_dir)
+    assert check_course(course) == []
+    sujet = flat(pdf_text(render_exam(exam, course, "sujet")))
+    assert "Aufgabe 1" in sujet and "Frage 1.1 (1 Pkt.):" in sujet
+    assert "Dauer: 2h" in sujet and "Diese Klausur hat" in sujet
+    corrige = flat(pdf_text(render_exam(exam, course, "corrige")))
+    assert "Lösungen" in corrige and "Quelle: TEST101 ch1" in corrige
+
+
 def test_unknown_label_key_is_a_course_error(course_dir):
     edit_course(course_dir, lambda d: d.update(labels={"questoin": "Q"}))
     errors = check_course(load_course(course_dir))

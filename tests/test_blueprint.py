@@ -13,7 +13,7 @@ from forge.blueprint import (
     validate_blueprint,
 )
 from forge.cli import main
-from forge.course import Course, SourceDoc, check_course, load_course
+from forge.course import DEFAULT_LABELS, Course, SourceDoc, check_course, course_warnings, exam_labels, load_course
 
 FIXTURE = Path(__file__).parent / "fixtures" / "course_min"
 
@@ -192,6 +192,39 @@ def test_cli_course_check_ok_and_failing(course_dir, capsys):
     capsys.readouterr()
     assert main(["course", "check", str(course_dir)]) == 1
     assert "ghost" in capsys.readouterr().err
+
+
+def _set_course(course_dir: Path, **changes) -> None:
+    path = course_dir / "course.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data.update(changes)
+    path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+
+
+def test_exam_labels_fall_back_to_english(course_dir):
+    _set_course(course_dir, language="de", labels={"exercise": "Aufgabe"})
+    labels = exam_labels(load_course(course_dir).config)
+    assert labels["exercise"] == "Aufgabe" and labels["question"] == "Question"
+    assert labels["duration_line"] == "Duration: {d}"
+
+
+def test_course_check_warns_about_missing_labels_for_another_language(course_dir, capsys):
+    _set_course(course_dir, language="de", labels={"exercise": "Aufgabe"})
+    course = load_course(course_dir)
+    [warning] = course_warnings(course)
+    assert "'de'" in warning and "question" in warning and "English" in warning
+    assert main(["course", "check", str(course_dir)]) == 0
+    captured = capsys.readouterr()
+    assert captured.err.startswith("warning: language 'de'") and "course OK" in captured.out
+
+
+def test_course_check_no_warning_for_fr_en_or_complete_labels(course_dir):
+    assert course_warnings(load_course(course_dir)) == []  # fr, no labels
+    _set_course(course_dir, language="en")
+    assert course_warnings(load_course(course_dir)) == []
+    full = {key: key.upper() for key in DEFAULT_LABELS["en"]}
+    _set_course(course_dir, language="de", labels=full)
+    assert course_warnings(load_course(course_dir)) == []
 
 
 def test_cli_course_check_missing_config(tmp_path, capsys):

@@ -29,7 +29,7 @@
   };
 
   var data = null;
-  var L = LABELS.fr;
+  var L = LABELS.en;
   var stage, bar, posEl, prevBtn, nextBtn;
   var current = null; // { index, frag, view }
   var reducedMotion = false;
@@ -393,7 +393,8 @@
   function start() {
     var blob = document.getElementById("lecture-data");
     data = JSON.parse(blob.textContent);
-    L = LABELS[String(data.lang || "fr").slice(0, 2)] || LABELS.fr;
+    // the player's own words; English for a language it has none for, like the widgets
+    L = LABELS[String(data.lang || "en").slice(0, 2).toLowerCase()] || LABELS.en;
     var mq = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)");
     reducedMotion = Boolean(mq && mq.matches);
 

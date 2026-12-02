@@ -48,7 +48,11 @@ LATEX_TIMEOUT = 300.0  # seconds
 LOG_TAIL = 30
 REFCARD = "refcard.pdf"
 SPACE_CM = {"S": 3, "M": 6, "L": 10}
-BABEL = {"fr": "french", "en": "english"}
+# babel takes language names, not ISO codes; any other code typesets as English.
+BABEL = {
+    "fr": "french", "en": "english", "de": "ngerman", "es": "spanish",
+    "it": "italian", "pt": "portuguese", "nl": "dutch",
+}
 PAGES_LABEL = "bodyend"  # placed before the reference card, see the template
 
 
@@ -193,7 +197,7 @@ def build_tex(
     )
     env = make_env(jinja2.PackageLoader("forge", "templates"), guard=False)
     return env.get_template("exam.tex.j2").render(
-        babel=BABEL.get(language, language),
+        babel=BABEL.get(language, "english"),
         corrige=which == "corrige",
         colon=_colon(language),
         header=_header(course, spec, today or date.today(), pages),
