@@ -84,9 +84,28 @@
   const fmt = (x, d = 4) => String(Math.round(x * 10 ** d) / 10 ** d);
   let uid = 0;
 
+  const STRINGS = {
+    en: {
+      aria: "Monte-Carlo darts and running estimate", fnAria: "Function g", estAria: "Estimator",
+      hit: "darts: share under the curve", mean: "mean of g(Uᵢ)", play: "Play", pause: "Pause", reset: "Reset",
+      under: "under the curve", above: "above", nAxis: "n (log scale)", title: "estimate θ̂ and ±1.96·σ̂/√n",
+      running: "θ̂ (running)", throwSome: (n) => `n = ${n}: throw some darts.`,
+      interval: "interval", contains: "contains", misses: "misses",
+    },
+    fr: {
+      aria: "Fléchettes de Monte-Carlo et estimation en cours", fnAria: "Fonction g", estAria: "Estimateur",
+      hit: "fléchettes : proportion sous la courbe", mean: "moyenne des g(Uᵢ)", play: "Lecture", pause: "Pause", reset: "Réinitialiser",
+      under: "sous la courbe", above: "au-dessus", nAxis: "n (échelle log)", title: "estimation θ̂ et ±1.96·σ̂/√n",
+      running: "θ̂ (en cours)", throwSome: (n) => `n = ${n} : lancez des fléchettes.`,
+      interval: "intervalle", contains: "contient", misses: "ne contient pas",
+    },
+  };
+  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+
   ForgeWidgets.register("monte-carlo", {
-    defaults: { fn: "quarter-circle", n: 30, nMax: 2000, seed: 3, estimator: "hit" },
+    defaults: { lang: "en", fn: "quarter-circle", n: 30, nMax: 2000, seed: 3, estimator: "hit" },
     validate(p) {
+      if (p && p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") fail('lang must be "en" or "fr"');
       if (!p || !FUNCTIONS[p.fn]) fail("fn must be one of " + Object.keys(FUNCTIONS).join(", "));
       const nMax = p.nMax === undefined ? 2000 : p.nMax;
       if (!Number.isInteger(nMax) || nMax < 10 || nMax > 20000) fail("nMax must be an integer in [10, 20000]");
@@ -95,6 +114,7 @@
       if (p.estimator !== undefined && p.estimator !== "hit" && p.estimator !== "mean") fail('estimator must be "hit" or "mean"');
     },
     mount(el, params, ctl) {
+      const T = strings(params.lang);
       const W = 820, Ht = 420, nMax = params.nMax;
       const SQ = { x: 44, y: 34, s: 330 };
       const R = { x: 470, y: 34, w: 330, h: 300 };
@@ -103,22 +123,22 @@
       let darts, stats, theta, drawn;
 
       const root = H("div", { style: "width:100%" }, el);
-      const svg = S("svg", { viewBox: `0 0 ${W} ${Ht}`, role: "img", "aria-label": "Monte-Carlo darts and running estimate",
+      const svg = S("svg", { viewBox: `0 0 ${W} ${Ht}`, role: "img", "aria-label": T.aria,
         style: "width:100%;max-height:60vh;display:block;font-family:inherit" }, root);
       const defs = S("defs", {}, svg);
       S("rect", { x: R.x, y: R.y, width: R.w, height: R.h }, S("clipPath", { id }, defs));
       const sqG = S("g", {}, svg), dartG = S("g", {}, svg), rG = S("g", {}, svg);
       const ctrls = H("div", { style: "display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center;margin-top:.5rem;font-size:.9em;color:" + C.fg }, root);
-      const selFn = H("select", { "aria-label": "Function g" }, ctrls);
+      const selFn = H("select", { "aria-label": T.fnAria }, ctrls);
       for (const k in FUNCTIONS) H("option", { value: k }, selFn, "g(u) = " + FUNCTIONS[k].label);
       selFn.value = fn;
-      const selEst = H("select", { "aria-label": "Estimator" }, ctrls);
-      H("option", { value: "hit" }, selEst, "darts: share under the curve");
-      H("option", { value: "mean" }, selEst, "mean of g(Uᵢ)");
+      const selEst = H("select", { "aria-label": T.estAria }, ctrls);
+      H("option", { value: "hit" }, selEst, T.hit);
+      H("option", { value: "mean" }, selEst, T.mean);
       selEst.value = estimator;
-      const bPlay = H("button", { type: "button" }, ctrls, "Play");
+      const bPlay = H("button", { type: "button" }, ctrls, T.play);
       const bMore = H("button", { type: "button" }, ctrls, "+100");
-      const bReset = H("button", { type: "button" }, ctrls, "Reset");
+      const bReset = H("button", { type: "button" }, ctrls, T.reset);
       const info = H("div", { style: "margin-top:.25rem;font-size:.9em;color:" + C.fg, "aria-live": "polite" }, root);
 
       function setup() {
@@ -142,9 +162,9 @@
         }
         S("text", { x: SQ.x + SQ.s / 2, y: SQ.y - 12, "text-anchor": "middle", fill: C.fg, "font-size": 13 }, sqG, "g(u) = " + FUNCTIONS[fn].label + "   θ = ∫₀¹ g(u) du");
         S("circle", { cx: SQ.x + 8, cy: SQ.y + SQ.s + 40, r: 3.2, fill: C.s1 }, sqG);
-        S("text", { x: SQ.x + 18, y: SQ.y + SQ.s + 44, fill: C.fg, "font-size": 12 }, sqG, "under the curve");
+        S("text", { x: SQ.x + 18, y: SQ.y + SQ.s + 44, fill: C.fg, "font-size": 12 }, sqG, T.under);
         S("circle", { cx: SQ.x + 150, cy: SQ.y + SQ.s + 40, r: 3, fill: "none", stroke: C.s2, "stroke-width": 1.2 }, sqG);
-        S("text", { x: SQ.x + 160, y: SQ.y + SQ.s + 44, fill: C.fg, "font-size": 12 }, sqG, "above");
+        S("text", { x: SQ.x + 160, y: SQ.y + SQ.s + 44, fill: C.fg, "font-size": 12 }, sqG, T.above);
       }
       function addDarts() {
         for (; drawn < n; drawn++) {
@@ -166,8 +186,8 @@
           S("text", { x: R.x - 6, y: yv(v) + 4, "text-anchor": "end", fill: C.muted, "font-size": 12 }, rG, fmt(v, 2));
         }
         for (let k = 1; k <= nMax; k *= 10) S("text", { x: xl(k), y: R.y + R.h + 16, "text-anchor": "middle", fill: C.muted, "font-size": 12 }, rG, String(k));
-        S("text", { x: R.x + R.w / 2, y: R.y + R.h + 34, "text-anchor": "middle", fill: C.fg, "font-size": 13 }, rG, "n (log scale)");
-        S("text", { x: R.x + R.w / 2, y: R.y - 12, "text-anchor": "middle", fill: C.fg, "font-size": 13 }, rG, "estimate θ̂ and ±1.96·σ̂/√n");
+        S("text", { x: R.x + R.w / 2, y: R.y + R.h + 34, "text-anchor": "middle", fill: C.fg, "font-size": 13 }, rG, T.nAxis);
+        S("text", { x: R.x + R.w / 2, y: R.y - 12, "text-anchor": "middle", fill: C.fg, "font-size": 13 }, rG, T.title);
         const clip = S("g", { "clip-path": `url(#${id})` }, rG);
         if (n >= 2) {
           const up = [], dn = [], mid = [];
@@ -184,7 +204,7 @@
         S("text", { x: R.x + R.w - 4, y: yv(theta) - 6, "text-anchor": "end", fill: C.fg, "font-size": 12 }, rG, "θ = " + fmt(theta));
         // legend
         S("line", { x1: R.x + 8, x2: R.x + 28, y1: R.y + R.h + 56, y2: R.y + R.h + 56, stroke: C.s1, "stroke-width": 2 }, rG);
-        S("text", { x: R.x + 34, y: R.y + R.h + 60, fill: C.fg, "font-size": 12 }, rG, "θ̂ (running)");
+        S("text", { x: R.x + 34, y: R.y + R.h + 60, fill: C.fg, "font-size": 12 }, rG, T.running);
         S("rect", { x: R.x + 130, y: R.y + R.h + 50, width: 20, height: 10, fill: C.accent, opacity: 0.25 }, rG);
         S("text", { x: R.x + 156, y: R.y + R.h + 60, fill: C.fg, "font-size": 12 }, rG, "±1.96·σ̂/√n");
         S("line", { x1: R.x + 240, x2: R.x + 260, y1: R.y + R.h + 56, y2: R.y + R.h + 56, stroke: C.s2, "stroke-width": 1.5, "stroke-dasharray": "5 4" }, rG);
@@ -192,11 +212,11 @@
       }
 
       function readout() {
-        if (n < 2) { info.textContent = `n = ${n}: throw some darts.`; return; }
+        if (n < 2) { info.textContent = T.throwSome(n); return; }
         const m = stats.mean[n - 1], s = stats.sd[n - 1], h = stats.half[n - 1];
         const inside = Math.abs(m - theta) <= h;
-        info.textContent = `n = ${n} · θ̂ = ${fmt(m)} · σ̂ = ${fmt(s)} · interval [${fmt(m - h)}, ${fmt(m + h)}] · ` +
-          (inside ? "contains" : "misses") + ` θ = ${fmt(theta)}`;
+        info.textContent = `n = ${n} · θ̂ = ${fmt(m)} · σ̂ = ${fmt(s)} · ${T.interval} [${fmt(m - h)}, ${fmt(m + h)}] · ` +
+          (inside ? T.contains : T.misses) + ` θ = ${fmt(theta)}`;
       }
       function setN(v) {
         const prevN = n;
@@ -204,12 +224,12 @@
         if (n < prevN) drawSquare();
         addDarts(); drawRight(); readout();
       }
-      function stop() { if (timer) { clearInterval(timer); timer = null; } bPlay.textContent = "Play"; }
+      function stop() { if (timer) { clearInterval(timer); timer = null; } bPlay.textContent = T.play; }
       function play(on) {
         if (!on) return stop();
         if (ctl.reducedMotion) return setN(nMax);
         if (n >= nMax) setN(0);
-        bPlay.textContent = "Pause";
+        bPlay.textContent = T.pause;
         timer = setInterval(() => {
           setN(n + Math.max(1, Math.ceil(n * 0.04)));
           if (n >= nMax) stop();
@@ -228,6 +248,6 @@
       addDarts(); drawRight(); readout();
       return { destroy() { stop(); el.textContent = ""; }, stepsCount: 0 };
     },
-    math: { FUNCTIONS, g, exact, simpson, mulberry32, throwDarts, runningStats },
+    math: { FUNCTIONS, g, exact, simpson, mulberry32, throwDarts, runningStats, strings },
   });
 })();

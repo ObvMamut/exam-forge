@@ -96,18 +96,35 @@
   }
   const fmt = v => (Number.isFinite(v) ? String(+v.toPrecision(5)) : "-");
 
+  const STRINGS = {
+    en: {
+      aria: "Density, distribution function and quantile", play: "Play", pause: "Pause", dist: "Distribution", p: "p",
+      normal: "Normal", exponential: "Exponential", uniform: "Uniform",
+      pdfTitle: "density f(x)", cdfTitle: "distribution function F(x)",
+      readout: (p, q) => `P(X ≤ q) = F(q) = p = ${p}  |  q = F⁻¹(p) = ${q}  (area under f up to q = height of F at q)`,
+    },
+    fr: {
+      aria: "Densité, fonction de répartition et quantile", play: "Lecture", pause: "Pause", dist: "Loi", p: "p",
+      normal: "Normale", exponential: "Exponentielle", uniform: "Uniforme",
+      pdfTitle: "densité f(x)", cdfTitle: "fonction de répartition F(x)",
+      readout: (p, q) => `P(X ≤ q) = F(q) = p = ${p}  |  q = F⁻¹(p) = ${q}  (aire sous f jusqu'à q = hauteur de F en q)`,
+    },
+  };
+  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+
   // ---------- widget ----------
   function mount(el, params, ctl) {
     ctl = ctl || {};
-    const L = Object.assign({ play: "Play", pause: "Pause", dist: "Distribution", p: "p",
-      normal: "Normal", exponential: "Exponential", uniform: "Uniform" }, params.labels || {});
+    const T = strings(params.lang);
+    const L = Object.assign({ play: T.play, pause: T.pause, dist: T.dist, p: T.p,
+      normal: T.normal, exponential: T.exponential, uniform: T.uniform }, params.labels || {});
     const P = { mu: params.mu, sigma: params.sigma, lambda: params.lambda, a: params.a, b: params.b };
     let dist = params.dist, p = params.p, timer = null, playing = false;
 
     const wrap = html("div", "font:inherit;color:" + C.fg, el);
     const W = 640, H = 410, ml = 46, mr = 16, pw = W - ml - mr;
     const top = { y0: 28, y1: 172 }, bot = { y0: 236, y1: 382 };
-    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "pdf, cdf, quantile" }, wrap);
+    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": T.aria }, wrap);
     root.setAttribute("style", "width:100%;height:auto;max-height:60vh;display:block");
     const layer = svg("g", {}, root);
 
@@ -135,8 +152,8 @@
         svg("line", { x1: ml, x2: W - mr, y1: syBot(t), y2: syBot(t), stroke: C.grid, "stroke-width": 1 }, layer);
         svg("text", { x: ml - 6, y: syBot(t) + 4, "text-anchor": "end", fill: C.muted, "font-size": 11 }, layer, String(t));
       }
-      svg("text", { x: ml, y: top.y0 - 8, fill: C.muted, "font-size": 12 }, layer, "f(x)");
-      svg("text", { x: ml, y: bot.y0 - 8, fill: C.muted, "font-size": 12 }, layer, "F(x)");
+      svg("text", { x: ml, y: top.y0 - 8, fill: C.muted, "font-size": 12 }, layer, T.pdfTitle);
+      svg("text", { x: ml, y: bot.y0 - 8, fill: C.muted, "font-size": 12 }, layer, T.cdfTitle);
 
       // pdf: shaded area up to q (= p), then the curve
       const under = pts.filter(t => t[0] < q);
@@ -169,7 +186,7 @@
         svg("text", { x: sx(q) + (right ? 8 : -8), y: top.y0 + 14, "text-anchor": right ? "start" : "end", fill: C.fg, "font-size": 12 }, layer, `q = ${fmt(q)}`);
         svg("text", { x: ml + 6, y: syBot(p) + (p > 0.85 ? 16 : -6), fill: C.fg, "font-size": 12 }, layer, `p = ${fmt(p)}`);
       }
-      readout.textContent = `P(X ≤ q) = F(q) = p = ${fmt(p)}  |  q = F⁻¹(p) = ${fmt(q)}  (area under f up to q = height of F at q)`;
+      readout.textContent = T.readout(fmt(p), fmt(q));
       slider.value = p; pVal.textContent = p.toFixed(3);
       playBtn.textContent = playing ? L.pause : L.play;
     }
@@ -214,6 +231,7 @@
 
   function validate(params) {
     const bad = msg => { throw new Error(`${NAME}: ${msg}`); };
+    if (params && params.lang !== undefined && params.lang !== "en" && params.lang !== "fr") bad('lang must be "en" or "fr"');
     if (!params || !DISTS.includes(params.dist)) bad(`dist must be one of ${DISTS.join(", ")}`);
     if (!(Number.isFinite(params.mu))) bad("mu must be a number");
     if (!(Number.isFinite(params.sigma) && params.sigma > 0)) bad("sigma must be a number > 0");
@@ -223,9 +241,9 @@
   }
 
   ForgeWidgets.register(NAME, {
-    defaults: { dist: "normal", mu: 0, sigma: 1, lambda: 1, a: 0, b: 1, p: 0.975, labels: null },
+    defaults: { lang: "en", dist: "normal", mu: 0, sigma: 1, lambda: 1, a: 0, b: 1, p: 0.975, labels: null },
     validate,
     mount,
-    math: { erf, pdf, cdf, quantile, plotRange, pdfPoints },
+    math: { erf, pdf, cdf, quantile, plotRange, pdfPoints, strings },
   });
 })();

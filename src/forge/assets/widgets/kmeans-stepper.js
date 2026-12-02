@@ -132,18 +132,30 @@
     }
   }
 
-  const PHASE = { init: "initial centres", assigned: "assign", updated: "update" };
+  const STRINGS = {
+    en: {
+      aria: "k-means", step: "Step", play: "Play", pause: "Pause", reset: "Reset", iter: "Iteration", cluster: "Cluster",
+      converged: "converged", phase: { init: "initial centres", assigned: "assign", updated: "update" },
+    },
+    fr: {
+      aria: "Algorithme des k-moyennes", step: "Pas suivant", play: "Lecture", pause: "Pause", reset: "Réinitialiser",
+      iter: "Itération", cluster: "Groupe",
+      converged: "convergence atteinte", phase: { init: "centres initiaux", assigned: "affectation", updated: "mise à jour" },
+    },
+  };
+  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
 
   function mount(el, params, ctl) {
     ctl = ctl || {};
-    const L = Object.assign({ step: "Step", play: "Play", pause: "Pause", reset: "Reset", iter: "Iteration", cluster: "Cluster" }, params.labels || {});
+    const T = strings(params.lang);
+    const L = Object.assign({ step: T.step, play: T.play, pause: T.pause, reset: T.reset, iter: T.iter, cluster: T.cluster }, params.labels || {});
     const k = params.k;
     const points = params.points || makeData(params.seed, params.n, k);
     const initial = () => initCenters(points, k, mulberry32(params.seed + 1));
 
     const wrap = html("div", "font:inherit;color:" + C.fg, el);
     const W = 640, H = 380, ml = 36, mr = 12, mt = 10, mb = 26;
-    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "k-means" }, wrap);
+    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": T.aria }, wrap);
     root.setAttribute("style", "width:100%;height:auto;max-height:60vh;display:block");
 
     const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
@@ -248,7 +260,7 @@
         }, trails);
       });
       const st = labels ? stats(points, labels, centers) : null;
-      const bits = [`${L.iter} ${iter}`, converged ? "converged" : PHASE[phase],
+      const bits = [`${L.iter} ${iter}`, converged ? T.converged : T.phase[phase],
         `D_intra = ${st ? st.dIntra.toFixed(1) : "-"}`, `D_total = ${dTot.toFixed(1)}`];
       if (st) bits.push(`D_intra / D_total = ${(100 * st.ratio).toFixed(1)}%`);
       readout.textContent = bits.join("  |  ");
@@ -286,6 +298,7 @@
 
   function validate(params) {
     const bad = msg => { throw new Error(`${NAME}: ${msg}`); };
+    if (params && params.lang !== undefined && params.lang !== "en" && params.lang !== "fr") bad('lang must be "en" or "fr"');
     if (!params || !Number.isInteger(params.k) || params.k < 2 || params.k > 5) bad("k must be an integer between 2 and 5");
     if (params.points != null) {
       if (!Array.isArray(params.points) || params.points.length < params.k ||
@@ -297,9 +310,9 @@
   }
 
   ForgeWidgets.register(NAME, {
-    defaults: { k: 3, n: 45, seed: 7, steps: 6, points: null, labels: null },
+    defaults: { lang: "en", k: 3, n: 45, seed: 7, steps: 6, points: null, labels: null },
     validate,
     mount,
-    math: { mulberry32, makeData, initCenters, assign, update, kmeansStep, dintra, dtotal, stats },
+    math: { mulberry32, makeData, initCenters, assign, update, kmeansStep, dintra, dtotal, stats, strings },
   });
 })();

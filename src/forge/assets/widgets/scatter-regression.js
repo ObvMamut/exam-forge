@@ -85,7 +85,22 @@
   const fmt = (v, d) => (Number.isFinite(v) ? v.toFixed(d === undefined ? 2 : d).replace(".", ",").replace("-", "−") : "n/a");
   const tickFmt = (v) => String(+Number(v).toPrecision(4)).replace(".", ",");
 
+  const STRINGS = {
+    en: {
+      points: "Points (draggable)", line: "Least-squares line", squares: "Squared residuals", aria: "Scatter plot and regression line",
+      undef: "x constant: slope undefined", replay: "Replay the fit", resetPts: "Reset the points",
+      point: (i, x, y) => `Point ${i}: x = ${x}, y = ${y}`,
+    },
+    fr: {
+      points: "Points (déplaçables)", line: "Droite des moindres carrés", squares: "Carrés des résidus", aria: "Nuage de points et droite de régression",
+      undef: "x constant : pente indéfinie", replay: "Rejouer l'ajustement", resetPts: "Réinitialiser les points",
+      point: (i, x, y) => `Point ${i} : x = ${x}, y = ${y}`,
+    },
+  };
+  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+
   const defaults = {
+    lang: "en",
     points: [[1, 2.1], [2, 3.4], [3, 3.1], [4, 5.2], [5, 4.8], [6, 6.9], [7, 6.4], [8, 8.3]],
     xLabel: "x",
     yLabel: "y",
@@ -93,6 +108,7 @@
   };
 
   function validate(p) {
+    if (p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") throw new Error("scatter-regression: lang must be \"en\" or \"fr\"");
     if (!Array.isArray(p.points) || p.points.length < 2) throw new Error("scatter-regression: points must be an array of at least 2 [x, y] pairs");
     for (const q of p.points) {
       if (!Array.isArray(q) || q.length !== 2 || !q.every((v) => typeof v === "number" && Number.isFinite(v))) {
@@ -104,6 +120,7 @@
 
   function mount(el, params, ctl) {
     const p = { ...defaults, ...params };
+    const T = strings(p.lang);
     const initial = p.points.map((q) => [q[0], q[1]]);
     const pts = initial.map((q) => q.slice());
     const [xlo, xhi] = niceDomain(initial.map((q) => q[0]));
@@ -120,22 +137,22 @@
     el.textContent = "";
     const root = html("div", { class: "fw-scatter-regression" }, el);
     const legend = html("div", { style: `display:flex;flex-wrap:wrap;gap:1.2em;font-size:.9em;color:${C.fg};margin-bottom:.2em` }, root);
-    [["Points (déplaçables)", C.s1], ["Droite des moindres carrés", C.s2], ["Carrés des résidus", C.s4]].forEach(([t, col]) => {
+    [[T.points, C.s1], [T.line, C.s2], [T.squares, C.s4]].forEach(([t, col]) => {
       const it = html("span", {}, legend);
       html("span", { style: `display:inline-block;width:10px;height:10px;border-radius:2px;background:${col};margin-right:.4em` }, it);
       html("span", { text: t }, it);
     });
-    const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Nuage de points et droite de régression",
+    const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": T.aria,
       style: "width:100%;max-height:60vh;display:block;font:inherit;touch-action:none" }, root);
     const readout = html("div", { style: `display:flex;flex-wrap:wrap;gap:.4em 1.6em;margin:.4em 0;color:${C.fg};font-size:.95em` }, root);
     const eqOut = html("span", {}, readout), r2Out = html("strong", {}, readout), sseOut = html("span", {}, readout), sstOut = html("span", {}, readout);
     const controls = html("div", { style: "display:flex;flex-wrap:wrap;gap:.75em;align-items:center;font-size:.9em" }, root);
     const sqLab = html("label", {}, controls);
     const sqBox = html("input", { type: "checkbox" }, sqLab);
-    html("span", { text: " Carrés des résidus" }, sqLab);
+    html("span", { text: " " + T.squares }, sqLab);
     sqBox.checked = showSquares;
-    const replay = html("button", { type: "button", text: "Rejouer l'ajustement" }, controls);
-    const resetBtn = html("button", { type: "button", text: "Réinitialiser les points" }, controls);
+    const replay = html("button", { type: "button", text: T.replay }, controls);
+    const resetBtn = html("button", { type: "button", text: T.resetPts }, controls);
 
     // axes
     niceTicks(ylo, yhi, 5).forEach((t) => {
@@ -166,7 +183,7 @@
         line.style.display = "none";
         squares.forEach((r) => { r.style.display = "none"; });
         segs.forEach((r) => { r.style.display = "none"; });
-        eqOut.textContent = "x constant : pente indéfinie";
+        eqOut.textContent = T.undef;
         r2Out.textContent = ""; sseOut.textContent = ""; sstOut.textContent = "";
       } else {
         line.style.display = "";
@@ -194,7 +211,7 @@
       }
       dots.forEach((c, i) => {
         c.setAttribute("cx", X(pts[i][0])); c.setAttribute("cy", Y(pts[i][1]));
-        c.setAttribute("aria-label", `Point ${i + 1} : x = ${tickFmt(pts[i][0])}, y = ${tickFmt(pts[i][1])}`);
+        c.setAttribute("aria-label", T.point(i + 1, tickFmt(pts[i][0]), tickFmt(pts[i][1])));
         c.setAttribute("aria-valuemin", String(ylo)); c.setAttribute("aria-valuemax", String(yhi));
         c.setAttribute("aria-valuenow", String(+pts[i][1].toFixed(4)));
         c.setAttribute("aria-valuetext", `x ${tickFmt(pts[i][0])}, y ${tickFmt(pts[i][1])}`);
@@ -260,6 +277,6 @@
 
   ForgeWidgets.register("scatter-regression", {
     defaults, validate, mount,
-    math: { linearFit, sse, niceDomain, niceTicks },
+    math: { linearFit, sse, niceDomain, niceTicks, strings },
   });
 })();

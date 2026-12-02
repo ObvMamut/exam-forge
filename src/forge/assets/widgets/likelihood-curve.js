@@ -116,9 +116,26 @@
   const fmt = (x, d = 3) => String(Math.round(x * 10 ** d) / 10 ** d);
   let uid = 0;
 
+  const STRINGS = {
+    en: {
+      aria: "Log-likelihood curve", model: "Model ", families: { bernoulli: "bernoulli", poisson: "poisson", normal: "normal" },
+      nAria: "Sample size n", play: "Play", pause: "Pause", argmax: "argmax",
+      loglik: (n) => `log-likelihood (n = ${n})`, truth: "true ", sameModel: (r) => `same model with n/4 = ${r}`,
+      drop: "drop", info: (sum, hat, w, sym) => `Σx = ${sum} · ${sym}̂ = ${hat} · width of the 1.92-drop interval = ${w}`,
+    },
+    fr: {
+      aria: "Courbe de log-vraisemblance", model: "Modèle ", families: { bernoulli: "Bernoulli", poisson: "Poisson", normal: "Normale" },
+      nAria: "Taille de l'échantillon n", play: "Lecture", pause: "Pause", argmax: "estimation",
+      loglik: (n) => `log-vraisemblance (n = ${n})`, truth: "valeur réelle de ", sameModel: (r) => `même modèle avec n/4 = ${r}`,
+      drop: "chute", info: (sum, hat, w, sym) => `Σx = ${sum} · ${sym}̂ = ${hat} · largeur de l'intervalle à chute 1.92 = ${w}`,
+    },
+  };
+  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+
   ForgeWidgets.register("likelihood-curve", {
-    defaults: { family: "bernoulli", n: 10, nMax: 200, theta: null, seed: 7, yDrop: 10 },
+    defaults: { lang: "en", family: "bernoulli", n: 10, nMax: 200, theta: null, seed: 7, yDrop: 10 },
     validate(p) {
+      if (p && p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") fail('lang must be "en" or "fr"');
       if (!p || !FAMILIES.includes(p.family)) fail("family must be one of " + FAMILIES.join(", "));
       const nMax = p.nMax === undefined ? 200 : p.nMax;
       if (!Number.isInteger(nMax) || nMax < 2 || nMax > 2000) fail("nMax must be an integer in [2, 2000]");
@@ -135,23 +152,24 @@
       const id = "fw-lc-" + ++uid;
       let family = params.family, n = params.n, timer = null;
       let theta, data, range;
+      const T = strings(params.lang);
       const nMax = params.nMax, yDrop = params.yDrop;
 
       const root = H("div", { style: "width:100%" }, el);
       const svg = S("svg", { viewBox: `0 0 ${W} ${Ht}`, role: "img", style: "width:100%;max-height:60vh;display:block;font-family:inherit",
-        "aria-label": "Log-likelihood curve" }, root);
+        "aria-label": T.aria }, root);
       const defs = S("defs", {}, svg);
       S("rect", { x: M.l, y: M.t - 12, width: W - M.l - M.r, height: Ht - M.t - M.b + 12 }, S("clipPath", { id }, defs));
       const plot = S("g", {}, svg);
       const ctrls = H("div", { style: "display:flex;flex-wrap:wrap;gap:.5rem 1.25rem;align-items:center;margin-top:.5rem;font-size:.9em;color:" + C.fg }, root);
-      const lblF = H("label", {}, ctrls, "Model ");
+      const lblF = H("label", {}, ctrls, T.model);
       const sel = H("select", {}, lblF);
-      for (const f of FAMILIES) H("option", { value: f }, sel, f);
+      for (const f of FAMILIES) H("option", { value: f }, sel, T.families[f] || f);
       sel.value = family;
       const lblN = H("label", { style: "display:flex;align-items:center;gap:.5rem;flex:1;min-width:220px" }, ctrls, "n");
-      const slider = H("input", { type: "range", min: 1, max: nMax, step: 1, value: n, style: "flex:1", "aria-label": "Sample size n" }, lblN);
+      const slider = H("input", { type: "range", min: 1, max: nMax, step: 1, value: n, style: "flex:1", "aria-label": T.nAria }, lblN);
       const nOut = H("span", { style: "min-width:3.5em;font-variant-numeric:tabular-nums" }, lblN);
-      const btn = H("button", { type: "button" }, ctrls, "Play");
+      const btn = H("button", { type: "button" }, ctrls, T.play);
       const info = H("div", { style: "margin-top:.25rem;font-size:.9em;color:" + C.muted, "aria-live": "polite" }, root);
 
       function reset(keepTheta) {
@@ -208,33 +226,33 @@
         // argmax
         S("line", { x1: x(hat), x2: x(hat), y1: y(0), y2: Ht - M.b, stroke: C.s1, "stroke-width": 1, opacity: 0.6 }, g);
         const dot = S("circle", { cx: x(hat), cy: y(0), r: 6, fill: C.s1, stroke: C.bg, "stroke-width": 2 }, plot);
-        S("title", {}, dot, `argmax ${SYMBOL[family]}̂ = ${fmt(hat)}`);
+        S("title", {}, dot, `${T.argmax} ${SYMBOL[family]}̂ = ${fmt(hat)}`);
         S("text", { x: Math.min(Math.max(x(hat), M.l + 40), W - M.r - 40), y: M.t - 14, "text-anchor": "middle", fill: C.fg, "font-size": 13, "font-weight": 600 },
           plot, `${SYMBOL[family]}̂ = ${fmt(hat)}`);
         // legend (direct labels beside the lines)
         const ly = M.t + 58, lx = W - M.r - 250;
         S("line", { x1: lx, x2: lx + 20, y1: ly - 28, y2: ly - 28, stroke: C.s1, "stroke-width": 2.5 }, plot);
-        S("text", { x: lx + 26, y: ly - 24, fill: C.fg, "font-size": 12 }, plot, "log-likelihood (n = " + n + ")");
+        S("text", { x: lx + 26, y: ly - 24, fill: C.fg, "font-size": 12 }, plot, T.loglik(n));
         S("line", { x1: lx, x2: lx + 20, y1: ly - 12, y2: ly - 12, stroke: C.s2, "stroke-width": 1.5, "stroke-dasharray": "5 4" }, plot);
-        S("text", { x: lx + 26, y: ly - 8, fill: C.fg, "font-size": 12 }, plot, "true " + SYMBOL[family] + " = " + fmt(theta, 2));
+        S("text", { x: lx + 26, y: ly - 8, fill: C.fg, "font-size": 12 }, plot, T.truth + SYMBOL[family] + " = " + fmt(theta, 2));
         if (nRef >= 1) {
           S("line", { x1: lx, x2: lx + 20, y1: ly - 44, y2: ly - 44, stroke: C.muted, "stroke-width": 2, opacity: 0.6 }, plot);
-          S("text", { x: lx + 26, y: ly - 40, fill: C.fg, "font-size": 12 }, plot, "same model with n/4 = " + nRef);
+          S("text", { x: lx + 26, y: ly - 40, fill: C.fg, "font-size": 12 }, plot, T.sameModel(nRef));
         }
         S("line", { x1: lx, x2: lx + 20, y1: ly + 4, y2: ly + 4, stroke: C.accent, "stroke-width": 5, "stroke-linecap": "round" }, plot);
-        S("text", { x: lx + 26, y: ly + 8, fill: C.fg, "font-size": 12 }, plot, `drop ≤ 1.92 : [${fmt(si[0], 2)}, ${fmt(si[1], 2)}]`);
+        S("text", { x: lx + 26, y: ly + 8, fill: C.fg, "font-size": 12 }, plot, `${T.drop} ≤ 1.92 : [${fmt(si[0], 2)}, ${fmt(si[1], 2)}]`);
         nOut.textContent = "n = " + n;
         const sum = sub.reduce((s, v) => s + v, 0);
-        info.textContent = `Σx = ${fmt(sum, 2)} · ${SYMBOL[family]}̂ = ${fmt(hat)} · width of the 1.92-drop interval = ${fmt(si[1] - si[0], 3)}`;
+        info.textContent = T.info(fmt(sum, 2), fmt(hat), fmt(si[1] - si[0], 3), SYMBOL[family]);
       }
       const setN = (v) => { n = v; slider.value = v; draw(); };
 
-      function stop() { if (timer) { clearInterval(timer); timer = null; } btn.textContent = "Play"; }
+      function stop() { if (timer) { clearInterval(timer); timer = null; } btn.textContent = T.play; }
       function play(on) {
         if (!on) return stop();
         if (ctl.reducedMotion) return setN(nMax);
         if (n >= nMax) setN(2);
-        btn.textContent = "Pause";
+        btn.textContent = T.pause;
         timer = setInterval(() => {
           const next = Math.min(nMax, n + Math.max(1, Math.round(n * 0.06)));
           setN(next);
@@ -250,6 +268,6 @@
       draw();
       return { destroy() { stop(); el.textContent = ""; }, stepsCount: 0 };
     },
-    math: { mulberry32, sample, logLik, mle, thetaRange, supportInterval },
+    math: { mulberry32, sample, logLik, mle, thetaRange, supportInterval, strings },
   });
 })();

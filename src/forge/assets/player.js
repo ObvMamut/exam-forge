@@ -188,6 +188,8 @@
       var def = registry.registry[step.widget];
       if (!def) return fail(new Error(step.widget + ": widget not loaded"));
       var params = Object.assign({}, def.defaults || {}, step.params || {});
+      // widget UI text follows the lecture language unless the step sets its own
+      if (!(step.params && step.params.lang) && data && data.lang) params.lang = data.lang;
       var ctl = {
         onPlay: function (fn) { playFns.push(fn); },
         onStep: function (fn) { stepFns.push(fn); },

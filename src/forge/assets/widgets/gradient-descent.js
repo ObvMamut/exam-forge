@@ -184,12 +184,25 @@
   }
   const fmt = v => (Number.isFinite(v) ? String(+v.toPrecision(5)) : "-");
 
+  const STRINGS = {
+    en: {
+      aria: "Gradient descent", step: "Step", play: "Play", pause: "Pause", reset: "Reset", gamma: "γ",
+      diverges: "diverges: γ too large", levels: "level curves of f", path: "iterates",
+    },
+    fr: {
+      aria: "Descente de gradient", step: "Pas suivant", play: "Lecture", pause: "Pause", reset: "Réinitialiser", gamma: "pas γ",
+      diverges: "diverge : pas γ trop grand", levels: "lignes de niveau de f", path: "itérés",
+    },
+  };
+  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+
   let uid = 0;
 
   // ---------- widget ----------
   function mount(el, params, ctl) {
     ctl = ctl || {};
-    const L = Object.assign({ step: "Step", play: "Play", pause: "Pause", reset: "Reset", gamma: "γ", diverges: "diverges: γ too large" }, params.labels || {});
+    const T = strings(params.lang);
+    const L = Object.assign({ step: T.step, play: T.play, pause: T.pause, reset: T.reset, gamma: T.gamma, diverges: T.diverges }, params.labels || {});
     const two = Array.isArray(params.x0);
     const vars = two ? ["x", "y"] : ["x"];
     const f = compileExpr(params.f, vars);
@@ -207,7 +220,7 @@
 
     const wrap = html("div", "font:inherit;color:" + C.fg, el);
     const W = 640, H = 360, ml = 44, mr = 14, mt = 10, mb = 28, pw = W - ml - mr, ph = H - mt - mb;
-    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "gradient descent" }, wrap);
+    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": T.aria }, wrap);
     root.setAttribute("style", "width:100%;height:auto;max-height:60vh;display:block");
 
     // domain
@@ -278,9 +291,9 @@
         svg("path", { d, fill: "none", stroke: C.s[0], "stroke-width": 1.5, "stroke-opacity": 0.25 + 0.55 * i / (levels.length - 1), "stroke-linecap": "round" }, clipped);
       });
       svg("path", { d: `M${sx(xstar[0]) - 5},${sy(xstar[1])}h10M${sx(xstar[0])},${sy(xstar[1]) - 5}v10`, fill: "none", stroke: C.muted, "stroke-width": 1.5 }, clipped);
-      keyItem(C.s[0], L.levels || "level curves of f");
+      keyItem(C.s[0], L.levels || T.levels);
     }
-    keyItem(C.s[1], L.path || "iterates");
+    keyItem(C.s[1], L.path || T.path);
 
     const live = svg("g", { "clip-path": `url(#${clipId})` }, root);
     const readout = html("div", "font-size:.9em;margin:.4em 0 .2em .5em;font-variant-numeric:tabular-nums", wrap);
@@ -354,6 +367,7 @@
   function validate(params) {
     const bad = msg => { throw new Error(`${NAME}: ${msg}`); };
     if (!params) bad("params missing");
+    if (params.lang !== undefined && params.lang !== "en" && params.lang !== "fr") bad('lang must be "en" or "fr"');
     const two = Array.isArray(params.x0);
     if (two ? !(params.x0.length === 2 && params.x0.every(Number.isFinite)) : !Number.isFinite(params.x0))
       bad("x0 must be a number (1D) or an [x, y] pair (2D)");
@@ -372,9 +386,9 @@
   }
 
   ForgeWidgets.register(NAME, {
-    defaults: { f: "x^2", x0: 3, gamma: 0.2, steps: 12, gammaMax: null, df: null, xmin: null, xmax: null, ymin: null, ymax: null, labels: null },
+    defaults: { lang: "en", f: "x^2", x0: 3, gamma: 0.2, steps: 12, gammaMax: null, df: null, xmin: null, xmax: null, ymin: null, ymax: null, labels: null },
     validate,
     mount,
-    math: { compileExpr, numGrad, gradStep, gradRun, diverged, lipschitz, contourSegments },
+    math: { compileExpr, numGrad, gradStep, gradRun, diverged, lipschitz, contourSegments, strings },
   });
 })();

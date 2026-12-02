@@ -4,7 +4,10 @@ import assert from "node:assert/strict";
 // arrays built inside the vm context have another realm's prototypes: compare via JSON
 const plain = v => JSON.parse(JSON.stringify(v));
 const same = (a, b) => assert.deepEqual(plain(a), plain(b));
-import { loadWidget, loadMeta } from "./load-widget.mjs";
+import vm from "node:vm";
+import path from "node:path";
+import { readFileSync } from "node:fs";
+import { WIDGETS_DIR, loadWidget, loadMeta } from "./load-widget.mjs";
 
 const w = loadWidget("dichotomy");
 const m = w.math;
@@ -76,4 +79,55 @@ test("validate / sidecar", () => {
   assert.throws(() => w.validate({ ...w.defaults, a: 2, b: 1 }), /dichotomy/);
   assert.throws(() => w.validate({ ...w.defaults, f: "x +" }), /dichotomy/);
   w.validate({ ...w.defaults, f: "x", a: 0, b: 1 }); // endpoint root is accepted
+});
+
+// Minimal fake DOM: enough for mount() to build its tree, so we can read the visible text.
+function fakeDocument() {
+  const node = (tag) => {
+    const n = {
+      tag, children: [], attrs: {}, style: {}, _text: "", listeners: {},
+      setAttribute(k, v) { n.attrs[k] = String(v); },
+      appendChild(c) { n.children.push(c); return c; },
+      addEventListener(ev, fn) { n.listeners[ev] = fn; },
+      remove() {},
+      get textContent() { return n._text + n.children.map((c) => c.textContent).join(""); },
+      set textContent(v) { n._text = String(v); n.children = []; },
+    };
+    return n;
+  };
+  return { createElement: node, createElementNS: (ns, tag) => node(tag) };
+}
+function mountedText(lang, extra = {}) {
+  const registry = {};
+  const context = vm.createContext({
+    ForgeWidgets: { register(n, def) { registry[n] = def; } }, Math, console, document: fakeDocument(),
+  });
+  vm.runInContext(readFileSync(path.join(WIDGETS_DIR, "dichotomy.js"), "utf8"), context);
+  const d = registry.dichotomy;
+  const params = { ...d.defaults, lang, ...extra };
+  const host = context.document.createElement("div");
+  d.mount(host, params, { onStep() {}, onPlay() {}, reducedMotion: false }).destroy();
+  const buttons = [];
+  const walk = (n) => { if (n.tag === "button") buttons.push(n.textContent); n.children.forEach(walk); };
+  walk(host);
+  return { buttons, text: host.textContent };
+}
+
+test("mount writes its fixed UI text in the lecture language", () => {
+  const fr = mountedText("fr");
+  assert.deepEqual(fr.buttons, ["Pas suivant", "Lecture", "Réinitialiser"]);
+  assert.match(fr.text, /largeur = /);
+  const en = mountedText("en");
+  assert.deepEqual(en.buttons, ["Step", "Play", "Reset"]);
+  assert.match(en.text, /width = /);
+});
+
+test("labels supplied through params still win over the language table", () => {
+  const fr = mountedText("fr", { labels: { step: "Suite", reset: "Zéro" } });
+  assert.deepEqual(fr.buttons, ["Suite", "Lecture", "Zéro"]);
+});
+
+test("validate rejects an unsupported lang", () => {
+  assert.throws(() => w.validate({ ...w.defaults, lang: "xx" }), /lang/);
+  assert.doesNotThrow(() => w.validate({ ...w.defaults, lang: "fr" }));
 });

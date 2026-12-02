@@ -79,15 +79,27 @@
     return () => { dead = true; cancelAnimationFrame(raf); };
   }
 
+  const STRINGS = {
+    en: {
+      xLabel: "x", yLabel: "Count", density: "Density", bins: "Bins: ", replay: "Replay", table: "Table",
+      head: ["Bin", "Count", "Density"], count: "count", aria: (n) => `Histogram of ${n} values`,
+    },
+    fr: {
+      xLabel: "x", yLabel: "Effectif", density: "Densité", bins: "Classes : ", replay: "Rejouer", table: "Tableau",
+      head: ["Classe", "Effectif", "Densité"], count: "effectif", aria: (n) => `Histogramme de ${n} valeurs`,
+    },
+  };
+  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+
   const defaults = {
+    lang: "en",
     data: [2.1, 2.8, 3.0, 3.2, 3.4, 3.5, 3.7, 3.9, 4.0, 4.1, 4.2, 4.4, 4.5, 4.6, 4.8, 5.0, 5.1, 5.3,
       5.5, 5.8, 6.0, 6.3, 6.9, 7.4, 8.8, 4.3, 3.8, 5.2, 4.9, 4.0],
     bins: 6,
-    xLabel: "x",
-    yLabel: "Effectif",
   };
 
   function validate(p) {
+    if (p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") throw new Error("histogram: lang must be \"en\" or \"fr\"");
     if (!Array.isArray(p.data) || p.data.length === 0) throw new Error("histogram: data must be a non-empty array");
     if (!p.data.every((x) => typeof x === "number" && Number.isFinite(x))) throw new Error("histogram: data must contain only finite numbers");
     if (p.bins !== undefined && !(Number.isInteger(p.bins) && p.bins >= 1 && p.bins <= 100)) {
@@ -97,6 +109,9 @@
 
   function mount(el, params, ctl) {
     const p = { ...defaults, ...params };
+    const S = strings(p.lang);
+    const xLabel = p.xLabel !== undefined ? p.xLabel : S.xLabel;
+    const yLabel = p.yLabel !== undefined ? p.yLabel : S.yLabel;
     const data = p.data;
     const W = 640, H = 340, M = { l: 52, r: 16, t: 16, b: 46 };
     const pw = W - M.l - M.r, ph = H - M.t - M.b;
@@ -111,29 +126,29 @@
     const root = html("div", { class: "fw-histogram" }, el);
     const s = svg("svg", {
       viewBox: `0 0 ${W} ${H}`, role: "img",
-      "aria-label": `Histogramme de ${data.length} valeurs`,
+      "aria-label": S.aria(data.length),
       style: "width:100%;max-height:60vh;display:block;font:inherit",
     }, root);
     const readout = html("div", { style: "min-height:1.4em;margin:.25em 0;color:" + C.muted + ";font-size:.9em" }, root);
     const controls = html("div", { style: "display:flex;flex-wrap:wrap;gap:.75em;align-items:center;font-size:.9em" }, root);
     const lab = html("label", {}, controls);
-    const labTxt = html("span", { text: "Classes : " }, lab);
+    const labTxt = html("span", { text: S.bins }, lab);
     const slider = html("input", { type: "range", min: "1", max: String(maxBins), step: "1", value: String(bins) }, lab);
     const binsOut = html("span", { text: String(bins), style: "display:inline-block;min-width:2ch;margin-left:.4em" }, lab);
     const sturgesBtn = html("button", { type: "button", text: "Sturges" }, controls);
     const densLab = html("label", {}, controls);
     const densBox = html("input", { type: "checkbox" }, densLab);
-    html("span", { text: " Densité" }, densLab);
-    const replay = html("button", { type: "button", text: "Rejouer" }, controls);
+    html("span", { text: " " + S.density }, densLab);
+    const replay = html("button", { type: "button", text: S.replay }, controls);
     const details = html("details", { style: "margin-top:.4em;font-size:.9em" }, root);
-    html("summary", { text: "Tableau" }, details);
+    html("summary", { text: S.table }, details);
     const tableHost = html("div", {}, details);
 
     function renderTable(h) {
       tableHost.textContent = "";
       const t = html("table", { style: "border-collapse:collapse" }, tableHost);
       const head = html("tr", {}, t);
-      for (const c of ["Classe", "Effectif", "Densité"]) html("th", { text: c, style: "padding:0 .6em;text-align:right" }, head);
+      for (const c of S.head) html("th", { text: c, style: "padding:0 .6em;text-align:right" }, head);
       h.counts.forEach((c, i) => {
         const r = html("tr", {}, t);
         const last = i === h.counts.length - 1;
@@ -167,9 +182,9 @@
         svg("text", { x: X(t), y: M.t + ph + 18, "text-anchor": "middle", text: fmt(t), style: `fill:${C.muted};font-size:11px` }, s);
       }
       svg("line", { x1: M.l, x2: W - M.r, y1: M.t + ph, y2: M.t + ph, style: `stroke:${C.muted};stroke-width:1` }, s);
-      svg("text", { x: M.l + pw / 2, y: H - 6, "text-anchor": "middle", text: p.xLabel, style: `fill:${C.fg};font-size:12px` }, s);
+      svg("text", { x: M.l + pw / 2, y: H - 6, "text-anchor": "middle", text: xLabel, style: `fill:${C.fg};font-size:12px` }, s);
       svg("text", { x: 12, y: M.t + ph / 2, "text-anchor": "middle", transform: `rotate(-90 12 ${M.t + ph / 2})`,
-        text: useDensity ? "Densité" : p.yLabel, style: `fill:${C.fg};font-size:12px` }, s);
+        text: useDensity ? S.density : yLabel, style: `fill:${C.fg};font-size:12px` }, s);
 
       const n = vals.length;
       const peak = vals.indexOf(Math.max(...vals));
@@ -190,7 +205,7 @@
         const hit = svg("rect", { x: x0 - 1, y: M.t, width: x1 - x0 + 2, height: ph, style: "fill:transparent" }, g);
         // Hover only restyles the existing bars. Re-rendering here would replace the hit
         // rect under a still pointer, which fires mouseenter again: an endless render loop.
-        hit.addEventListener("mouseenter", () => { hover = i; readout.textContent = `[${fmt(h.edges[i])}, ${fmt(h.edges[i + 1])}${i === n - 1 ? "]" : "["} : effectif ${h.counts[i]}, densité ${fmt(h.density[i])}`; dimOthers(); });
+        hit.addEventListener("mouseenter", () => { hover = i; readout.textContent = `[${fmt(h.edges[i])}, ${fmt(h.edges[i + 1])}${i === n - 1 ? "]" : "["} : ${S.count} ${h.counts[i]}, ${S.density.toLowerCase()} ${fmt(h.density[i])}`; dimOthers(); });
         hit.addEventListener("mouseleave", () => { hover = -1; readout.textContent = ""; dimOthers(); });
       });
       renderTable(h);
@@ -226,6 +241,6 @@
 
   ForgeWidgets.register("histogram", {
     defaults, validate, mount,
-    math: { histogram, sturges, niceTicks },
+    math: { histogram, sturges, niceTicks, strings },
   });
 })();

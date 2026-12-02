@@ -64,12 +64,29 @@
     if (parent) parent.appendChild(e);
     return e;
   };
-  const pct = (x) => (isFinite(x) ? (Math.round(x * 1000) / 10).toFixed(1) + " %" : "n/a");
+  const pct = (x, na) => (isFinite(x) ? (Math.round(x * 1000) / 10).toFixed(1) + "\u00a0%" : na);
+
+  const STRINGS = {
+    en: {
+      labels: ["Positive", "Negative"], rowTitle: "Actual", colTitle: "Predicted", aria: "Confusion matrix",
+      play: "Play", pause: "Pause", reset: "Reset", na: "n/a", mark: (u) => `1 mark = ${u} cases`,
+      none: (N) => `0 / ${N} cases tallied.`, tallied: "tallied", errorRate: "error rate", accuracy: "accuracy",
+      sensitivity: "sensitivity", specificity: "specificity", precision: "precision",
+    },
+    fr: {
+      labels: ["Positif", "Négatif"], rowTitle: "Réel", colTitle: "Prédit", aria: "Matrice de confusion",
+      play: "Lecture", pause: "Pause", reset: "Réinitialiser", na: "n/d", mark: (u) => `1 marque = ${u} cas`,
+      none: (N) => `0 / ${N} cas comptés.`, tallied: "comptés", errorRate: "taux d'erreur", accuracy: "exactitude",
+      sensitivity: "sensibilité", specificity: "spécificité", precision: "précision",
+    },
+  };
+  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
 
   ForgeWidgets.register("confusion-matrix", {
-    defaults: { tp: 40, fp: 10, fn: 20, tn: 130, labels: ["Positive", "Negative"], rowTitle: "Actual", colTitle: "Predicted", seed: 1 },
+    defaults: { lang: "en", tp: 40, fp: 10, fn: 20, tn: 130, seed: 1 },
     validate(p) {
       if (!p) fail("params missing");
+      if (p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") fail('lang must be "en" or "fr"');
       for (const k of KEYS) if (!Number.isInteger(p[k]) || p[k] < 0) fail(`${k} must be a non-negative integer`);
       const n = p.tp + p.fp + p.fn + p.tn;
       if (n < 1) fail("at least one case is needed");
@@ -79,16 +96,19 @@
     mount(el, params, ctl) {
       const W = 640, Ht = 360, X0 = 150, Y0 = 70, CW = 230, CH = 120;
       let counts = { tp: params.tp, fp: params.fp, fn: params.fn, tn: params.tn };
-      const labels = params.labels || ["Positive", "Negative"];
+      const T = strings(params.lang);
+      const labels = params.labels || T.labels;
+      const colTitle = params.colTitle !== undefined ? params.colTitle : T.colTitle;
+      const rowTitle = params.rowTitle !== undefined ? params.rowTitle : T.rowTitle;
       let seq, shown, timer = null, N, unit;
 
       const root = H("div", { style: "width:100%" }, el);
-      const svg = S("svg", { viewBox: `0 0 ${W} ${Ht}`, role: "img", "aria-label": "Confusion matrix",
+      const svg = S("svg", { viewBox: `0 0 ${W} ${Ht}`, role: "img", "aria-label": T.aria,
         style: "width:100%;max-height:60vh;display:block;font-family:inherit" }, root);
       const g = S("g", {}, svg);
       const ctrls = H("div", { style: "display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center;margin-top:.5rem;font-size:.9em;color:" + C.fg }, root);
-      const bPlay = H("button", { type: "button" }, ctrls, "Play");
-      const bReset = H("button", { type: "button" }, ctrls, "Reset");
+      const bPlay = H("button", { type: "button" }, ctrls, T.play);
+      const bReset = H("button", { type: "button" }, ctrls, T.reset);
       const inputs = {};
       for (const k of KEYS) {
         const l = H("label", {}, ctrls, k.toUpperCase() + " ");
@@ -103,8 +123,8 @@
       function draw() {
         g.textContent = "";
         const t = tallyAt(seq, shown);
-        S("text", { x: X0 + CW, y: 24, "text-anchor": "middle", fill: C.fg, "font-size": 14, "font-weight": 600 }, g, params.colTitle);
-        S("text", { x: 22, y: Y0 + CH, "text-anchor": "middle", fill: C.fg, "font-size": 14, "font-weight": 600, transform: `rotate(-90 22 ${Y0 + CH})` }, g, params.rowTitle);
+        S("text", { x: X0 + CW, y: 24, "text-anchor": "middle", fill: C.fg, "font-size": 14, "font-weight": 600 }, g, colTitle);
+        S("text", { x: 22, y: Y0 + CH, "text-anchor": "middle", fill: C.fg, "font-size": 14, "font-weight": 600, transform: `rotate(-90 22 ${Y0 + CH})` }, g, rowTitle);
         for (let j = 0; j < 2; j++) {
           S("text", { x: X0 + CW * j + CW / 2, y: Y0 - 12, "text-anchor": "middle", fill: C.muted, "font-size": 13 }, g, labels[j]);
           S("text", { x: X0 - 10, y: Y0 + CH * j + CH / 2 + 4, "text-anchor": "end", fill: C.muted, "font-size": 13 }, g, labels[j]);
@@ -126,7 +146,7 @@
             else S("rect", { x: dx - 3, y: dy - 3, width: 6, height: 6, fill: col }, g);
           }
         }
-        if (unit > 1) S("text", { x: X0 + 2 * CW, y: Y0 + 2 * CH + 18, "text-anchor": "end", fill: C.muted, "font-size": 12 }, g, `1 mark = ${unit} cases`);
+        if (unit > 1) S("text", { x: X0 + 2 * CW, y: Y0 + 2 * CH + 18, "text-anchor": "end", fill: C.muted, "font-size": 12 }, g, T.mark(unit));
         // totals along the margins
         const rowT = [t.tp + t.fn, t.fp + t.tn], colT = [t.tp + t.fp, t.fn + t.tn];
         S("text", { x: X0 - 10, y: Y0 + CH / 2 + 20, "text-anchor": "end", fill: C.muted, "font-size": 12 }, g, "Σ " + rowT[0]);
@@ -134,9 +154,9 @@
         S("text", { x: X0 + CW / 2, y: Y0 + 2 * CH + 18, "text-anchor": "middle", fill: C.muted, "font-size": 12 }, g, "Σ " + colT[0]);
         S("text", { x: X0 + CW * 1.5, y: Y0 + 2 * CH + 18, "text-anchor": "middle", fill: C.muted, "font-size": 12 }, g, "Σ " + colT[1]);
         const n = total(t);
-        info.textContent = n === 0 ? `0 / ${N} cases tallied.` :
-          `${n} / ${N} tallied · error rate = (FP + FN) / n = ${t.fp + t.fn} / ${n} = ${pct(errorRate(t))} · accuracy ${pct(accuracy(t))}` +
-          ` · sensitivity ${pct(sensitivity(t))} · specificity ${pct(specificity(t))} · precision ${pct(precision(t))}`;
+        info.textContent = n === 0 ? T.none(N) :
+          `${n} / ${N} ${T.tallied} · ${T.errorRate} = (FP + FN) / n = ${t.fp + t.fn} / ${n} = ${pct(errorRate(t), T.na)} · ${T.accuracy} ${pct(accuracy(t), T.na)}` +
+          ` · ${T.sensitivity} ${pct(sensitivity(t), T.na)} · ${T.specificity} ${pct(specificity(t), T.na)} · ${T.precision} ${pct(precision(t), T.na)}`;
       }
       function setup() {
         N = total(counts);
@@ -144,12 +164,12 @@
         seq = sequence(counts, mulberry32(params.seed));
         shown = N; // starts fully tallied; Play replays the tally from zero
       }
-      function stop() { if (timer) { clearInterval(timer); timer = null; } bPlay.textContent = "Play"; }
+      function stop() { if (timer) { clearInterval(timer); timer = null; } bPlay.textContent = T.play; }
       function play(on) {
         if (!on) return stop();
         if (ctl.reducedMotion) { shown = N; return draw(); }
         if (shown >= N) { shown = 0; draw(); }
-        bPlay.textContent = "Pause";
+        bPlay.textContent = T.pause;
         timer = setInterval(() => {
           shown = Math.min(N, shown + Math.max(1, Math.ceil(N / 70)));
           draw();
@@ -170,6 +190,6 @@
       draw();
       return { destroy() { stop(); el.textContent = ""; }, stepsCount: 0 };
     },
-    math: { mulberry32, fromLabels, total, errorRate, accuracy, sensitivity, specificity, precision, sequence, tallyAt },
+    math: { mulberry32, fromLabels, total, errorRate, accuracy, sensitivity, specificity, precision, sequence, tallyAt, strings },
   });
 })();

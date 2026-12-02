@@ -52,3 +52,12 @@ test("validate rejects bad params", () => {
   assert.throws(() => validate({ ...defaults, bins: 0 }), /histogram/);
   assert.throws(() => validate({ ...defaults, bins: 2.5 }), /histogram/);
 });
+
+test("UI strings follow lang (fr uses the course vocabulary, unknown falls back to en)", () => {
+  assert.equal(math.strings("fr").bins, "Classes : ");
+  assert.equal(math.strings("fr").density, "Densité");
+  assert.equal(math.strings("fr").aria(30), "Histogramme de 30 valeurs");
+  assert.equal(math.strings("en").aria(30), "Histogram of 30 values");
+  assert.equal(math.strings("de"), math.strings("en"));
+  assert.equal(defaults.lang, "en");
+});

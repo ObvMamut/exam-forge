@@ -90,10 +90,27 @@
   };
   const fmt = (x, d = 2) => String(Math.round(x * 10 ** d) / 10 ** d);
 
+  const STRINGS = {
+    en: {
+      aria: "Logistic curve with decision threshold", threshold: "threshold", fit: "Fit (maximum likelihood)",
+      constant: "b = 0: π is constant, no boundary", outside: (v) => `boundary x* = ${v} is outside the data range`,
+      cls: "class", wrong: "misclassified", boundary: "decision boundary x*", noBoundary: "no boundary", boundaryAt: "boundary x*",
+      errors: (w, n, pc) => `errors ${w}/${n} (${pc} %)`, loglik: "log-likelihood",
+    },
+    fr: {
+      aria: "Courbe logistique et seuil de décision", threshold: "seuil", fit: "Ajuster (maximum de vraisemblance)",
+      constant: "b = 0 : π est constante, pas de frontière", outside: (v) => `frontière x* = ${v} hors de la plage des données`,
+      cls: "classe", wrong: "mal classé", boundary: "frontière de décision x*", noBoundary: "pas de frontière", boundaryAt: "frontière x*",
+      errors: (w, n, pc) => `taux d'erreur ${w}/${n} (${pc} %)`, loglik: "log-vraisemblance",
+    },
+  };
+  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+
   ForgeWidgets.register("logistic-threshold", {
-    defaults: { a: -3, b: 0.6, threshold: 0.5, n: 60, seed: 5, trueA: -8, trueB: 1.6, xMin: 0, xMax: 10 },
+    defaults: { lang: "en", a: -3, b: 0.6, threshold: 0.5, n: 60, seed: 5, trueA: -8, trueB: 1.6, xMin: 0, xMax: 10 },
     validate(p) {
       if (!p) fail("params missing");
+      if (p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") fail('lang must be "en" or "fr"');
       for (const k of ["a", "b"]) if (typeof p[k] !== "number" || !isFinite(p[k])) fail(`${k} must be a finite number`);
       const t = p.threshold === undefined ? 0.5 : p.threshold;
       if (typeof t !== "number" || !(t > 0 && t < 1)) fail("threshold must be in (0, 1)");
@@ -104,6 +121,7 @@
     },
     mount(el, params, ctl) {
       const W = 760, Ht = 430, M = { l: 56, r: 24, t: 34, b: 80 };
+      const T = strings(params.lang);
       const { xMin, xMax } = params;
       const data = makeData(params.n, params.trueA, params.trueB, xMin, xMax, params.seed);
       const jr = mulberry32(params.seed + 101);
@@ -112,7 +130,7 @@
       const MLE = fit(data.x, data.y);
 
       const root = H("div", { style: "width:100%" }, el);
-      const svg = S("svg", { viewBox: `0 0 ${W} ${Ht}`, role: "img", "aria-label": "Logistic curve with decision threshold",
+      const svg = S("svg", { viewBox: `0 0 ${W} ${Ht}`, role: "img", "aria-label": T.aria,
         style: "width:100%;max-height:60vh;display:block;font-family:inherit" }, root);
       const g = S("g", {}, svg);
       const ctrls = H("div", { style: "display:grid;grid-template-columns:auto 1fr auto;gap:.25rem .75rem;align-items:center;margin-top:.5rem;font-size:.9em;color:" + C.fg }, root);
@@ -122,9 +140,9 @@
         const out = H("span", { style: "min-width:3.5em;font-variant-numeric:tabular-nums;text-align:right" }, ctrls);
         return { inp, out };
       }
-      const sa = slider("a", -20, 20, 0.1, a), sb = slider("b", -4, 4, 0.05, b), st = slider("threshold", 0.05, 0.95, 0.05, t);
+      const sa = slider("a", -20, 20, 0.1, a), sb = slider("b", -4, 4, 0.05, b), st = slider(T.threshold, 0.05, 0.95, 0.05, t);
       const bar = H("div", { style: "display:flex;gap:.5rem;margin-top:.25rem" }, root);
-      const bFit = H("button", { type: "button" }, bar, "Fit (maximum likelihood)");
+      const bFit = H("button", { type: "button" }, bar, T.fit);
       const info = H("div", { style: "margin-top:.25rem;font-size:.9em;color:" + C.fg, "aria-live": "polite" }, root);
 
       const x = (v) => M.l + ((v - xMin) / (xMax - xMin)) * (W - M.l - M.r);
@@ -154,7 +172,7 @@
           transform: `rotate(-90 14 ${(M.t + Ht - M.b) / 2})` }, g, "π(x) = P(Y = 1 | x)");
         // threshold
         S("line", { x1: M.l, x2: W - M.r, y1: y(t), y2: y(t), stroke: C.muted, "stroke-width": 1.2, "stroke-dasharray": "5 4" }, g);
-        S("text", { x: W - M.r - 4, y: y(t) - 6, "text-anchor": "end", fill: C.fg, "font-size": 12 }, g, "threshold " + fmt(t));
+        S("text", { x: W - M.r - 4, y: y(t) - 6, "text-anchor": "end", fill: C.fg, "font-size": 12 }, g, T.threshold + " " + fmt(t));
         // curve
         const pts = [];
         for (let i = 0; i <= 300; i++) { const v = xMin + ((xMax - xMin) * i) / 300; pts.push(`${x(v).toFixed(1)},${y(prob(a, b, v)).toFixed(1)}`); }
@@ -167,7 +185,7 @@
             g, "x* = " + (t === 0.5 ? "−a/b = " : "") + fmt(xb));
         } else {
           S("text", { x: (M.l + W - M.r) / 2, y: M.t - 14, "text-anchor": "middle", fill: C.fg, "font-size": 13 }, g,
-            xb === null ? "b = 0: π is constant, no boundary" : "boundary x* = " + fmt(xb) + " is outside the data range");
+            xb === null ? T.constant : T.outside(fmt(xb)));
         }
         // points: class 0 circles at the bottom (blue), class 1 diamonds at the top (red); misclassified ones are ringed
         let wrong = 0;
@@ -178,25 +196,25 @@
           const col = yi ? C.s2 : C.s1;
           const m = yi ? S("path", { d: `M${cx},${cy - 5.5}L${cx + 5.5},${cy}L${cx},${cy + 5.5}L${cx - 5.5},${cy}Z`, fill: col, stroke: C.bg, "stroke-width": 1.5 }, g)
             : S("circle", { cx, cy, r: 4.5, fill: col, stroke: C.bg, "stroke-width": 1.5 }, g);
-          S("title", {}, m, `x = ${fmt(data.x[i])}, class ${yi}, π = ${fmt(prob(a, b, data.x[i]))}${bad ? " (misclassified)" : ""}`);
+          S("title", {}, m, `x = ${fmt(data.x[i])}, ${T.cls} ${yi}, π = ${fmt(prob(a, b, data.x[i]))}${bad ? ` (${T.wrong})` : ""}`);
           if (bad) S("circle", { cx, cy, r: 9, fill: "none", stroke: C.fg, "stroke-width": 1.5 }, g);
         }
         // legend (below the x axis, clear of the data)
         const ly = Ht - 12, lx = M.l + 60;
         S("circle", { cx: lx, cy: ly - 4, r: 4.5, fill: C.s1 }, g);
-        S("text", { x: lx + 10, y: ly, fill: C.fg, "font-size": 12 }, g, "class 0");
+        S("text", { x: lx + 10, y: ly, fill: C.fg, "font-size": 12 }, g, `${T.cls} 0`);
         S("path", { d: `M${lx + 90},${ly - 10}l5.5,5.5l-5.5,5.5l-5.5,-5.5Z`, fill: C.s2 }, g);
-        S("text", { x: lx + 102, y: ly, fill: C.fg, "font-size": 12 }, g, "class 1");
+        S("text", { x: lx + 102, y: ly, fill: C.fg, "font-size": 12 }, g, `${T.cls} 1`);
         S("circle", { cx: lx + 190, cy: ly - 4, r: 8, fill: "none", stroke: C.fg, "stroke-width": 1.5 }, g);
-        S("text", { x: lx + 204, y: ly, fill: C.fg, "font-size": 12 }, g, "misclassified");
+        S("text", { x: lx + 204, y: ly, fill: C.fg, "font-size": 12 }, g, T.wrong);
         S("line", { x1: lx + 310, x2: lx + 330, y1: ly - 4, y2: ly - 4, stroke: C.fg, "stroke-width": 2.5 }, g);
         S("text", { x: lx + 336, y: ly, fill: C.fg, "font-size": 12 }, g, "π(x)");
         S("line", { x1: lx + 390, x2: lx + 390, y1: ly - 12, y2: ly + 2, stroke: C.accent, "stroke-width": 2 }, g);
-        S("text", { x: lx + 398, y: ly, fill: C.fg, "font-size": 12 }, g, "decision boundary x*");
+        S("text", { x: lx + 398, y: ly, fill: C.fg, "font-size": 12 }, g, T.boundary);
         sa.out.textContent = fmt(a, 1); sb.out.textContent = fmt(b, 2); st.out.textContent = fmt(t);
         info.textContent = `π(x) = 1/(1+e^−(${fmt(a)} ${b < 0 ? "−" : "+"} ${fmt(Math.abs(b))}x)) · ` +
-          (xb === null ? "no boundary" : `boundary x* = ${fmt(xb)}`) +
-          ` · errors ${wrong}/${data.x.length} (${fmt((100 * wrong) / data.x.length, 1)} %) · log-likelihood ${fmt(logLik(a, b, data.x, data.y), 1)}`;
+          (xb === null ? T.noBoundary : `${T.boundaryAt} = ${fmt(xb)}`) +
+          ` · ${T.errors(wrong, data.x.length, fmt((100 * wrong) / data.x.length, 1))} · ${T.loglik} ${fmt(logLik(a, b, data.x, data.y), 1)}`;
       }
       const clampA = (v) => Math.max(-20, Math.min(20, v)), clampB = (v) => Math.max(-4, Math.min(4, v));
       function set(na, nb) { a = na; b = nb; sa.inp.value = a; sb.inp.value = b; draw(); }
@@ -222,6 +240,6 @@
       draw();
       return { destroy() { stop(); el.textContent = ""; }, stepsCount: 0 };
     },
-    math: { mulberry32, logistic, prob, boundary, predict, errorRate, logLik, fit, makeData },
+    math: { mulberry32, logistic, prob, boundary, predict, errorRate, logLik, fit, makeData, strings },
   });
 })();
