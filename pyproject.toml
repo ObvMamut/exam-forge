@@ -39,3 +39,5 @@ module-name = "forge"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["slow: needs manim, piper, dvisvgm and ffmpeg; run with -m slow"]
+addopts = "-m 'not slow'"

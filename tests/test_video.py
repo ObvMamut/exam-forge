@@ -1,0 +1,173 @@
+"""Tests for the narrated video pipeline.
+
+Slow tests need manim, piper and dvisvgm; they are skipped by default and run
+with ``uv run pytest -m slow`` (or ``-m "slow or not slow"`` for everything).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import shutil
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from forge.video.pipeline import split_sentences, srt_cues
+from forge.video.setup import DEFAULT_VOICE, voice_paths
+
+_HAVE_STACK = (
+    importlib.util.find_spec("manim") is not None
+    and importlib.util.find_spec("piper") is not None
+    and shutil.which("dvisvgm") is not None
+    and shutil.which("ffmpeg") is not None
+)
+_HAVE_VOICE = all(p.exists() for p in voice_paths(DEFAULT_VOICE))
+needs_stack = pytest.mark.skipif(
+    not (_HAVE_STACK and _HAVE_VOICE),
+    reason="needs manim, piper, dvisvgm, ffmpeg and the voice (run forge setup-video)",
+)
+
+
+def test_split_sentences_french():
+    out = split_sentences("Bonjour. On pose x = 1,5 ! Ensuite ?")
+    assert out == ["Bonjour.", "On pose x = 1,5 !", "Ensuite ?"]
+
+
+def test_srt_cues_timing():
+    srt = srt_cues([("Un. Deux.", 2.0), ("Trois.", 3.0)])
+    blocks = [b.splitlines() for b in srt.strip().split("\n\n")]
+    assert [b[0] for b in blocks] == ["1", "2", "3"]
+    spans = [b[1].split(" --> ") for b in blocks]
+    assert spans[0][0] == "00:00:00,000"
+    assert spans[-1][1] == "00:00:05,000"
+    flat = [t for s in spans for t in s]
+    assert flat == sorted(flat)
+    assert spans[0][1] == spans[1][0]  # contiguous within a scene
+    assert spans[1][1] == "00:00:02,000"
+
+
+def _duration(path: Path) -> float:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "csv=p=0", str(path)],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    return float(out.strip())
+
+
+def _write_project(d: Path, scenes: list[tuple[str, str]]) -> None:
+    (d / "video.yaml").write_text(
+        "title: Test\nquality: l\nscenes:\n"
+        + "".join(
+            f"  - id: {i}\n    cls: {c}\n    narration: \"{n}\"\n"
+            for (i, n), c in zip(scenes, ["S1", "S2"][: len(scenes)])
+        ),
+        encoding="utf-8",
+    )
+    (d / "scenes.py").write_text(
+        textwrap.dedent(
+            """
+            from manim import *
+            from forge.video.scene_base import NarratedScene
+
+            class S1(NarratedScene):
+                def construct(self):
+                    c = Circle()
+                    self.play(Create(c), run_time=1)
+                    self.finish()
+
+            class S2(NarratedScene):
+                def construct(self):
+                    s = Square()
+                    self.play(Create(s), run_time=1)
+                    self.finish()
+            """
+        ),
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.slow
+@needs_stack
+def test_scene_padded_to_audio(tmp_path):
+    from forge.video import pipeline
+
+    _write_project(tmp_path, [("a", "Bonjour tout le monde.")])
+    (tmp_path / "audio").mkdir()
+    (tmp_path / "render").mkdir()
+    # 3 s of audio against a ~1 s animation.
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+         "sine=frequency=440:duration=3", str(tmp_path / "audio" / "a.wav")],
+        check=True,
+    )
+    (tmp_path / "durations.json").write_text(json.dumps({"a": 3.0}))
+    # Render with a deliberately short budget so the video is shorter than audio.
+    spec = pipeline.load_spec(tmp_path)
+    pipeline.render_scene(tmp_path, spec, spec.scenes[0], duration=1.0)
+    assert _duration(tmp_path / "render" / "a.mp4") < 2.0
+    pipeline.assemble(tmp_path)
+    assert _duration(tmp_path / "lecture.mp4") == pytest.approx(3.0, abs=0.15)
+    assert "--> 00:00:03,000" in (tmp_path / "lecture.srt").read_text()
+
+
+@pytest.mark.slow
+@needs_stack
+def test_two_second_scene_end_to_end(tmp_path):
+    from forge.cli import main
+
+    _write_project(tmp_path, [("a", "Bonjour tout le monde.")])
+    assert main(["video", "build", str(tmp_path)]) == 0
+    assert (tmp_path / "audio" / "a.wav").exists()
+    assert (tmp_path / "frames" / "a_mid.png").exists()
+    assert (tmp_path / "frames" / "a_end.png").exists()
+    assert (tmp_path / "lecture.srt").exists()
+    durations = json.loads((tmp_path / "durations.json").read_text())
+    assert _duration(tmp_path / "lecture.mp4") == pytest.approx(
+        durations["a"], abs=0.3
+    )
+    # Idempotent: a second build leaves outputs untouched.
+    before = (tmp_path / "lecture.mp4").stat().st_mtime_ns
+    assert main(["video", "build", str(tmp_path)]) == 0
+    assert (tmp_path / "lecture.mp4").stat().st_mtime_ns == before
+
+
+def test_voice_url():
+    from forge.video.setup import voice_url
+
+    assert voice_url("fr_FR-siwis-medium", ".onnx.json") == (
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main"
+        "/fr/fr_FR/siwis/medium/fr_FR-siwis-medium.onnx.json"
+    )
+
+
+def test_setup_video_reports_missing_dvisvgm(monkeypatch, tmp_path, capsys):
+    from forge.video import setup
+
+    monkeypatch.setattr(
+        setup.shutil, "which", lambda t: None if t == "dvisvgm" else f"/bin/{t}"
+    )
+    monkeypatch.setattr(setup, "_import_check", lambda module: None)
+    monkeypatch.setattr(setup, "voice_dir", lambda: tmp_path)
+    monkeypatch.setattr(setup, "_download", lambda url, dest: dest.write_text("x"))
+    assert setup.setup_video() == 1
+    assert "sudo xbps-install -S dvisvgm" in capsys.readouterr().out
+    assert (tmp_path / "fr_FR-siwis-medium.onnx").exists()
+
+
+@pytest.mark.slow
+@needs_stack
+def test_build_with_relative_project_dir(tmp_path, monkeypatch):
+    from forge.cli import main
+
+    proj = tmp_path / "exams" / "v1"
+    proj.mkdir(parents=True)
+    _write_project(proj, [("a", "Bonjour tout le monde.")])
+    monkeypatch.chdir(tmp_path)
+    assert main(["video", "build", "exams/v1"]) == 0
+    assert (proj / "lecture.mp4").exists()
+    assert not (proj / "exams").exists()
