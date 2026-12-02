@@ -1,0 +1,1 @@
+{"required": ["dist"], "description": "Normal, exponential or uniform: a quantile slider links the area under the pdf to the height of the cdf."}
