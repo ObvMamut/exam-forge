@@ -20,9 +20,9 @@ class Check(_Strict):
 
     expr: str
     expect: str
-    rel: float = 1e-6
-    abs: float = 1e-9
-    timeout: float = 10.0
+    rel: float = Field(default=1e-6, ge=0)
+    abs: float = Field(default=1e-9, ge=0)
+    timeout: float = Field(default=10.0, gt=0, le=600)  # seconds
 
 
 class Question(_Strict):

@@ -1,5 +1,6 @@
 import os
 import shutil
+import signal
 import time
 from pathlib import Path
 
@@ -197,11 +198,78 @@ def test_code_cannot_mutate_data_for_other_items(exam, course):
     assert report.errors == []
 
 
+def test_decimal_literal_in_block_statement_warns(exam, course):
+    def change(spec):
+        q = body(spec, 0, 1)
+        q["solution"] = "<% set m = 21.63 %>Moyenne << m >>. " + q["solution"]
+
+    edit_spec(exam, change)
+    report = verify_exam(exam, course)
+    assert report.warnings == ["Question 1.1: literal 21.63 not templated"]
+
+
+# A wrong reference solution must not be able to move the expected value:
+# (A) rebinding a value name, (B) mutating an array in place, (C) a DataFrame in place.
+WRONG_SOLUTIONS = {
+    "rebind": (
+        "moyenne = np.median(duree)\ncentree = duree - moyenne\n",
+        {"expr": "centree", "expect": "duree - moyenne"},
+    ),
+    "array-in-place": (
+        "def plafonner(x):\n    np.minimum(x, 25, out=x)\n    return x\n",
+        {"expr": "plafonner(duree)", "expect": "np.minimum(duree, 30)"},
+    ),
+    "frame-in-place": (
+        "def plafonner(d):\n    d.loc[d['duree'] > 25, 'duree'] = 25.0\n    return d\n",
+        {"expr": "plafonner(df)", "expect": "df.assign(duree=df['duree'].clip(upper=30))"},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", WRONG_SOLUTIONS)
+def test_wrong_code_cannot_change_expected_value(exam, course, case):
+    code, check = WRONG_SOLUTIONS[case]
+
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = code
+        item["checks"] = [check]
+
+    edit_spec(exam, change)
+    report = verify_exam(exam, course)
+    assert not report.ok
+    assert [e for e in report.errors if e.startswith("Code 1.2:")], report.errors
+
+
+def test_check_side_effects_do_not_reach_next_check(exam, course):
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = "def zero(x):\n    x[:] = 0\n    return 1\n"
+        item["checks"] = [
+            {"expr": "zero(duree)", "expect": "1"},
+            {"expr": "duree.sum()", "expect": "duree.sum()"},
+        ]
+
+    edit_spec(exam, change)
+    assert verify_exam(exam, course).errors == []
+
+
+def test_nested_time_limit_rearms_outer_alarm():
+    start = time.monotonic()
+    with pytest.raises(verify._Timeout):
+        with verify._time_limit(1):
+            with verify._time_limit(5):
+                pass
+            time.sleep(3)  # the outer limit must still interrupt this
+    assert time.monotonic() - start < 2.5
+    assert signal.alarm(0) == 0  # nothing left armed
+
+
 def test_decimal_literal_warns(exam, course):
     def change(spec):
         q = body(spec, 0, 1)
         q["prompt"] = "Arrondir à 0.01 près, sachant que << v.z | num(2) >> vaut 1,96."
-        q["solution"] = q["solution"] + " Soit environ 21.63 min (<% if v.n > 0.5 %>ok<% endif %>)."
+        q["solution"] = q["solution"] + " Soit environ 21.63 min.<# arrondi 2.5 #>"
 
     edit_spec(exam, change)
     report = verify_exam(exam, course)
@@ -243,6 +311,28 @@ def test_close_series_vs_array():
     assert not close(s, np.array([1.0, 2.0, 3.1]), rel=1e-6, abs=1e-9)
     df = pd.DataFrame({"a": [1, 2], "b": [0.5, 1.5]})
     assert close(df, np.array([[1, 0.5], [2, 1.5]]), rel=1e-6, abs=1e-9)
+
+
+def test_close_integers_are_exact():
+    assert not close(1_000_001, 1_000_000, rel=1e-6, abs=1e-9)
+    assert not close(np.int64(1_000_001), 1_000_000, rel=1e-6, abs=1e-9)
+    assert not close(np.array([1_000_001]), np.array([1_000_000]), rel=1e-6, abs=1e-9)
+    assert not close([1_000_001], (1_000_000,), rel=1e-6, abs=1e-9)
+    assert close(np.int32(7), 7, rel=1e-6, abs=1e-9)
+    assert close(1_000_001.0, 1_000_000, rel=1e-6, abs=1e-9)  # a float side keeps the tolerance
+
+
+def test_close_pandas_labels_must_match():
+    s = pd.Series([1.0, 2.0], index=["a", "b"])
+    assert not close(s, pd.Series([1.0, 2.0], index=["b", "a"]), rel=1e-6, abs=1e-9)
+    assert close(s, pd.Series([1.0, 2.0], index=["a", "b"]), rel=1e-6, abs=1e-9)
+    assert close(s, np.array([1.0, 2.0]), rel=1e-6, abs=1e-9)  # only one side has labels
+    # Labels compare by value, not by index type.
+    assert close(pd.Series([1.0, 2.0]), pd.Series([1.0, 2.0], index=np.array([0, 1])), rel=1e-6, abs=1e-9)
+    df = pd.DataFrame({"x": [1.0, 2.0], "y": [3.0, 4.0]})
+    assert close(df, df.copy(), rel=1e-6, abs=1e-9)
+    assert not close(df, df.rename(columns={"x": "y", "y": "x"}), rel=1e-6, abs=1e-9)
+    assert not close(df, df.set_axis([5, 6]), rel=1e-6, abs=1e-9)
 
 
 @pytest.mark.parametrize(

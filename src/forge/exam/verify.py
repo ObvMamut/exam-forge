@@ -20,6 +20,7 @@ import math
 import re
 import signal
 import sys
+import time
 import traceback
 import uuid
 from collections.abc import Iterator
@@ -39,7 +40,8 @@ BUILD_TIMEOUT = 120.0  # seconds, for importing exam.py and running build()
 LOG_NAME = "verify.log"
 RESERVED = ("np", "pd", "plt", "v")
 _DECIMAL = re.compile(r"\d+[.,]\d+")
-_TEMPLATE_SPAN = re.compile(r"<<.*?>>|<%.*?%>|<#.*?#>", re.DOTALL)
+# Printed values and comments; ``<% %>`` statements are scanned (``<% set m = 21.63 %>``).
+_TEMPLATE_SPAN = re.compile(r"<<.*?>>|<#.*?#>", re.DOTALL)
 _TRACEBACK_LINES = 15
 
 
@@ -202,21 +204,33 @@ def _traceback_tail(exc: BaseException, filename: str) -> str:
 
 @contextmanager
 def _time_limit(seconds: float) -> Iterator[int]:
-    """Raise ``_Timeout`` after ``ceil(seconds)`` (at least 1); yields that limit."""
+    """Raise ``_Timeout`` after ``ceil(seconds)`` (at least 1); yields that limit.
+
+    Nests: an alarm already pending (an outer limit) is suspended meanwhile,
+    then re-armed with its remaining time (at least 1 s) on exit.
+    """
     limit = max(1, math.ceil(seconds))
 
     def on_alarm(signum: int, frame: FrameType | None) -> None:
         raise _Timeout
 
-    previous = signal.signal(signal.SIGALRM, on_alarm)
-    signal.alarm(limit)
+    previous = signal.getsignal(signal.SIGALRM)
+    pending = 0.0
+    start = time.monotonic()
     try:
+        # getitimer, not alarm()'s return value: that may round a sub-second rest to 0.
+        pending = signal.getitimer(signal.ITIMER_REAL)[0]
+        signal.signal(signal.SIGALRM, on_alarm)
+        signal.alarm(limit)
         yield limit
     finally:
         try:
             signal.alarm(0)
         finally:
-            signal.signal(signal.SIGALRM, previous)
+            if previous is not None:
+                signal.signal(signal.SIGALRM, previous)
+            if pending:
+                signal.alarm(max(1, math.ceil(pending - (time.monotonic() - start))))
 
 
 # --- cross-checks ---------------------------------------------------------------
@@ -327,41 +341,46 @@ def _check_texts(spec: ExamSpec, v: dict[str, Any]) -> list[str]:
 
 
 def _run_checks(spec: ExamSpec, v: dict[str, Any]) -> list[str]:
-    """Evaluate every check, each item in a fresh deep copy of the namespace.
+    """Evaluate every check in isolation, on fresh deep copies of the values.
 
-    The deep copy keeps code that mutates the data (``df["x"] = ...``) from
-    changing what later items, and the rendered exam, see.
+    For each check, a Code item's ``code`` runs and ``expr`` is evaluated in one
+    fresh namespace, and ``expect`` in another that never saw them. So code
+    under test cannot move the expected value (rebinding ``moyenne``, mutating
+    ``duree`` or ``df`` in place), nor reach the next check, the next item or
+    the rendered exam.
     """
     libs = _libs()
     try:
         copy.deepcopy(v)
     except Exception as exc:  # reported: checks cannot run in isolation
         return [f"exam.py: the values of build() cannot be deep-copied ({type(exc).__name__}: {exc})"]
+
+    def fresh() -> dict[str, Any]:
+        values = copy.deepcopy(v)
+        return {**values, **libs, "v": values}
+
     errors: list[str] = []
     for label, item in _labelled(spec):
-        if not item.checks:
-            continue
-        values = copy.deepcopy(v)
-        ns: dict[str, Any] = {**values, **libs, "v": values}
-        try:
-            if isinstance(item, Code):
-                timeout = max(check.timeout for check in item.checks)
-                _, err = _run(item.code, "exec", ns, timeout, label, "code")
-                if err:
-                    errors.append(err)
-                    continue
-            for k, check in enumerate(item.checks, start=1):
-                got, err = _run(check.expr, "eval", ns, check.timeout, label, f"check {k} `{check.expr}`")
+        for k, check in enumerate(item.checks, start=1):
+            try:
+                ns = fresh()
+                if isinstance(item, Code):
+                    timeout = max(c.timeout for c in item.checks)
+                    _, err = _run(item.code, "exec", ns, timeout, label, "code")
+                    if err:
+                        errors.append(err)
+                        break  # the same code would fail the same way for every check
+                what = f"check {k} `{check.expr}`"
+                got, err = _run(check.expr, "eval", ns, check.timeout, label, what)
                 if err is None:
-                    want, err = _run(
-                        check.expect, "eval", ns, check.timeout, label, f"check {k} expect `{check.expect}`"
-                    )
+                    what = f"check {k} expect `{check.expect}`"
+                    want, err = _run(check.expect, "eval", fresh(), check.timeout, label, what)
                 if err is None:
                     err = _compare(got, want, check, label)
                 if err:
                     errors.append(err)
-        finally:
-            libs["plt"].close("all")
+            finally:
+                libs["plt"].close("all")
     return errors
 
 

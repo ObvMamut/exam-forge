@@ -153,3 +153,28 @@ def test_spec_rejects_unknown_keys(spec):
 def test_num_rejects_non_finite(flt, bad):
     with pytest.raises(ValueError, match="non-finite"):
         render_text(f"<< v.x | {flt} >>", {"x": bad})
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"timeout": 0},
+        {"timeout": -1},
+        {"timeout": 601},
+        {"timeout": float("nan")},
+        {"rel": -1e-6},
+        {"abs": -1.0},
+        {"rel": float("nan")},
+    ],
+    ids=["timeout-0", "timeout-neg", "timeout-601", "timeout-nan", "rel-neg", "abs-neg", "rel-nan"],
+)
+def test_check_bounds(bad):
+    with pytest.raises(pydantic.ValidationError):
+        ExamSpec.model_validate(_spec([_exercise([_code(checks=[CHECK | bad])])]))
+
+
+def test_check_bounds_accept_limits():
+    spec = ExamSpec.model_validate(
+        _spec([_exercise([_code(checks=[CHECK | {"timeout": 600, "rel": 0, "abs": 0}])])])
+    )
+    assert spec.exercises[0].body[0].checks[0].timeout == 600
