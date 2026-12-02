@@ -165,8 +165,14 @@ def test_num_rejects_non_finite(flt, bad):
         {"rel": -1e-6},
         {"abs": -1.0},
         {"rel": float("nan")},
+        {"rel": float("inf")},
+        {"abs": float("inf")},
+        {"rel": 0.6},
     ],
-    ids=["timeout-0", "timeout-neg", "timeout-601", "timeout-nan", "rel-neg", "abs-neg", "rel-nan"],
+    ids=[
+        "timeout-0", "timeout-neg", "timeout-601", "timeout-nan",
+        "rel-neg", "abs-neg", "rel-nan", "rel-inf", "abs-inf", "rel-0.6",
+    ],
 )
 def test_check_bounds(bad):
     with pytest.raises(pydantic.ValidationError):
@@ -178,3 +184,5 @@ def test_check_bounds_accept_limits():
         _spec([_exercise([_code(checks=[CHECK | {"timeout": 600, "rel": 0, "abs": 0}])])])
     )
     assert spec.exercises[0].body[0].checks[0].timeout == 600
+    spec = ExamSpec.model_validate(_spec([_exercise([_code(checks=[CHECK | {"rel": 0.5, "abs": 1e6}])])]))
+    assert spec.exercises[0].body[0].checks[0].rel == 0.5

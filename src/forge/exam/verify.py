@@ -6,13 +6,15 @@ loops on ``forge verify`` until it is clean. ``exam.py`` defines ``SEED`` and
 under ``out/"figures"`` and returns the values ``v`` used by the spec.
 
 Everything runs in this process: ``exam.py`` is imported under a unique module
-name, and every exec and eval runs under ``signal.alarm``, so ``verify_exam``
-must be called from the main thread.
+name, and every exec and eval runs under a SIGALRM time limit, so
+``verify_exam`` must be called from the main thread. Expected values are
+computed before any reference code runs (see ``_expected_values``).
 """
 
 from __future__ import annotations
 
 import argparse
+import builtins
 import copy
 import importlib.machinery
 import importlib.util
@@ -43,6 +45,9 @@ _DECIMAL = re.compile(r"\d+[.,]\d+")
 # Printed values and comments; ``<% %>`` statements are scanned (``<% set m = 21.63 %>``).
 _TEMPLATE_SPAN = re.compile(r"<<.*?>>|<#.*?#>", re.DOTALL)
 _TRACEBACK_LINES = 15
+_REARM_MIN = 0.05  # seconds: an outer alarm whose deadline passed meanwhile fires this soon
+_MISSING = object()
+_PATCHED = "shared modules must not be patched; undone"
 
 
 @dataclass
@@ -93,17 +98,30 @@ def verify_exam(exam_dir: Path, course: Course) -> VerifyReport:
     except BuildError as exc:
         v = None
         errors.append(str(exc))
+    values = {name: _short(value) for name, value in (v or {}).items()}
 
     if spec is not None:
         errors += _check_points(spec, course)
         errors += _check_patterns(spec, course)
         warnings += _decimal_warnings(spec)
         if v is not None:
+            libs = _libs()
+            try:
+                copy.deepcopy(v)
+            except Exception as exc:  # reported: checks cannot run in isolation
+                errors.append(
+                    "exam.py: the values of build() cannot be deep-copied "
+                    f"({type(exc).__name__}: {exc})"
+                )
+                expected = None
+            else:
+                # First, before texts (``<< v.x.sort() or '' >>``), code or expr can touch v.
+                expected = _expected_values(spec, v, libs)
             errors += _check_texts(spec, v)
             errors += _check_figures(exam_dir, spec, stamps)
-            errors += _run_checks(spec, v)
+            if expected is not None:
+                errors += _run_checks(spec, v, libs, expected)
 
-    values = {name: _short(value) for name, value in (v or {}).items()}
     report = VerifyReport(ok=not errors, errors=errors, warnings=warnings, values=values)
     write_log(exam_dir, report)
     return report
@@ -206,31 +224,32 @@ def _traceback_tail(exc: BaseException, filename: str) -> str:
 def _time_limit(seconds: float) -> Iterator[int]:
     """Raise ``_Timeout`` after ``ceil(seconds)`` (at least 1); yields that limit.
 
-    Nests: an alarm already pending (an outer limit) is suspended meanwhile,
-    then re-armed with its remaining time (at least 1 s) on exit.
+    Main thread only: elsewhere ``signal.signal`` raises ValueError before any
+    alarm is touched. Nests: an alarm already pending (an outer limit) caps
+    this one, so an inner limit never runs past the outer deadline, and is
+    re-armed with its remaining time on exit.
     """
     limit = max(1, math.ceil(seconds))
 
     def on_alarm(signum: int, frame: FrameType | None) -> None:
         raise _Timeout
 
-    previous = signal.getsignal(signal.SIGALRM)
-    pending = 0.0
+    # getitimer, not alarm()'s return value: that may round a sub-second rest to 0.
+    pending = signal.getitimer(signal.ITIMER_REAL)[0]
+    previous = signal.signal(signal.SIGALRM, on_alarm)
     start = time.monotonic()
     try:
-        # getitimer, not alarm()'s return value: that may round a sub-second rest to 0.
-        pending = signal.getitimer(signal.ITIMER_REAL)[0]
-        signal.signal(signal.SIGALRM, on_alarm)
-        signal.alarm(limit)
+        signal.setitimer(signal.ITIMER_REAL, min(limit, pending) if pending else limit)
         yield limit
     finally:
         try:
-            signal.alarm(0)
+            signal.setitimer(signal.ITIMER_REAL, 0)
         finally:
             if previous is not None:
                 signal.signal(signal.SIGALRM, previous)
             if pending:
-                signal.alarm(max(1, math.ceil(pending - (time.monotonic() - start))))
+                rest = pending - (time.monotonic() - start)
+                signal.setitimer(signal.ITIMER_REAL, max(rest, _REARM_MIN))
 
 
 # --- cross-checks ---------------------------------------------------------------
@@ -340,47 +359,108 @@ def _check_texts(spec: ExamSpec, v: dict[str, Any]) -> list[str]:
     return errors
 
 
-def _run_checks(spec: ExamSpec, v: dict[str, Any]) -> list[str]:
-    """Evaluate every check in isolation, on fresh deep copies of the values.
+def _fresh(v: dict[str, Any], libs: dict[str, Any]) -> dict[str, Any]:
+    """A namespace on a fresh deep copy of ``v``, with a private builtins dict."""
+    values = copy.deepcopy(v)
+    return {**values, **libs, "v": values, "__builtins__": dict(vars(builtins))}
 
-    For each check, a Code item's ``code`` runs and ``expr`` is evaluated in one
-    fresh namespace, and ``expect`` in another that never saw them. So code
-    under test cannot move the expected value (rebinding ``moyenne``, mutating
-    ``duree`` or ``df`` in place), nor reach the next check, the next item or
-    the rendered exam.
+
+def _watched(libs: dict[str, Any]) -> dict[str, ModuleType]:
+    return {**libs, "builtins": builtins}
+
+
+def _snapshot(modules: dict[str, ModuleType]) -> dict[str, dict[str, Any]]:
+    """The public top-level attributes of the shared modules."""
+    return {
+        name: {key: value for key, value in vars(mod).items() if not key.startswith("_")}
+        for name, mod in modules.items()
+    }
+
+
+def _undo_patches(modules: dict[str, ModuleType], before: dict[str, dict[str, Any]]) -> list[str]:
+    """Put back every attribute changed or deleted since ``before``; their dotted names."""
+    changed = []
+    for name, attrs in before.items():
+        mod = modules[name]
+        for key, value in attrs.items():
+            if vars(mod).get(key, _MISSING) is not value:
+                setattr(mod, key, value)
+                changed.append(f"{name}.{key}")
+    return changed
+
+
+def _expected_values(
+    spec: ExamSpec, v: dict[str, Any], libs: dict[str, Any]
+) -> dict[tuple[str, int], tuple[Any, str | None]]:
+    """Every check's ``expect``, each evaluated in its own fresh namespace.
+
+    Called before any text is rendered and before any reference ``code`` or
+    ``expr`` runs, so none of them can reach an expected value, even through
+    state a deep copy shares (module attributes, closures, objects inside
+    pandas object columns). Keyed by (label, check number): (value, error).
     """
-    libs = _libs()
-    try:
-        copy.deepcopy(v)
-    except Exception as exc:  # reported: checks cannot run in isolation
-        return [f"exam.py: the values of build() cannot be deep-copied ({type(exc).__name__}: {exc})"]
-
-    def fresh() -> dict[str, Any]:
-        values = copy.deepcopy(v)
-        return {**values, **libs, "v": values}
-
-    errors: list[str] = []
+    modules = _watched(libs)
+    expected: dict[tuple[str, int], tuple[Any, str | None]] = {}
     for label, item in _labelled(spec):
         for k, check in enumerate(item.checks, start=1):
+            before = _snapshot(modules)
+            what = f"check {k} expect `{check.expect}`"
             try:
-                ns = fresh()
+                result = _run(check.expect, "eval", _fresh(v, libs), check.timeout, label, what)
+            finally:
+                libs["plt"].close("all")
+            changed = _undo_patches(modules, before)
+            if changed:
+                result = (None, f"{label}: {what} changed {', '.join(changed)} ({_PATCHED})")
+            expected[label, k] = result
+    return expected
+
+
+def _run_checks(
+    spec: ExamSpec,
+    v: dict[str, Any],
+    libs: dict[str, Any],
+    expected: dict[tuple[str, int], tuple[Any, str | None]],
+) -> list[str]:
+    """Run each check's ``code`` (Code items) and ``expr`` against its expected value.
+
+    Each check gets a fresh deep copy of ``v`` and a private builtins dict, and
+    the code is re-run into it, so a check's side effects cannot reach the next
+    check or item. The expected values were computed beforehand.
+
+    Limits: a deep copy shares closures' state and the objects inside pandas
+    object columns, so code that mutates those can still change what later
+    items' ``code``/``expr`` see (never an expected value). Of module state,
+    only the public top-level attributes of np, pd, plt and builtins are
+    watched: a change there is an error and is undone. Deeper monkeypatching
+    (``np.random.normal = ...``, other modules) is not defended against.
+    """
+    modules = _watched(libs)
+    errors: list[str] = []
+    for label, item in _labelled(spec):
+        patched: list[str] = []
+        for k, check in enumerate(item.checks, start=1):
+            before = _snapshot(modules)
+            try:
+                ns = _fresh(v, libs)
                 if isinstance(item, Code):
                     timeout = max(c.timeout for c in item.checks)
                     _, err = _run(item.code, "exec", ns, timeout, label, "code")
                     if err:
                         errors.append(err)
                         break  # the same code would fail the same way for every check
-                what = f"check {k} `{check.expr}`"
-                got, err = _run(check.expr, "eval", ns, check.timeout, label, what)
+                got, err = _run(check.expr, "eval", ns, check.timeout, label, f"check {k} `{check.expr}`")
                 if err is None:
-                    what = f"check {k} expect `{check.expect}`"
-                    want, err = _run(check.expect, "eval", fresh(), check.timeout, label, what)
+                    want, err = expected[label, k]
                 if err is None:
                     err = _compare(got, want, check, label)
                 if err:
                     errors.append(err)
             finally:
                 libs["plt"].close("all")
+                patched += [n for n in _undo_patches(modules, before) if n not in patched]
+        if patched:
+            errors.append(f"{label}: changed {', '.join(patched)} ({_PATCHED})")
     return errors
 
 

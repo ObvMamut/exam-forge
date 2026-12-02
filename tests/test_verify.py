@@ -1,6 +1,8 @@
+import builtins
 import os
 import shutil
 import signal
+import threading
 import time
 from pathlib import Path
 
@@ -238,7 +240,82 @@ def test_wrong_code_cannot_change_expected_value(exam, course, case):
     edit_spec(exam, change)
     report = verify_exam(exam, course)
     assert not report.ok
-    assert [e for e in report.errors if e.startswith("Code 1.2:")], report.errors
+    assert any(e.startswith("Code 1.2: ") and ", expected " in e for e in report.errors), report.errors
+
+
+# State that deepcopy does not isolate: modules (L1), the builtins (L2), lists inside an
+# object column (L3) and a closure's state (L4). Expected values are computed before any
+# reference code runs, so a wrong solution still fails.
+EXTRA_VALUES = """
+
+_build_values = build
+
+
+def build(out):
+    v = _build_values(out)
+    v["groupes"] = pd.DataFrame({"notes": [[12, 15], [9, 11]]})
+    etat = [12, 15, 9]
+    v["notes"] = lambda: etat  # hands out its internal list
+    return v
+"""
+
+SHARED_STATE = {
+    "L1-module": (
+        "np.mean = np.median\ndef centrer(x):\n    return x - np.mean(x)\n",
+        {"expr": "centrer(duree)", "expect": "duree - np.mean(duree)"},
+    ),
+    "L2-builtins": (
+        "__builtins__['len'] = lambda x: x.size + 1\ndef n_obs(x):\n    return len(x)\n",
+        {"expr": "n_obs(duree)", "expect": "len(duree)"},
+    ),
+    "L3-object-column": (
+        "def totaux(d):\n    for l in d['notes']:\n        l.append(1)\n    return d['notes'].map(sum)\n",
+        {"expr": "totaux(groupes)", "expect": "groupes['notes'].map(sum)"},
+    ),
+    "L4-closure": (
+        "def total():\n    l = notes()\n    l.append(20)\n    return sum(l)\n",
+        {"expr": "total()", "expect": "sum(notes())"},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", SHARED_STATE)
+def test_wrong_code_cannot_reach_expected_value_through_shared_state(exam, course, case):
+    with (exam / "exam.py").open("a", encoding="utf-8") as f:
+        f.write(EXTRA_VALUES)
+    code, check = SHARED_STATE[case]
+
+    def change(spec):
+        item = body(spec, 0, 2)
+        item["code"] = code
+        item["checks"] = [check]
+
+    edit_spec(exam, change)
+    mean, length = np.mean, builtins.len
+    try:
+        report = verify_exam(exam, course)
+        patched = np.mean is not mean or builtins.len is not length
+    finally:  # guard this test process whatever verify did
+        np.mean, builtins.len = mean, length
+    assert not report.ok
+    assert any(e.startswith("Code 1.2: ") and ", expected " in e for e in report.errors), report.errors
+    assert not patched  # verify undid or contained the patch
+
+
+def test_module_patch_is_reported_and_undone(exam, course):
+    std = np.std
+
+    def change(spec):
+        body(spec, 0, 2)["code"] += "np.mean = np.mean\nnp.std = None\n"
+
+    edit_spec(exam, change)
+    try:
+        report = verify_exam(exam, course)
+        patched = np.std is not std
+    finally:
+        np.std = std
+    assert not patched
+    assert report.errors == ["Code 1.2: changed np.std (shared modules must not be patched; undone)"]
 
 
 def test_check_side_effects_do_not_reach_next_check(exam, course):
@@ -252,6 +329,39 @@ def test_check_side_effects_do_not_reach_next_check(exam, course):
 
     edit_spec(exam, change)
     assert verify_exam(exam, course).errors == []
+
+
+def test_inner_time_limit_is_capped_by_outer():
+    start = time.monotonic()
+    with pytest.raises(verify._Timeout):
+        with verify._time_limit(1):
+            with verify._time_limit(5):
+                time.sleep(3)  # the outer deadline (1 s) must interrupt this
+    assert time.monotonic() - start < 2
+    assert signal.alarm(0) == 0
+
+
+def test_time_limit_off_main_thread_leaves_alarm_alone():
+    errors = []
+    signal.signal(signal.SIGALRM, signal.SIG_IGN)
+    try:
+        signal.alarm(30)
+
+        def worker():
+            try:
+                with verify._time_limit(1):
+                    pass
+            except ValueError as exc:  # signal handlers can only be set on the main thread
+                errors.append(exc)
+
+        thread = threading.Thread(target=worker)
+        thread.start()
+        thread.join()
+        assert errors
+        assert 28 <= signal.alarm(0) <= 30  # the main thread's alarm is untouched
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
 
 
 def test_nested_time_limit_rearms_outer_alarm():

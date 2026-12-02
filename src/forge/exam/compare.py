@@ -30,8 +30,8 @@ def close(a: Any, b: Any, rel: float, abs: float) -> bool:
     too, by value. Lists and tuples compare elementwise; bools and strings
     exactly; anything else with ``==``.
     """
-    if not (rel >= 0 and abs >= 0):
-        raise ValueError(f"tolerances must be non-negative, got rel={rel}, abs={abs}")
+    if not (0 <= rel < math.inf and 0 <= abs < math.inf):
+        raise ValueError(f"tolerances must be finite and non-negative, got rel={rel}, abs={abs}")
     return _close(a, b, rel, abs)
 
 
