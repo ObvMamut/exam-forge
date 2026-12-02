@@ -12,6 +12,7 @@ labels, the ``tex`` filter on data values) are escaped.
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import subprocess
 import sys
@@ -67,7 +68,10 @@ def _fill(template: str, **placeholders: str) -> str:
     return out
 
 
-def _header(course: Course, spec: ExamSpec, today: date) -> dict[str, str]:
+def _header(
+    course: Course, spec: ExamSpec, today: date, pages: str | None
+) -> dict[str, str]:
+    """The header block; ``pages`` is the body page count text (``None``: no pages line)."""
     fmt = course.config.formats.get(spec.kind)
     if fmt is None:
         raise RenderError(
@@ -82,7 +86,7 @@ def _header(course: Course, spec: ExamSpec, today: date) -> dict[str, str]:
         "title": tex(h["title"]),
         "rules": tex(h["rules"]),
         "duration_line": _fill(labels["duration_line"], d=tex(fmt.duration)),
-        "pages_line": _fill(labels["pages_line"], n=rf"\pageref{{{PAGES_LABEL}}}"),
+        "pages_line": _fill(labels["pages_line"], n=pages) if pages else "",
         "id_line": tex(h["id_line"]) if h.get("id_line") else "",
     }
     return header
@@ -153,8 +157,14 @@ def build_tex(
     *,
     values: dict[str, Any] | None = None,
     refcard: str | None = None,
+    sujet_pages: int | None = None,
 ) -> str:
-    """The LaTeX source of ``which``; ``values`` defaults to ``run_build(exam_dir)``."""
+    """The LaTeX source of ``which``; ``values`` defaults to ``run_build(exam_dir)``.
+
+    The pages line states the number of body pages of the *sujet*: the sujet counts
+    them itself (``\\pageref``); the corrigé prints ``sujet_pages``, and has no pages
+    line when it is not given, as its own page count would be wrong.
+    """
     exam_dir = Path(exam_dir)
     spec = load_spec(exam_dir / "spec.yaml")
     v = run_build(exam_dir) if values is None else values
@@ -165,12 +175,15 @@ def build_tex(
     def render(text: str) -> str:
         return spec_env.from_string(text).render(v=v)
 
+    pages = rf"\pageref{{{PAGES_LABEL}}}" if which == "sujet" else (
+        str(sujet_pages) if sujet_pages is not None else None
+    )
     env = make_env(jinja2.PackageLoader("forge", "templates"), guard=False)
     return env.get_template("exam.tex.j2").render(
         babel=BABEL.get(language, language),
         corrige=which == "corrige",
         colon=_colon(language),
-        header=_header(course, spec, today or date.today()),
+        header=_header(course, spec, today or date.today(), pages),
         labels=labels,
         exercises=_blocks(spec, labels, language, render),
         refcard=refcard,
@@ -199,13 +212,23 @@ def render_exam(
     today: date | None = None,
     *,
     values: dict[str, Any] | None = None,
+    sujet_pages: int | None = None,
 ) -> Path:
     """Compile ``exam_dir/<which>.pdf`` and return its path.
 
     ``values`` are the exam values (``run_build`` is called if omitted); pass
     them to render several PDFs from a single build.
+
+    The corrigé states the page count of the sujet. Pass ``sujet_pages`` (see
+    ``sujet_page_count``); if it is omitted the sujet is rendered first, with the same
+    values, and its count is used (so ``sujet.pdf`` is rewritten as a side effect).
     """
     exam_dir = Path(exam_dir).resolve()
+    if which == "corrige" and sujet_pages is None:
+        if values is None:
+            values = run_build(exam_dir)
+        render_exam(exam_dir, course, "sujet", today, values=values)
+        sujet_pages = sujet_page_count(exam_dir)
     (exam_dir / f"{which}.pdf").unlink(missing_ok=True)  # a failed render leaves no old PDF
     build = exam_dir / "build"
     build.mkdir(exist_ok=True)
@@ -214,7 +237,9 @@ def render_exam(
     if card_src.is_file():
         shutil.copyfile(card_src, build / REFCARD)
         card_name = REFCARD
-    source = build_tex(exam_dir, course, which, today, values=values, refcard=card_name)
+    source = build_tex(
+        exam_dir, course, which, today, values=values, refcard=card_name, sujet_pages=sujet_pages
+    )
     (build / f"{which}.tex").write_text(source, encoding="utf-8")
     log = build / f"{which}.log"
     log.unlink(missing_ok=True)
@@ -233,6 +258,16 @@ def render_exam(
     out = exam_dir / f"{which}.pdf"
     shutil.copyfile(pdf, out)
     return out
+
+
+def sujet_page_count(exam_dir: Path) -> int:
+    """Body pages of the last compiled sujet (before the reference card), from its ``.aux``."""
+    aux = Path(exam_dir) / "build" / "sujet.aux"
+    text = aux.read_text(encoding="utf-8", errors="replace") if aux.is_file() else ""
+    m = re.search(rf"\\newlabel\{{{PAGES_LABEL}\}}\{{\{{[^}}]*\}}\{{(\d+)\}}", text)
+    if m is None:
+        raise RenderError(f"{aux}: no {PAGES_LABEL} label: render the sujet first")
+    return int(m.group(1))
 
 
 def _tail(log: Path, proc: subprocess.CompletedProcess[str]) -> str:
@@ -260,8 +295,9 @@ def _cmd_render(args: argparse.Namespace) -> int:
             check_verified(exam_dir)
         course = load_course(Path(args.course))
         values = run_build(exam_dir)  # one build, shared by both PDFs
-        for which in ("sujet", "corrige"):
-            print(render_exam(exam_dir, course, which, values=values))
+        print(render_exam(exam_dir, course, "sujet", values=values))
+        pages = sujet_page_count(exam_dir)  # the corrigé states the sujet's count
+        print(render_exam(exam_dir, course, "corrige", values=values, sujet_pages=pages))
     except (OSError, ValueError, yaml.YAMLError, BuildError, RenderError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
