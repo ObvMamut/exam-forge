@@ -10,18 +10,20 @@ import importlib.util
 import json
 import shutil
 import subprocess
-import sys
 import textwrap
 from pathlib import Path
 
 import pytest
 
+from forge.video.engines import engine_python
 from forge.video.pipeline import split_sentences, srt_cues
 from forge.video.setup import DEFAULT_VOICE, voice_paths
+from forge.video.spec import SceneTiming, SentenceTiming
 
 _HAVE_STACK = (
     importlib.util.find_spec("manim") is not None
-    and importlib.util.find_spec("piper") is not None
+    and engine_python("piper").exists()
+    and engine_python("whisper").exists()
     and shutil.which("dvisvgm") is not None
     and shutil.which("ffmpeg") is not None
 )
@@ -38,16 +40,23 @@ def test_split_sentences_french():
 
 
 def test_srt_cues_timing():
-    srt = srt_cues([("Un. Deux.", 2.0), ("Trois.", 3.0)])
+    first = SceneTiming(duration=2.4, sentences=[
+        SentenceTiming(text="Un.", start=0.0, end=0.5),
+        SentenceTiming(text="Deux.", start=0.9, end=1.4),
+    ])
+    second = SceneTiming(duration=3.0, sentences=[
+        SentenceTiming(text="Trois.", start=0.0, end=2.0),
+    ])
+    srt = srt_cues([(first, 0.0), (second, 2.45)])
     blocks = [b.splitlines() for b in srt.strip().split("\n\n")]
     assert [b[0] for b in blocks] == ["1", "2", "3"]
+    assert [b[2] for b in blocks] == ["Un.", "Deux.", "Trois."]
     spans = [b[1].split(" --> ") for b in blocks]
-    assert spans[0][0] == "00:00:00,000"
-    assert spans[-1][1] == "00:00:05,000"
-    flat = [t for s in spans for t in s]
-    assert flat == sorted(flat)
-    assert spans[0][1] == spans[1][0]  # contiguous within a scene
-    assert spans[1][1] == "00:00:02,000"
+    assert spans == [
+        ["00:00:00,000", "00:00:00,500"],
+        ["00:00:00,900", "00:00:01,400"],
+        ["00:00:02,450", "00:00:04,450"],
+    ]
 
 
 def _duration(path: Path) -> float:
@@ -106,6 +115,10 @@ def test_scene_padded_to_audio(tmp_path):
         check=True,
     )
     (tmp_path / "durations.json").write_text(json.dumps({"a": 3.0}))
+    (tmp_path / "timings.json").write_text(json.dumps({"scenes": {"a": {
+        "duration": 3.0,
+        "sentences": [{"text": "Bonjour tout le monde.", "start": 0.0, "end": 3.0}],
+    }}}))
     # Render with a deliberately short budget so the video is shorter than audio.
     spec = pipeline.load_spec(tmp_path)
     pipeline.render_scene(tmp_path, spec, spec.scenes[0], duration=1.0)
@@ -126,9 +139,9 @@ def test_two_second_scene_end_to_end(tmp_path):
     assert (tmp_path / "frames" / "a_mid.png").exists()
     assert (tmp_path / "frames" / "a_end.png").exists()
     assert (tmp_path / "lecture.srt").exists()
-    durations = json.loads((tmp_path / "durations.json").read_text())
+    timings = json.loads((tmp_path / "timings.json").read_text())
     assert _duration(tmp_path / "lecture.mp4") == pytest.approx(
-        durations["a"], abs=0.3
+        timings["scenes"]["a"]["duration"], abs=0.3
     )
     # Idempotent: a second build leaves outputs untouched.
     before = (tmp_path / "lecture.mp4").stat().st_mtime_ns
@@ -165,6 +178,8 @@ def test_setup_video_reports_missing_dvisvgm(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(setup, "_import_check", lambda module: None)
     monkeypatch.setattr(setup, "voice_dir", lambda: tmp_path)
     monkeypatch.setattr(setup, "_download", lambda url, dest: dest.write_text("x"))
+    monkeypatch.setattr(setup, "_ensure_venv", lambda info: True)
+    monkeypatch.setattr(setup, "prepare_transcriber", lambda: None)
     assert setup.setup_video() == 1
     out = capsys.readouterr().out
     assert "install dvisvgm with your TeX distribution (TeX Live: tlmgr install dvisvgm)" in out
@@ -182,6 +197,8 @@ def test_setup_video_hint_for_python_modules_matches_the_readme(monkeypatch, tmp
     monkeypatch.setattr(setup, "_import_check", no_module)
     monkeypatch.setattr(setup, "voice_dir", lambda: tmp_path)
     monkeypatch.setattr(setup, "_download", lambda url, dest: dest.write_text("x"))
+    monkeypatch.setattr(setup, "_ensure_venv", lambda info: True)
+    monkeypatch.setattr(setup, "prepare_transcriber", lambda: None)
     assert setup.setup_video() == 1
     out = capsys.readouterr().out
     hint = "uv tool install --force 'exam-forge[video] @ git+https://github.com/ObvMamut/exam-forge'"
@@ -202,55 +219,6 @@ def test_build_with_relative_project_dir(tmp_path, monkeypatch):
     assert main(["video", "build", "exams/v1"]) == 0
     assert (proj / "lecture.mp4").exists()
     assert not (proj / "exams").exists()
-
-
-def test_tts_passes_length_scale(monkeypatch, tmp_path):
-    """``length_scale`` in video.yaml reaches piper; absent, piper's default is kept."""
-    import types
-    import wave
-
-    import forge.video.tts as tts_module
-    from forge.video import pipeline
-
-    seen = []
-
-    class FakeConfig:
-        def __init__(self, length_scale=None):
-            self.length_scale = length_scale
-
-    class FakeVoice:
-        @classmethod
-        def load(cls, *args, **kwargs):
-            return cls()
-
-        def synthesize_wav(self, text, out, syn_config=None):
-            seen.append(syn_config.length_scale)
-            out.setnchannels(1)
-            out.setsampwidth(2)
-            out.setframerate(1000)
-            out.writeframes(b"\0\0" * 500)
-
-    monkeypatch.setitem(
-        sys.modules, "piper",
-        types.SimpleNamespace(PiperVoice=FakeVoice, SynthesisConfig=FakeConfig),
-    )
-    voice = (tmp_path / "v.onnx", tmp_path / "v.onnx.json")
-    for p in voice:
-        p.write_text("x")
-    monkeypatch.setattr(tts_module, "voice_paths", lambda name: voice)
-
-    for yaml_extra, expected in (("length_scale: 1.3\n", 1.3), ("", None)):
-        proj = tmp_path / f"p{len(seen)}"
-        proj.mkdir()
-        (proj / "video.yaml").write_text(
-            "title: T\n" + yaml_extra
-            + "scenes:\n  - id: a\n    cls: S1\n    narration: Bonjour.\n",
-            encoding="utf-8",
-        )
-        assert pipeline.tts(proj) == 0
-        assert seen[-1] == expected
-        with wave.open(str(proj / "audio" / "a.wav")) as w:
-            assert w.getnframes() == 500
 
 
 def test_length_scale_converts_to_speed():

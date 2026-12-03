@@ -47,7 +47,10 @@ def register(sub: argparse._SubParsersAction) -> None:
         p.set_defaults(func=handler)
         return p
 
-    add("tts", "synthesize narration with piper", lambda a: tts(a.dir))
+    t = add("tts", "synthesize the narration, one checked clip per sentence",
+            lambda a: tts(a.dir, qc=not a.no_qc))
+    t.add_argument("--no-qc", action="store_true",
+                   help="skip the transcript check of new clips")
     r = add("render", "render scenes with manim", lambda a: render(a.dir, a.scene))
     r.add_argument("--scene", help="render only this scene id")
     add("assemble", "mux, pad and concatenate into lecture.mp4/.srt",

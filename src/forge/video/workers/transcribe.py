@@ -1,0 +1,40 @@
+"""Transcriber worker (faster-whisper on the CPU): what is heard in each WAV.
+
+The contract is in ``forge/video/engines.py``: ``--lang L jobs.json`` with
+``[{"wav": path}]``; one ``{"wav", "text"}`` JSON line per job. It runs with the Python
+of its own venv, where ``faster-whisper`` is installed, and so never imports ``forge``.
+The model is loaded even for an empty job list, which downloads it on first use:
+``forge setup-video`` relies on that.
+"""
+
+import argparse
+import json
+import os
+import sys
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--lang", required=True, help="language code, e.g. fr")
+    parser.add_argument("--model", default="medium", help="faster-whisper model name")
+    parser.add_argument("jobs", help="JSON list of {wav}")
+    args = parser.parse_args()
+    # stdout carries the result lines only: whatever else writes to fd 1 goes
+    # to stderr.
+    results = os.fdopen(os.dup(1), "w", encoding="utf-8")
+    os.dup2(2, 1)
+
+    from faster_whisper import WhisperModel
+
+    with open(args.jobs, encoding="utf-8") as f:
+        jobs = json.load(f)
+    model = WhisperModel(args.model, device="cpu", compute_type="int8")
+    for job in jobs:
+        segments, _info = model.transcribe(job["wav"], language=args.lang)
+        text = "".join(segment.text for segment in segments).strip()
+        print(json.dumps({"wav": job["wav"], "text": text}, ensure_ascii=False), file=results, flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
