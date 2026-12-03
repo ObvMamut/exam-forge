@@ -192,6 +192,60 @@ def check_clip(
     return error, None
 
 
+_CUE_WORD = re.compile(r"\w+(?:[-\u2011.,]\w+)*")
+
+
+def written_words(text: str) -> list[tuple[str, int]]:
+    """The words of ``text`` that a cue can name, each with its offset in ``text``:
+    letters and digits, with a hyphen, a point or a comma inside a word kept
+    (« est-à-dire », « 0,25 »); an apostrophe parts them (« l'erreur » is « l » and
+    « erreur »)."""
+    return [(m.group(), m.start()) for m in _CUE_WORD.finditer(text)]
+
+
+def word_times(
+    text: str, heard: Sequence[tuple[str, float]], lang: str, duration: float
+) -> list[tuple[str, float, bool]]:
+    """When each word of ``text`` (``written_words``) starts in its clip, from ``heard``
+    (the transcriber's words with their starts), and whether that time is estimated.
+
+    The words are read into tokens one by one and aligned as ``check_clip`` aligns a
+    clip's transcript (``_align``): a written word takes the start of the heard word
+    its first aligned token is aligned to. A word with nothing aligned (unheard, or
+    heard too differently) is placed by its offset in ``text``, between the words
+    around it that are timed, or the clip's start and end (``duration``).
+    """
+    words = written_words(text)
+
+    def read(found: Sequence[str]) -> tuple[list[Token], list[int]]:
+        out, owner = [], []
+        for k, word in enumerate(found):
+            for token in tokens(word, lang):
+                out.append(token)
+                owner.append(k)
+        return out, owner
+
+    said, said_owner = read([w for w, _ in words])
+    got, got_owner = read([w for w, _ in heard])
+    timed: dict[int, float] = {}
+    for i, j in _align(said, got, lang)[1]:
+        if i is not None and j is not None:
+            timed.setdefault(said_owner[i], float(heard[got_owner[j]][1]))
+    out = []
+    for k, (word, offset) in enumerate(words):
+        if k in timed:
+            out.append((word, round(timed[k], 3), False))
+            continue
+        before = max(((words[i][1], t) for i, t in timed.items() if i < k), default=(0, 0.0))
+        after = min(((words[i][1], t) for i, t in timed.items() if i > k),
+                    default=(len(text), duration))
+        span = after[0] - before[0]
+        share = (offset - before[0]) / span if span > 0 else 0.0
+        time = before[1] + share * max(after[1] - before[1], 0.0)
+        out.append((word, round(time, 3), True))
+    return out
+
+
 def letter_names(spoken: str, lang: str) -> str | None:
     """The letters ``spoken`` spells, when it is only letter names, two at least ("ka-ène-
     ène": "knn"; "i, i, dé": "iid"; "eye eye dee": "iid"); None otherwise."""

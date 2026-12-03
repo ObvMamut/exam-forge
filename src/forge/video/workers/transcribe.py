@@ -1,7 +1,8 @@
 """Transcriber worker (faster-whisper on the CPU): what is heard in each WAV.
 
 The contract is in ``forge/video/engines.py``: ``--lang L jobs.json`` with
-``[{"wav": path}]``; one ``{"wav", "text"}`` JSON line per job. It runs with the Python
+``[{"wav": path}]``; one ``{"wav", "text", "words"}`` JSON line per job, ``words``
+holding ``[word, start in seconds]`` for each word heard. It runs with the Python
 of its own venv, where ``faster-whisper`` is installed, and so never imports ``forge``.
 The model is loaded even for an empty job list, which downloads it on first use:
 ``forge setup-video`` relies on that.
@@ -37,9 +38,13 @@ def main() -> int:
               "`forge setup-video`", file=sys.stderr)
         return 1
     for job in jobs:
-        segments, _info = model.transcribe(job["wav"], language=args.lang)
+        segments, _info = model.transcribe(job["wav"], language=args.lang, word_timestamps=True)
+        segments = list(segments)
         text = "".join(segment.text for segment in segments).strip()
-        print(json.dumps({"wav": job["wav"], "text": text}, ensure_ascii=False), file=results, flush=True)
+        words = [[w.word.strip(), round(w.start, 3)]
+                 for segment in segments for w in (segment.words or []) if w.word.strip()]
+        print(json.dumps({"wav": job["wav"], "text": text, "words": words}, ensure_ascii=False),
+              file=results, flush=True)
     return 0
 
 

@@ -213,7 +213,7 @@ def _check(cands: list[_Candidate], units: dict[str, str], lang: str) -> None:
                 rates = [speaking_rate(units[u], _seconds(t[0].path), lang)
                          for u, t in c.takes.items()]
                 median[c.work] = statistics.median([r for r in rates if r > 0] or [0.0])
-        heard = transcribe(lang, [take.path for _, _, take in made])
+        heard = [h.text for h in transcribe(lang, [take.path for _, _, take in made])]
         for (c, u, take), text in zip(made, heard):
             take.heard = text
             take.wer, take.reason = check_clip(

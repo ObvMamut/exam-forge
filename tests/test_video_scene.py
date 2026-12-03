@@ -17,7 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from forge.video.spec import SceneTiming, SentenceTiming, Timings, write_timings
+from forge.video.spec import (
+    SceneTiming, SentenceTiming, Timings, WordTiming, read_timings, write_timings,
+)
 
 needs_ffmpeg = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
@@ -647,7 +649,85 @@ def test_lesson_reads_its_cues(restore_style, timed_project, monkeypatch):
     assert sb.NarratedScene is sb.Lesson
 
 
+_WORDED = SceneTiming(duration=6.0, sentences=[
+    SentenceTiming(text="Un.", start=0.0, end=1.2),
+    SentenceTiming(text="La pente de la courbe, réciproquement, de x.", start=1.6, end=5.0, words=[
+        WordTiming(w="La", start=1.6), WordTiming(w="pente", start=1.8),
+        WordTiming(w="de", start=2.2), WordTiming(w="la", start=2.4),
+        WordTiming(w="courbe", start=2.6), WordTiming(w="réciproquement", start=3.1),
+        WordTiming(w="de", start=4.0, est=True), WordTiming(w="x", start=4.6),
+    ]),
+])
+
+
+def _worded_lesson(project, monkeypatch, timing):
+    from manim import config
+
+    write_timings(project, Timings(scenes={"a": timing}))
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("FORGE_SCENE_ID", "a")
+    config.dry_run = True
+    return _scene_base().Lesson()
+
+
+def test_a_cue_on_a_word_inside_a_sentence(restore_style, tmp_path, monkeypatch):
+    scene = _worded_lesson(tmp_path, monkeypatch, _WORDED)
+    assert scene.until(1, word="réciproquement") == pytest.approx(3.1)
+    assert scene.until(1, word="Réciproquement") == pytest.approx(3.1)  # case aside
+    assert scene.until(1, word="de") == pytest.approx(2.2)  # the first
+    assert scene.until(1, word=("de", 2)) == pytest.approx(4.0)
+    scene.at(1, word="pente")
+    assert scene.time == pytest.approx(1.8, abs=1 / scene.camera.frame_rate)
+    with pytest.raises(ValueError, match="montée") as e:
+        scene.until(1, word="montée")
+    assert "sentence 1" in str(e.value) and "réciproquement" in str(e.value)
+    with pytest.raises(ValueError, match="de.*3"):
+        scene.until(1, word=("de", 3))
+    assert scene._findings == {}
+
+
+def test_a_word_cue_without_word_times_is_estimated_and_said_once(restore_style, tmp_path,
+                                                                  monkeypatch):
+    """An old timings.json: the word's place in the sentence, by length, and one line."""
+    old = SceneTiming(duration=6.0, sentences=[
+        SentenceTiming(text="Un.", start=0.0, end=1.2),
+        SentenceTiming(text="Deux mots ici.", start=1.6, end=3.0),
+    ])
+    scene = _worded_lesson(tmp_path, monkeypatch, old)
+    assert scene.until(1, word="mots") == pytest.approx(1.6 + 1.4 * 5 / 14)
+    assert scene.until(1, word="ici") == pytest.approx(1.6 + 1.4 * 10 / 14)
+    assert [line.split(":", 1)[0].split()[0] for line in scene._findings.values()] == ["WORDS"]
+    with pytest.raises(ValueError, match="nope"):
+        scene.until(1, word="nope")
+
+
+def test_old_timings_without_words_still_read(tmp_path):
+    (tmp_path / "timings.json").write_text(json.dumps({"scenes": {"a": TIMING.model_dump(
+        exclude_none=True)}}))
+    sentences = read_timings(tmp_path).scenes["a"].sentences
+    assert [s.words for s in sentences] == [None, None, None]
+
+
 # --- render: staleness ---------------------------------------------------------------
+
+
+def test_word_times_render_again_only_the_scenes_that_cue_on_words(tmp_path):
+    """Filling in word times changes every scene's timing; only a scene file (or a shared
+    module) that says ``word=`` can use them."""
+    from forge.video.render import is_stale
+
+    before = _WORDED.model_copy(update={"sentences": [
+        s.model_copy(update={"words": None}) for s in _WORDED.sentences]})
+    _rendered(tmp_path, "a", before)
+    assert not is_stale(tmp_path, "a", _WORDED, "m")
+    (tmp_path / "scenes.py").write_text("self.at(1, word='x')\n")
+    os.utime(tmp_path / "scenes.py", ns=(1_000_000_000, 1_000_000_000))
+    assert is_stale(tmp_path, "a", _WORDED, "m")
+    (tmp_path / "common.py").write_text("def cue(s): s.at(1, word='x')\n")
+    _rendered(tmp_path, "a", before, shared={"common.py": "h"})
+    assert is_stale(tmp_path, "a", _WORDED, "m", shared={"common.py": "h"})
+    (tmp_path / "common.py").write_text("def cue(s): s.at(1)\n")
+    assert not is_stale(tmp_path, "a", _WORDED, "m", shared={"common.py": "h"})
 
 
 def _rendered(project: Path, scene_id: str, timing: SceneTiming, quality: str = "m",

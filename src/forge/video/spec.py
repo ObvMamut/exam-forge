@@ -137,10 +137,22 @@ def split_sentences(text: str) -> list[str]:
 # --- timings -----------------------------------------------------------------
 
 
+class WordTiming(BaseModel):
+    """A written word of a sentence and when it starts, from the scene's start;
+    ``est`` marks a time estimated from its place in the sentence (the transcriber
+    heard nothing there that the alignment could match)."""
+
+    w: str
+    start: float
+    est: bool | None = None
+
+
 class SentenceTiming(BaseModel):
     text: str
     start: float
     end: float
+    # The sentence's words, from the transcript check; None before it kept them.
+    words: list[WordTiming] | None = None
 
 
 class SceneTiming(BaseModel):
@@ -163,6 +175,6 @@ def read_timings(project: Path) -> Timings:
 def write_timings(project: Path, timings: Timings) -> None:
     """Write ``timings.json``, leaving the file (and its mtime) alone if unchanged."""
     path = project / "timings.json"
-    text = json.dumps(timings.model_dump(), indent=2) + "\n"
+    text = json.dumps(timings.model_dump(exclude_none=True), indent=2) + "\n"
     if not path.exists() or path.read_text(encoding="utf-8") != text:
         path.write_text(text, encoding="utf-8")

@@ -112,6 +112,15 @@ is made again with the next seed, check or not, and after three such takes the c
 exits 1 and names the sentence. A clip is cached by
 its spoken text, the engine and its revision, the voice, seed, speed and `lang:`, so
 changing any of them, or an engine update that changes its sound, makes the clips again.
+The transcriber also times each word it hears: `timings.json` gives, under each
+sentence, the start of each written word (aligned to the heard words as the check aligns
+them; a word it cannot match is placed by its position in the sentence and marked
+`est`), for cues on a word inside a sentence (`self.at(k, word="réciproquement")`). A
+project whose clips were checked before word times were kept has them heard once more,
+never synthesised again, at the next `forge video tts`: about one second of CPU time per
+second of narration with the default model (44 s of narration in 45 s on a 20-thread
+CPU, word times adding about 13 %), so 15 to 20 minutes for a 20-minute lecture. Under
+`--no-qc` words are not timed, and a word cue is placed by its position in the sentence.
 The command ends with each scene's length and words, then two paces in words per minute:
 the spoken pace (over the sentences only) and the overall pace (pauses included), from
 which a lecture's length is budgeted. The check listens for the language in `lang:` of

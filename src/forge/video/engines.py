@@ -26,7 +26,8 @@ keys are allowed: ``compute_s`` (synthesis time, model load excluded), ``load_s`
 offline (``HF_HUB_OFFLINE=1``) except when ``prepare_engine`` fetches their weights.
 
 The transcriber (``workers/transcribe.py``, name ``whisper``) takes ``--lang L jobs.json``
-with ``[{"wav": path}]`` and prints ``{"wav": ..., "text": ...}`` per job.
+with ``[{"wav": path}]`` and prints ``{"wav": ..., "text": ..., "words": [[word, start],
+...]}`` per job (``words`` may be missing: a transcriber that does not time words).
 
 ``FORGE_TTS_ENGINE_PATH=<name>=<python>:<worker>`` (several entries joined by commas)
 registers an engine run by the given interpreter, or replaces one of the same name, the
@@ -332,14 +333,23 @@ def prepare_engine(name: str, voice: str, lang: str | None = None) -> None:
     _run_jobs(name, _engine_args(name, voice, 0, 1.0, lang), [], "out", offline=False)
 
 
-def transcribe(lang: str, wavs: list[Path]) -> list[str]:
+@dataclass(frozen=True)
+class Heard:
+    """What the transcriber hears in a WAV: the text, and each word with its start in
+    seconds (none from a transcriber that does not time words)."""
+
+    text: str
+    words: list[tuple[str, float]]
+
+
+def transcribe(lang: str, wavs: list[Path]) -> list[Heard]:
     """What the transcriber hears in each WAV, in order."""
     if not wavs:
         return []
     results = _run_jobs(
         TRANSCRIBER.name, ["--lang", lang], [{"wav": str(w)} for w in wavs], "wav"
     )
-    return [r["text"] for r in results]
+    return [Heard(r["text"], [(w, float(t)) for w, t in r.get("words", [])]) for r in results]
 
 
 def prepare_transcriber() -> None:
