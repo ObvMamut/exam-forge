@@ -73,6 +73,13 @@ def _dotted(node: ast.AST) -> str | None:
     return ".".join([node.id, *reversed(parts)])
 
 
+def _is_super_call(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        and node.func.id == "super"
+    )
+
+
 class _Scan(ast.NodeVisitor):
     def __init__(self, kit_objects: set[str], kit_modules: set[str]):
         self.motion = SceneMotion()
@@ -94,7 +101,11 @@ class _Scan(ast.NodeVisitor):
             found.add("updater")
 
     def visit_Call(self, node: ast.Call) -> None:
-        if isinstance(node.func, ast.Attribute) and node.func.attr in ("play", "beat"):
+        func = node.func
+        if (
+            isinstance(func, ast.Attribute) and func.attr in ("play", "beat")
+            and not _is_super_call(func.value)  # inside an override of play()
+        ):
             self.motion.plays += 1
         if isinstance(node.func, ast.Name):
             self.called.add(node.func.id)
@@ -130,8 +141,11 @@ def analyse(source: str, kit_names: set[str] | None = None) -> dict[str, SceneMo
         total = SceneMotion()
         todo, seen = [name], set()
         while todo:
-            node = defs[todo.pop()]
-            seen.add(node.name)
+            current = todo.pop()
+            if current in seen:  # reached by two paths before being scanned
+                continue
+            seen.add(current)
+            node = defs[current]
             visitor = _Scan(kit_objects, kit_modules)
             for stmt in node.body:
                 visitor.visit(stmt)

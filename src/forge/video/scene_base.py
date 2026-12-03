@@ -14,11 +14,14 @@ placed on the sentences::
             self.finish()               # hold the last frame until the voice ends
 
 Rendered alone with ``manim`` (no ``FORGE_SCENE_ID``) a scene has one cue at 0
-and no budget: ``at`` does not wait, beats last ``DEFAULT_BEAT``.
+and no budget: ``at`` does not wait, every beat (``beat(0, ...)`` too) lasts
+``DEFAULT_BEAT``.
 
-A layout check runs in ``at``, ``beat`` and ``finish``. Its findings and late
-cues are printed once, at the end of the scene, to stderr: one line per
-finding, starting ``LAYOUT <id>`` or ``LATE <id>``.
+A layout check runs in ``at``, ``beat`` and ``finish``: text outside or cut by
+the camera frame (after a zoom or pan, only text centred in the view), and
+text overlapping text. Its findings and late cues are printed once, at the end
+of the scene, to stderr: one line per finding, starting ``LAYOUT <id>`` or
+``LATE <id>``.
 """
 
 from __future__ import annotations
@@ -37,8 +40,8 @@ from forge.video.spec import SceneTiming, read_timings
 from forge.video.style import apply_style
 
 __all__ = [
-    "DEFAULT_BEAT", "Lesson", "NarratedScene", "TEXTLIKE", "cues_of", "late_by",
-    "layout_issues", "run_time_to", "scene_timing", "wait_before",
+    "DEFAULT_BEAT", "FRAME_TOLERANCE", "Lesson", "NarratedScene", "TEXTLIKE",
+    "cues_of", "late_by", "layout_issues", "run_time_to", "scene_timing", "wait_before",
 ]
 
 # Mobjects the layout check treats as one block of text; it does not look
@@ -52,6 +55,9 @@ MIN_OVERLAP = 0.05
 EDGE_MARGIN = 0.1
 # Run time of a beat when the scene is rendered outside the pipeline.
 DEFAULT_BEAT = 1.0
+# How far, in scene units, the camera frame may drift from the default one
+# and still count as unmoved.
+FRAME_TOLERANCE = 0.01
 
 Box = tuple[float, float, float, float]  # x0, y0, x1, y1
 
@@ -105,24 +111,28 @@ def late_by(cue: float, now: float, frame_rate: float) -> float:
 
 def layout_issues(
     texts: list[tuple[str, Box]], frame: Box, margin: float = 0.0,
-    min_overlap: float = MIN_OVERLAP,
+    min_overlap: float = MIN_OVERLAP, moved: bool = False,
 ) -> list[str]:
-    """Texts cut by the frame edge, and pairs of texts that overlap.
+    """Texts outside or cut by the frame edge, and pairs of texts that overlap.
 
-    Only texts whose centre is inside ``frame`` count: one centred outside is
-    off screen on purpose, as around a camera zoom. ``margin`` is the band
-    inside the frame edge that counts as the edge.
+    At the default camera frame every text must be fully inside. Once the
+    camera has zoomed or panned (``moved``), only texts whose centre is inside
+    ``frame`` count: one centred outside is off screen on purpose, as around a
+    zoomed region. ``margin`` is the band inside the frame edge that counts as
+    the edge.
     """
     fx0, fy0, fx1, fy1 = frame
     shown = [
         (label, box) for label, box in texts
-        if fx0 < (box[0] + box[2]) / 2 < fx1 and fy0 < (box[1] + box[3]) / 2 < fy1
+        if not moved
+        or (fx0 < (box[0] + box[2]) / 2 < fx1 and fy0 < (box[1] + box[3]) / 2 < fy1)
     ]
-    issues = [
-        f"text cut by the frame edge: '{label}'"
-        for label, (x0, y0, x1, y1) in shown
-        if x0 < fx0 + margin or y0 < fy0 + margin or x1 > fx1 - margin or y1 > fy1 - margin
-    ]
+    issues = []
+    for label, (x0, y0, x1, y1) in shown:
+        if x1 <= fx0 or x0 >= fx1 or y1 <= fy0 or y0 >= fy1:
+            issues.append(f"text outside the frame: '{label}'")
+        elif x0 < fx0 + margin or y0 < fy0 + margin or x1 > fx1 - margin or y1 > fy1 - margin:
+            issues.append(f"text cut by the frame edge: '{label}'")
     for (la, a), (lb, b) in combinations(shown, 2):
         ix = min(a[2], b[2]) - max(a[0], b[0])
         iy = min(a[3], b[3]) - max(a[1], b[1])
@@ -182,11 +192,16 @@ class Lesson(MovingCameraScene):
             self._findings[what] = f"{kind} {self.scene_id} t={self.time:.1f}s: {what}"
 
     def until(self, k: int) -> float:
-        """Seconds left before cue ``k``, at least one frame."""
+        """Seconds left before cue ``k``, at least one frame.
+
+        Outside the pipeline there is no later cue to aim at (one cue, at 0):
+        ``DEFAULT_BEAT`` then, so a preview still shows the animations.
+        """
         cue = self._cue(k)
-        if cue is None:
+        rate = self.camera.frame_rate
+        if not self._timed and (cue is None or cue - self.time < 1 / rate):
             return DEFAULT_BEAT
-        return run_time_to(cue, self.time, self.camera.frame_rate)
+        return run_time_to(cue, self.time, rate)
 
     def at(self, k: int) -> None:
         """Wait until sentence ``k`` (0-based) starts; when already past it, note how late."""
@@ -209,6 +224,7 @@ class Lesson(MovingCameraScene):
 
         A beat that starts less than a frame before its cue, or after it,
         lasts one frame and is noted: its animation would be a jump cut.
+        Outside the pipeline a beat lasts ``DEFAULT_BEAT`` (see ``until``).
         """
         cue = self._cue(k)
         if self._timed and cue - self.time < 1 / self.camera.frame_rate:
@@ -249,22 +265,26 @@ class Lesson(MovingCameraScene):
         return [t for t in found.values() if _visible(t)]
 
     def check_layout(self) -> None:
-        """Note texts cut by the camera frame's edge and texts overlapping texts.
+        """Note texts outside or cut by the camera frame, and texts overlapping texts.
 
         The frame is the camera's current one, so after a zoom the check
-        follows the zoomed view. Mobjects removed by the last animation are
-        no longer in the scene and are not checked.
+        follows the zoomed view, where text centred outside the view is
+        cropped on purpose (see ``layout_issues``). Mobjects removed by the
+        last animation are no longer in the scene and are not checked.
         """
         frame = self.camera.frame
         cx, cy = frame.get_center()[:2]
         w, h = frame.width, frame.height
+        moved = max(
+            abs(cx), abs(cy), abs(w - config.frame_width), abs(h - config.frame_height)
+        ) > FRAME_TOLERANCE
         boxes = [
             (_label(t), (*t.get_corner(DL)[:2], *t.get_corner(UR)[:2]))
             for t in self._texts()
         ]
         margin = EDGE_MARGIN * w / config.frame_width
         for what in layout_issues(
-            boxes, (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2), margin
+            boxes, (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2), margin, moved=moved
         ):
             self._note("LAYOUT", what)
 

@@ -104,3 +104,30 @@ def test_analyse_kit_imports(line):
     }[line]
     source = f"{line}\nclass A(Lesson):\n    def construct(self):\n        {use}\n"
     assert analyse(source, kit_names={"FitLine"})["A"].features == {"kit"}
+
+
+def test_a_helper_reached_twice_counts_once():
+    """A calls ``shared`` directly and through ``via``: its play counts once.
+
+    The order helpers are visited in follows set order, so try many names.
+    """
+    for k in range(30):
+        source = (
+            f"def shared{k}(scene):\n    scene.play(FadeIn(Square()))\n"
+            f"def via{k}(scene):\n    shared{k}(scene)\n"
+            f"class A(Lesson):\n    def construct(self):\n"
+            f"        shared{k}(self)\n        via{k}(self)\n"
+        )
+        assert analyse(source)["A"].plays == 1, k
+
+
+def test_a_play_override_is_not_a_play():
+    """The old template's Lesson wraps play(); its super().play() is not a scene's play."""
+    source = (
+        "class Lesson(NarratedScene):\n"
+        "    def play(self, *args, **kwargs):\n"
+        "        super().play(*args, **kwargs)\n"
+        "        self.check_layout()\n"
+        "class A(Lesson):\n    def construct(self):\n        self.play(Write(t))\n"
+    )
+    assert analyse(source)["A"].plays == 1

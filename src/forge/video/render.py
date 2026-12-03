@@ -21,7 +21,8 @@ from forge.video.spec import (
 )
 from forge.video.util import _fresh, _partial
 
-# Lines a Lesson prints at the end of a scene (see scene_base).
+# Lines a Lesson prints to stderr at the end of a scene (see scene_base); old
+# template scenes print LAYOUT lines to stdout.
 _FINDING = re.compile(r"^(LAYOUT|LATE) ")
 # Lines of manim's output shown when a scene fails.
 _TAIL = 25
@@ -101,7 +102,8 @@ def render_scene(
     tmp = _partial(dump)
     tmp.write_text(timing.model_dump_json(), encoding="utf-8")
     tmp.replace(dump)
-    return [line for line in proc.stderr.splitlines() if _FINDING.match(line)]
+    output = proc.stdout.splitlines() + proc.stderr.splitlines()
+    return [line for line in output if _FINDING.match(line)]
 
 
 def render(project: Path, only: str | None = None, jobs: int | None = None) -> int:

@@ -10,7 +10,8 @@ A colour stands for one kind of object across a course's videos: the role table
       data: BLUE_D          # a manim colour name
       class2: "#49A88F"     # or a hex colour
 
-``apply_style()`` sets the background, the LaTeX template and the role table.
+``apply_style()`` sets the background, the LaTeX template and the role table;
+``tex``, ``text`` and ``table`` build formulas, text and tables in LaTeX.
 ``Lesson`` calls it, so a scene file need not. Read ``ROLES[...]`` when a
 mobject is built, not in a default argument: the course file is merged in place
 when the scene starts.
@@ -36,7 +37,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 __all__ = [
     "BG", "BLUE", "BODY", "GREEN", "GREY", "MAROON", "PURPLE", "RED", "ROLES",
     "ROLES_DEFAULT", "SMALL", "TEAL", "YELLOW", "apply_style", "isolate",
-    "load_roles", "tex", "text",
+    "load_roles", "table", "tex", "text",
 ]
 
 # A very dark neutral grey rather than manim's pure black: anti-aliased glyph
@@ -109,22 +110,40 @@ def load_roles(project: Path) -> dict[str, str]:
 
 
 def apply_style() -> None:
-    """Background, LaTeX template, LaTeX table entries and the course's role colours.
+    """Background, LaTeX template and the course's role colours.
 
     Idempotent. Uses the working directory as the video project, as the
-    pipeline runs manim there.
+    pipeline runs manim there. manim's own ``Table`` keeps its Pango cells
+    (old scenes put ``%`` or ``_`` in them); ``table()`` builds LaTeX ones.
     """
     config.background_color = BG
     template = TexTemplate()
     template.add_to_preamble(_PREAMBLE)
     config.tex_template = template
-    # Table entries default to Pango text; set_default() alone resets, so
-    # repeated calls do not stack.
-    Table.set_default()
-    Table.set_default(element_to_mobject=Tex)
     roles = load_roles(Path.cwd())
     ROLES.clear()
     ROLES.update(roles)
+
+
+# Control words that take the next token or group as their one argument:
+# a role substring right after one stays with it (``\bar x``), or LaTeX would
+# get the part boundary as the argument.
+_ONE_ARGUMENT = frozenset("""
+    hat widehat check widecheck tilde widetilde acute grave dot ddot dddot ddddot
+    breve bar vec mathring overline underline overrightarrow overleftarrow
+    overleftrightarrow underrightarrow underleftarrow underleftrightarrow
+    overbrace underbrace boldsymbol bm pmb mathbf mathrm mathit mathsf mathtt
+    mathcal mathbb mathfrak mathscr mathnormal operatorname text textrm textbf
+    textit textsf texttt textnormal mbox sqrt cancel bcancel xcancel boxed
+""".split())
+# Control words with two arguments: an unbraced first argument cannot be cut
+# out, so such an occurrence is not isolated.
+_TWO_ARGUMENTS = frozenset(
+    "frac dfrac tfrac cfrac binom dbinom tbinom overset underset stackrel".split()
+)
+_WORD_BEFORE = re.compile(r"\\([A-Za-z]+)\s*\Z")
+_WORD_BRACE_BEFORE = re.compile(r"\\([A-Za-z]+)\s*\{\s*\Z")
+_BRACE_AFTER = re.compile(r"\s*\}")
 
 
 def _inside_control_word(tex: str, start: int, end: int) -> bool:
@@ -145,41 +164,72 @@ def _trim(fragment: str) -> str:
     return out
 
 
-def isolate(tex: str, substrings: list[str]) -> list[str]:
-    """Split ``tex`` so that each occurrence of a substring is its own fragment.
+def _split(tex: str, substrings: list[str]) -> tuple[list[tuple[str, str | None]], set[str]]:
+    """Fragments of ``tex``, each with the substring it isolates (or None).
 
-    The longest substring wins at a position; a match inside a control word
-    (``x`` in ``\\exp``) is skipped. Fragments are trimmed and empty ones
-    dropped, so ``"a = b"`` and ``"a", "=", "b"`` give the same parts.
+    Also returns the substrings seen only where they cannot be isolated: as a
+    subscript or superscript, or as the unbraced first argument of ``\\frac``.
     """
-    ordered = sorted(set(substrings), key=len, reverse=True)
-    fragments: list[str] = []
+    ordered = sorted({s for s in substrings if s}, key=len, reverse=True)
+    out: list[tuple[str, str | None]] = []
+    kept: set[str] = set()
     start = pos = 0
     while pos < len(tex):
         hit = next(
             (s for s in ordered
-             if s and tex.startswith(s, pos)
-             and not _inside_control_word(tex, pos, pos + len(s))),
+             if tex.startswith(s, pos) and not _inside_control_word(tex, pos, pos + len(s))),
             None,
         )
         if hit is None:
             pos += 1
             continue
-        fragments += [tex[start:pos], hit]
-        start = pos = pos + len(hit)
-    fragments.append(tex[start:])
-    return [f for f in map(_trim, fragments) if f]
+        begin, end = pos, pos + len(hit)
+        word = _WORD_BEFORE.search(tex, start, begin)
+        if tex[start:begin].rstrip().endswith(("_", "^")) or (word and word[1] in _TWO_ARGUMENTS):
+            kept.add(hit)  # stays inside its neighbour part
+            pos = end
+            continue
+        # Take in the accents that apply to it: \hat\theta, \hat{\theta}, \hat\bar x.
+        while True:
+            if (word := _WORD_BEFORE.search(tex, start, begin)) and word[1] in _ONE_ARGUMENT:
+                begin = word.start()
+            elif (
+                (word := _WORD_BRACE_BEFORE.search(tex, start, begin)) and word[1] in _ONE_ARGUMENT
+                and (close := _BRACE_AFTER.match(tex, end))
+            ):
+                begin, end = word.start(), close.end()
+            else:
+                break
+        out += [(tex[start:begin], None), (tex[begin:end], hit)]
+        start = pos = end
+    out.append((tex[start:], None))
+    return [(f, s) for f, s in ((_trim(f), s) for f, s in out) if f], kept
+
+
+def isolate(tex: str, substrings: list[str]) -> list[str]:
+    """Split ``tex`` so that each occurrence of a substring is its own fragment.
+
+    The longest substring wins at a position. A match inside a control word
+    (``x`` in ``\\exp``) is skipped. An accent or font command right before a
+    match goes with it (``\\bar x``, ``\\hat{\\theta}``), since LaTeX needs its
+    argument in the same part. A match right after ``_`` or ``^``, or as the
+    unbraced first argument of ``\\frac``, stays in its neighbour fragment.
+    Fragments are trimmed and empty ones dropped, so ``"a = b"`` and
+    ``"a", "=", "b"`` give the same parts.
+    """
+    return [f for f, _ in _split(tex, substrings)[0]]
 
 
 def tex(*parts: str, roles: dict[str, str] | None = None, **kwargs) -> MathTex:
     """A formula whose ``roles`` substrings are coloured by role and matchable.
 
-    ``roles`` maps a TeX substring to a role name of ``ROLES``. Each substring
-    becomes a part of its own, so ``TransformMatchingTex`` carries it from one
-    formula to the next::
+    ``roles`` maps a TeX substring to a role name of ``ROLES``. Each occurrence
+    becomes a part of its own, with any accent on it (see ``isolate``), so
+    ``TransformMatchingTex`` carries it from one formula to the next::
 
         tex(r"\\hat\\theta", "=", r"\\bar x", roles={r"\\hat\\theta": "param", r"\\bar x": "data"})
 
+    ``formula.tex_to_color_map`` maps each coloured part's TeX to its colour.
     The parts are isolated here rather than by manim's ``tex_to_color_map``,
     which would also cut a substring out of a control word (``x`` in ``\\exp``).
     """
@@ -187,20 +237,45 @@ def tex(*parts: str, roles: dict[str, str] | None = None, **kwargs) -> MathTex:
     unknown = sorted(set(roles.values()) - set(ROLES))
     if unknown:
         raise KeyError(f"unknown role {', '.join(unknown)}: roles are {', '.join(ROLES)}")
-    fragments = [f for part in parts for f in isolate(part, list(roles))]
-    absent = [s for s in roles if s not in fragments]
+    fragments: list[str] = []
+    colours: dict[str, str] = {}
+    found: set[str] = set()
+    for part in parts:
+        split, kept = _split(part, list(roles))
+        found |= kept
+        for fragment, sub in split:
+            fragments.append(fragment)
+            if sub is not None:
+                colours[fragment] = ROLES[roles[sub]]
+                found.add(sub)
+    absent = [s for s in roles if s not in found]
     if absent:
-        raise ValueError(f"{', '.join(absent)} not found in {' '.join(parts)!r}")
+        raise ValueError(
+            f"{', '.join(absent)} does not occur in {' '.join(parts)!r} outside a control word"
+        )
     formula = MathTex(*fragments, **kwargs)
-    formula.tex_to_color_map = {s: ROLES[role] for s, role in roles.items()}
+    formula.tex_to_color_map = colours
     # Colour the parts themselves (manim's set_color_by_tex colours only their
     # glyphs), so that formula[i].get_color() tells the role colour.
     for part in formula.submobjects:
-        if part.tex_string in formula.tex_to_color_map:
-            part.set_color(formula.tex_to_color_map[part.tex_string])
+        if part.tex_string in colours:
+            part.set_color(colours[part.tex_string])
     return formula
 
 
 def text(s: str, size: float = BODY, **kwargs) -> Tex:
     """A line of text set by LaTeX, in the font of the formulas."""
     return Tex(s, font_size=size, **kwargs)
+
+
+def table(rows: list[list], **kwargs) -> Table:
+    """A manim ``Table`` whose cells and string labels are LaTeX text (``text()``).
+
+    ``row_labels``/``col_labels`` given as strings are set the same way;
+    other ``Table`` keywords pass through (``element_to_mobject_config`` goes
+    to ``text``, e.g. ``{"size": SMALL}``).
+    """
+    for key in ("row_labels", "col_labels"):
+        if kwargs.get(key) is not None:
+            kwargs[key] = [text(x) if isinstance(x, str) else x for x in kwargs[key]]
+    return Table(rows, element_to_mobject=text, **kwargs)

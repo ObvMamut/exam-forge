@@ -117,8 +117,22 @@ def test_layout_reports_text_cut_by_the_frame_edge():
     assert sb.layout_issues([("inside", (-6.0, 0.0, 6.0, 0.5))], FRAME) == []
 
 
-def test_layout_ignores_text_centred_outside_the_frame():
-    """After a zoom, text around the zoomed region is off screen on purpose."""
+def test_layout_reports_any_text_not_inside_an_unmoved_frame():
+    """At the default camera frame, text off screen is a mistake, wherever its centre."""
+    sb = _scene_base()
+    texts = [
+        ("title", (-3.0, 4.5, 3.0, 5.1)),       # entirely above the frame
+        ("caption", (-8.0, 1.0, -6.6, 1.4)),    # centre outside, corner inside
+        ("label", (1.0, 1.0, 2.0, 1.4)),        # inside
+    ]
+    assert sb.layout_issues(texts, FRAME) == [
+        "text outside the frame: 'title'",
+        "text cut by the frame edge: 'caption'",
+    ]
+
+
+def test_layout_ignores_text_centred_outside_a_moved_frame():
+    """After a zoom or a pan, text around the new view is off screen on purpose."""
     sb = _scene_base()
     zoomed = (0.0, 0.0, 4.0, 2.25)
     texts = [
@@ -126,9 +140,9 @@ def test_layout_ignores_text_centred_outside_the_frame():
         ("caption", (-1.0, 1.0, 0.6, 1.4)),     # centre outside, corner inside
         ("label", (1.0, 1.0, 2.0, 1.4)),        # inside
     ]
-    assert sb.layout_issues(texts, zoomed) == []
+    assert sb.layout_issues(texts, zoomed, moved=True) == []
     # The same label at the zoomed frame's edge is reported.
-    assert sb.layout_issues([("label", (3.0, 1.0, 4.5, 1.4))], zoomed) == [
+    assert sb.layout_issues([("label", (3.0, 1.0, 4.5, 1.4))], zoomed, moved=True) == [
         "text cut by the frame edge: 'label'"
     ]
 
@@ -185,6 +199,27 @@ def test_isolate_splits_at_role_substrings():
     assert style.isolate(r"\mul", [r"\mu"]) == [r"\mul"]
 
 
+def test_isolate_keeps_an_accent_with_its_argument():
+    style = _style()
+    assert style.isolate(r"\bar x = \frac{1}{n}\sum x_i", ["x"]) == [
+        r"\bar x", r"= \frac{1}{n}\sum", "x", "_i",
+    ]
+    assert style.isolate(r"\hat\theta = 2", [r"\theta"]) == [r"\hat\theta", "= 2"]
+    assert style.isolate(r"\hat{\theta} + \hat \bar x", [r"\theta", "x"]) == [
+        r"\hat{\theta}", "+", r"\hat \bar x",
+    ]
+    # A symbol is not an accent; a braced first argument of \frac is split inside.
+    assert style.isolate(r"\alpha x", ["x"]) == [r"\alpha", "x"]
+    assert style.isolate(r"\frac{x}{2}", ["x"]) == [r"\frac{", "x", "}{2}"]
+
+
+def test_isolate_leaves_sub_and_superscripts_with_their_base():
+    style = _style()
+    assert style.isolate("x_i", ["i"]) == ["x_i"]
+    assert style.isolate("e^x + x", ["x"]) == ["e^x +", "x"]
+    assert style.isolate(r"\frac x2", ["x"]) == [r"\frac x2"]
+
+
 def test_load_roles_merges_the_course_file(tmp_path):
     style = _style()
     project = tmp_path / "videos" / "01-intro"
@@ -224,14 +259,13 @@ def test_load_roles_rejects_bad_files(tmp_path, text, match):
 def restore_style():
     """Global manim config, the role table and Table's defaults, restored after."""
     style = _style()
-    from manim import Table, tempconfig
+    from manim import tempconfig
 
     saved = dict(style.ROLES)
     with tempconfig({}):
         yield style
     style.ROLES.clear()
     style.ROLES.update(saved)
-    Table.set_default()
 
 
 @pytest.fixture
@@ -251,10 +285,20 @@ def test_apply_style(styled, tmp_path):
     assert r"\usepackage[T1]{fontenc}" in config.tex_template.preamble
     assert r"\usepackage{lmodern}" in config.tex_template.preamble
     assert styled.ROLES["data"] == "#236B8E"
-    table = Table([["a"]])
-    assert isinstance(table.get_entries()[0], Tex)
-    styled.apply_style()  # idempotent: no stacked defaults
-    assert isinstance(Table([["b"]]).get_entries()[0], Tex)
+    # manim's own Table keeps its Pango cells: old scenes put % or _ in them.
+    assert not isinstance(Table([["10%", "x_1"]]).get_entries()[0], Tex)
+
+
+def test_table_has_latex_cells_and_labels(styled):
+    from manim import Table, Tex
+
+    styled.apply_style()
+    t = styled.table([["a", "b"], ["1", "2"]], col_labels=["gauche", "droite"],
+                     row_labels=["un", "deux"])
+    assert isinstance(t, Table)
+    assert all(isinstance(e, Tex) for e in t.get_entries())
+    assert {e.tex_string for e in t.get_col_labels()} == {"gauche", "droite"}
+    assert {e.tex_string for e in t.get_row_labels()} == {"un", "deux"}
 
 
 def test_tex_colours_role_parts_and_keeps_them_matchable(styled):
@@ -276,11 +320,32 @@ def test_tex_colours_role_parts_and_keeps_them_matchable(styled):
     assert shared == {r"\hat\theta", "="}
 
 
+@pytest.mark.parametrize("parts, roles, coloured", [
+    ([r"\bar x = \frac{1}{n}\sum x_i"], {"x": "data"}, {r"\bar x": "data", "x": "data"}),
+    ([r"\hat\theta = 2"], {r"\theta": "param"}, {r"\hat\theta": "param"}),
+    (["x_i"], {"i": "data"}, {}),
+])
+def test_tex_compiles_accents_and_scripts(styled, parts, roles, coloured):
+    from manim import ManimColor, TransformMatchingTex
+
+    styled.apply_style()
+    formula = styled.tex(*parts, roles=roles)
+    got = {p.tex_string: p.get_color() for p in formula.submobjects
+           if p.tex_string in formula.tex_to_color_map}
+    assert got == {s: ManimColor(styled.ROLES[r]) for s, r in coloured.items()}
+    for part in coloured:  # the accent and its argument travel as one part
+        other = styled.tex(part, "+ 1", roles={part: "highlight"})
+        key = TransformMatchingTex.get_mobject_key
+        assert key(other[0]) in {key(p) for p in formula.submobjects}
+
+
 def test_tex_rejects_unknown_roles_and_absent_substrings(styled):
     with pytest.raises(KeyError, match="parameter"):
         styled.tex("x", roles={"x": "parameter"})
     with pytest.raises(ValueError, match=r"\\bar y"):
         styled.tex("x", roles={r"\bar y": "data"})
+    with pytest.raises(ValueError, match="x"):  # only inside a control word
+        styled.tex(r"\exp(1)", roles={"x": "data"})
 
 
 def test_text_is_latex(styled):
@@ -306,6 +371,8 @@ def test_lesson_reads_its_cues(restore_style, timed_project, monkeypatch):
     monkeypatch.delenv("FORGE_SCENE_ID")
     alone = sb.Lesson()
     assert (alone.cues, alone.budget, alone.scene_id) == ([0.0], 0.0, "Lesson")
+    # Alone, no cue lies ahead to aim at: a beat lasts DEFAULT_BEAT, even beat(0).
+    assert alone.until(0) == alone.until(3) == sb.DEFAULT_BEAT
     assert sb.NarratedScene is sb.Lesson
 
 
@@ -369,6 +436,26 @@ def test_default_jobs_is_half_the_cpus_capped(monkeypatch):
     for cpus, jobs in ((None, 1), (1, 1), (6, 3), (32, 8)):
         monkeypatch.setattr(render.os, "cpu_count", lambda c=cpus: c)
         assert render.default_jobs() == jobs
+
+
+@pytest.mark.parametrize("value", ["0", "-2", "two"])
+def test_render_jobs_must_be_a_positive_integer(tmp_path, capsys, value):
+    from forge.cli import main
+
+    with pytest.raises(SystemExit) as exit_:
+        main(["video", "render", str(tmp_path), "--jobs", value])
+    assert exit_.value.code == 2
+    assert "--jobs" in capsys.readouterr().err
+
+
+def test_render_jobs_reaches_render(tmp_path, monkeypatch):
+    from forge.cli import main
+    from forge.video import pipeline
+
+    seen = []
+    monkeypatch.setattr(pipeline, "render", lambda d, scene, jobs: seen.append(jobs) or 0)
+    assert main(["video", "render", str(tmp_path), "--jobs", "3"]) == 0
+    assert seen == [3]
 
 
 def test_render_without_timing_for_a_scene_names_tts(tmp_path, capsys):
@@ -449,12 +536,14 @@ def test_frames_writes_one_sheet_per_scene_and_skips_fresh_ones(tmp_path):
 _SCENES = textwrap.dedent(
     """
     from manim import *
-    from forge.video.scene_base import Lesson
+    from forge.video.scene_base import Lesson, NarratedScene
     from forge.video.style import ROLES, tex, text
 
 
     class Good(Lesson):
         def construct(self):
+            # The zoom crops the title out: on purpose, so not a finding.
+            self.add(text("Titre").to_edge(UP))
             eq = tex(r"\\hat\\theta = \\bar x", roles={r"\\hat\\theta": "param", r"\\bar x": "data"})
             self.beat(1, Write(eq))
             self.at(2)
@@ -467,9 +556,18 @@ _SCENES = textwrap.dedent(
             a = text("Premier texte")
             b = text("Second texte").move_to(a.get_center() + 0.1 * RIGHT)
             far = text("Une ligne bien trop longue pour tenir dans le cadre de la vid\\\\'eo").scale(2)
-            self.play(FadeIn(a), FadeIn(b), FadeIn(far), run_time=2.5)
+            off = text("Hors champ").move_to(9 * RIGHT)
+            self.play(FadeIn(a), FadeIn(b), FadeIn(far), FadeIn(off), run_time=2.5)
             self.at(1)
             self.beat(1, FadeOut(b))
+            self.finish()
+
+
+    class Old(NarratedScene):
+        # An old template scene: its own layout check prints to stdout.
+        def construct(self):
+            print("LAYOUT Old t=0.0: off-frame 'old text'")
+            self.play(FadeIn(Square()), run_time=0.5)
             self.finish()
 
 
@@ -506,12 +604,16 @@ def _duration(path: Path) -> float:
 def test_render_in_parallel_reports_failures_and_warnings(tmp_path, capsys):
     from forge.video.render import render
 
-    project = _project(tmp_path, [("good", "Good"), ("crowded", "Crowded"), ("broken", "Broken")])
-    assert render(project, jobs=3) == 1
+    project = _project(
+        tmp_path, [("good", "Good"), ("crowded", "Crowded"), ("old", "Old"), ("broken", "Broken")]
+    )
+    assert render(project, jobs=4) == 1
     captured = capsys.readouterr()
     out = captured.out + captured.err
     assert "boom in Broken" in out
     assert "LAYOUT crowded" in out and "overlaps" in out and "cut by the frame edge" in out
+    assert "LAYOUT crowded t=2.5s: text outside the frame: 'Hors champ'" in out
+    assert "  LAYOUT Old t=0.0: off-frame 'old text'" in out
     # Cue 1 is at 1.6 s, reached after a 2.5 s play; the beat after it has no time left.
     assert "LATE crowded t=2.5s: cue 1 (1.6s) reached 0.9s late" in out
     assert "LATE crowded t=2.5s: beat 1 starts at 2.5s, too late" in out
@@ -520,7 +622,7 @@ def test_render_in_parallel_reports_failures_and_warnings(tmp_path, capsys):
         assert _duration(project / "render" / f"{scene}.mp4") == pytest.approx(6.0, abs=0.15)
         assert json.loads((project / "render" / f"{scene}.json").read_text()) == TIMING.model_dump()
     assert not (project / "render" / "broken.mp4").exists()
-    # Nothing to do for the fresh scenes; the broken one fails again.
+    # A fresh scene is not rendered again.
     assert render(project, only="good") == 0
     assert "render: good" not in capsys.readouterr().out
 
