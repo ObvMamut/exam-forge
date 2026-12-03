@@ -79,6 +79,8 @@ class TwoDensities(VGroup):
     curve keeps away from; default none), ``decimals``, ``width``, ``height``
     (default 6.4 with the posterior, each plot 2.4 tall; 4.5 without).
 
+    Plots: ``axes`` (also ``plane``), the densities; with the posterior,
+    ``posterior_plane`` below.
     Tracker: ``threshold``. Attributes: ``crossings`` (the points of the plot
     where π0·f0 = π1·f1, in closed form from a quadratic: none, one or two),
     ``bayes_risk`` (the integral of min(π0·f0, π1·f1), from normal tails).
@@ -119,7 +121,7 @@ class TwoDensities(VGroup):
         gap = 0.3
         room = height - _STRIP - _BELOW
         dens_h = (room - gap) / 2 if posterior else room
-        self.plane = plane = _Plane((x0, x1), (0, top), width, dens_h)
+        self.axes = self.plane = plane = _Plane((x0, x1), (0, top), width, dens_h)
         self.threshold = ValueTracker(
             (self.mu0 + self.mu1) / 2 if threshold is None else float(threshold))
         # 0: the single threshold is shown; 1: the Bayes rule.
@@ -377,7 +379,7 @@ class KnnPlot(VGroup):
         pad = 0.1 * max(float((hi - lo).max()), 1e-9)
         lo, hi = lo - pad, hi + pad
         scale = min(0.7 * width / (hi[0] - lo[0]), height / (hi[1] - lo[1]))
-        self.plane = plane = _Plane((lo[0], hi[0]), (lo[1], hi[1]),
+        self.axes = self.plane = plane = _Plane((lo[0], hi[0]), (lo[1], hi[1]),
                                     (hi[0] - lo[0]) * scale, (hi[1] - lo[1]) * scale,
                                     y_axis=True, at_zero=False)
         colours = [_class_colour(c) for c in range(self.n_classes)]
@@ -473,8 +475,9 @@ class SplitShuffle(VGroup):
     the k-th reshuffle), ``error_label`` (TeX of the mean, default ``\\bar e``),
     ``decimals``, ``width``, ``height``.
 
-    State: ``test`` (boolean mask of the current test set). Methods:
-    ``reshuffle(rng)`` (test set ``rng.choice(n, n_test, replace=False)``).
+    State: ``test`` (boolean mask of the current test set); with ``errors``,
+    ``axes`` (also ``plane``) is the chart. Methods: ``reshuffle(rng)`` (test
+    set ``rng.choice(n, n_test, replace=False)``).
 
         split = SplitShuffle(20, 5, errors=[0.2, 0.25, 0.15])
         self.beat(1, FadeIn(split))
@@ -518,8 +521,8 @@ class SplitShuffle(VGroup):
             k = len(self.errors)
             top = 1.25 * float(self.errors.max()) or 1.0
             chart_h = height - grid_h - _STRIP - 0.5
-            self.plane = plane = _Plane((0.5, k + 0.5), (0, top), min(width, 0.6 * k + 1), chart_h,
-                                        y_axis=True)
+            self.axes = self.plane = plane = _Plane(
+                (0.5, k + 0.5), (0, top), min(width, 0.6 * k + 1), chart_h, y_axis=True)
             plane.next_to(anchor, DOWN, buff=_STRIP + 0.4).align_to(anchor, LEFT)
             self._k = ValueTracker(0.0)
             self._mean = ValueTracker(0.0)
@@ -718,7 +721,7 @@ class LogisticCurve(VGroup):
             raise ValueError("points and labels go together, one label per point")
         x0, x1 = (float(v) for v in x_range)
         self.a, self.b = ValueTracker(float(a)), ValueTracker(float(b))
-        self.plane = plane = _Plane((x0, x1), (0, 1.1), width, height - _STRIP - _BELOW)
+        self.axes = self.plane = plane = _Plane((x0, x1), (0, 1.1), width, height - _STRIP - _BELOW)
         param, muted = ROLES["param"], ROLES["muted"]
         one = _hline(plane, 1.0, muted).set_stroke(opacity=0.6)
         half = _hline(plane, 0.5, muted)

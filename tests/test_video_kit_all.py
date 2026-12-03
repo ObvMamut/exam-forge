@@ -1,5 +1,5 @@
 """What every block of the kit shares: the course's decimal separator in every
-number it prints.
+number it prints, and its coordinate system as ``axes``.
 
 Each of the 22 blocks is built from small sample data and played in a dry-run
 scene (nothing is written): faded in, then its methods, so that its readouts
@@ -16,7 +16,9 @@ import pytest
 
 pytest.importorskip("manim")
 
-from manim import Animation, DecimalNumber, FadeIn, Scene, tempconfig  # noqa: E402
+from manim import (  # noqa: E402
+    DOWN, LEFT, RIGHT, UP, Animation, DecimalNumber, FadeIn, Scene, tempconfig,
+)
 
 from forge.video import style  # noqa: E402
 from forge.video.kit.classif import (  # noqa: E402
@@ -223,6 +225,48 @@ def test_the_registry_holds_all_22_blocks():
 
     assert len(BLOCKS) == 22
     assert set(BLOCKS) == kit_exports()
+
+
+# --- 7. one coordinate attribute ----------------------------------------------------
+
+# Tables: no coordinate system.
+NO_AXES = {"JointTable", "ConfusionTable"}
+# Blocks with a second plot: its name, and where it sits from the main one (``axes``).
+OTHER_PLOTS = {"CdfTrace": ("cdf_plane", DOWN), "TwoDensities": ("posterior_plane", DOWN),
+               "LikelihoodCurve": ("data_plane", LEFT)}
+
+
+@pytest.mark.parametrize("name", sorted(BLOCKS))
+def test_a_block_that_plots_exposes_its_coordinates_as_axes(name):
+    block = BLOCKS[name]()[0]
+    if name in NO_AXES:
+        assert not hasattr(block, "axes")
+        return
+    axes = block.axes
+    if hasattr(block, "plane"):
+        assert block.plane is axes
+    for xy in [(0.3, 0.7), (-1.25, 2.5)]:
+        assert np.asarray(axes.p2c(axes.c2p(*xy)))[:2] == pytest.approx(xy)
+    # The coordinates follow the block when it moves.
+    before = axes.c2p(0.3, 0.7)
+    block.shift(RIGHT + 0.5 * UP)
+    assert axes.c2p(0.3, 0.7) == pytest.approx(before + RIGHT + 0.5 * UP)
+    if name in OTHER_PLOTS:
+        other, side = OTHER_PLOTS[name]
+        other = getattr(block, other)
+        assert other is not axes
+        assert np.dot(other.get_center() - axes.get_center(), side) > 0
+
+
+def test_split_shuffle_has_axes_only_with_its_chart():
+    assert hasattr(SplitShuffle(30, 8, errors=[0.2, 0.3]), "axes")
+    assert not hasattr(SplitShuffle(30, 8), "axes")
+
+
+def test_box_plot_axes_read_along_its_number_line():
+    box = Boxplot(VALUES)
+    assert box.axes.c2p(1.0) == pytest.approx(box.line.n2p(1.0))
+    assert box.axes.c2p(1.0, 0.5) == pytest.approx(box.line.n2p(1.0) + 0.5 * box.line.get_unit_size() * UP)
 
 
 # --- 1. the decimal separator --------------------------------------------------------

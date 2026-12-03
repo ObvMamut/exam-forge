@@ -1,5 +1,8 @@
 """Pictures of a data set: a histogram, a box plot, grouped bars of a two-way table.
 
+A block that plots exposes its coordinate system as ``axes``, with ``c2p(x, y)``
+and ``p2c(point)``, so that a scene can place its own marks on it.
+
 The private helpers at the top (round axis ranges, chart axes, readouts, group
 colours) are shared with the regression, clustering and optim blocks.
 """
@@ -412,6 +415,21 @@ def _axis_label(axes: Axes, label: str, side: str) -> VGroup:
 # --- box plot ------------------------------------------------------------------------
 
 
+class _LineAxes:
+    """A number line as a coordinate system: x along the line, y up from it, in the
+    line's own unit, so that ``c2p``/``p2c`` read as on the other blocks' axes."""
+
+    def __init__(self, line: NumberLine):
+        self.line = line
+
+    def c2p(self, x: float, y: float = 0.0) -> np.ndarray:
+        return self.line.n2p(x) + y * self.line.get_unit_size() * UP
+
+    def p2c(self, point) -> np.ndarray:
+        x = self.line.p2n(point)
+        return np.array([x, (np.asarray(point, float) - self.line.n2p(x))[1] / self.line.get_unit_size()])
+
+
 class Boxplot(VGroup):
     r"""A horizontal box plot over a number line, built from the data points.
 
@@ -425,8 +443,9 @@ class Boxplot(VGroup):
     ``label`` (LaTeX text under the line, none by default).
 
     Attributes: ``five`` (min, Q1, median, Q3, max), ``line`` (the
-    ``NumberLine``), ``box``, ``median``, ``whiskers``, ``summary`` (the three).
-    The block starts as the bare number line.
+    ``NumberLine``), ``axes`` (``c2p(x, y=0)``: x on the line, y up from it in
+    the line's unit; ``p2c``), ``box``, ``median``, ``whiskers``, ``summary``
+    (the three). The block starts as the bare number line.
 
     Methods, each returning the animation:
 
@@ -462,6 +481,7 @@ class Boxplot(VGroup):
             x_range, length=width, color=muted, include_tip=False, stroke_width=2, font_size=SMALL,
         )
         _numbers(self.line, _places(x_range[2]))
+        self.axes = _LineAxes(self.line)
         self.add(self.line)
         if label:
             self.add(text(label, SMALL, color=muted).next_to(self.line, DOWN, buff=0.15)
