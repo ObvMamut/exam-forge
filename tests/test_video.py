@@ -116,13 +116,17 @@ def test_scene_padded_to_audio(tmp_path):
         check=True,
     )
     # Render with a deliberately short budget so the video is shorter than audio.
-    timing = SceneTiming(duration=1.0, sentences=[
+    short = SceneTiming(duration=1.0, sentences=[
         SentenceTiming(text="Bonjour tout le monde.", start=0.0, end=1.0),
     ])
-    write_timings(tmp_path, Timings(scenes={"a": timing}))
+    write_timings(tmp_path, Timings(scenes={"a": short}))
     spec = pipeline.load_spec(tmp_path)
-    pipeline.render_scene(tmp_path, spec, spec.scenes[0], timing)
+    pipeline.render_scene(tmp_path, spec, spec.scenes[0], short)
     assert _duration(tmp_path / "render" / "a.mp4") < 2.0
+    # The measured timings say 3 s: assemble pads the picture and times the subtitles.
+    write_timings(tmp_path, Timings(scenes={"a": SceneTiming(duration=3.0, sentences=[
+        SentenceTiming(text="Bonjour tout le monde.", start=0.0, end=3.0),
+    ])}))
     pipeline.assemble(tmp_path)
     assert _duration(tmp_path / "lecture.mp4") == pytest.approx(3.0, abs=0.15)
     assert "--> 00:00:03,000" in (tmp_path / "lecture.srt").read_text()
