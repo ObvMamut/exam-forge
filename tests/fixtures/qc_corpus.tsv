@@ -421,7 +421,7 @@ fr	Pour un test unilatéral, la région de rejet est x supérieur ou égal à un
 fr	La statistique centrée réduite vaut z égal x moins mu, le tout divisé par sigma pour chaque observation.	La statistique centrée réduite vaut z égal x moins mu, le tout divisé par sigma pour chaque observation.	PASS	probe rr3b/p2.py
 fr	La statistique centrée réduite vaut z égal x moins mu, le tout divisé par sigma pour chaque observation.	La statistique centrée réduite vaut z égal x plus mu, le tout divisé par sigma pour chaque observation.	FAIL	probe rr3b/p2.py
 fr	La statistique centrée réduite vaut z égal x moins mu, le tout divisé par sigma pour chaque observation.	La statistique centrée réduite vaut z égal x mu, le tout divisé par sigma pour chaque observation.	FAIL	probe rr3b/p2.py
-fr	La statistique centrée réduite vaut z égal x moins mu, le tout divisé par sigma pour chaque observation.	La statistique centrée réduite vaut z = (x − μ) / σ, le tout divisé par sigma pour chaque observation.	PASS	probe rr3b/p2.py
+fr	La statistique centrée réduite vaut z égal x moins mu, le tout divisé par sigma pour chaque observation.	La statistique centrée réduite vaut z = (x − μ) / σ, le tout divisé par sigma pour chaque observation.	FAIL	probe rr3b/p2.py; σ heard twice, an extra variable: PASS until the 3d fix round made Greek letters variables
 fr	Pour une pièce équilibrée, la probabilité de pile vaut un demi, et celle de face vaut aussi un demi.	Pour une pièce équilibrée, la probabilité de pile vaut 1/2, et celle de face vaut aussi 1/2.	PASS	probe rr3b/p2.py
 fr	La probabilité de tirer un as dans un jeu de cartes vaut un treizième, soit environ sept pour cent.	La probabilité de tirer un as dans un jeu de cartes vaut 1/13, soit environ 7 %.	PASS	probe rr3b/p2.py
 fr	La fréquence observée est de trois quarts, donc supérieure à la valeur théorique d'un demi attendue.	La fréquence observée est de 3/4, donc supérieure à la valeur théorique de 1/2 attendue.	PASS	probe rr3b/p2.py
@@ -697,7 +697,7 @@ fr	La variable X suit une loi normale N de mu, sigma deux.	La variable X suit un
 fr	La statistique de test vaut deux virgule trois, supérieure à un virgule quatre-vingt-seize.	La statistique de test vaut 2,3, inférieure à 1,96.	FAIL	known gap: one word swapped, within max_wer; only numbers, signs and powers are compared exactly
 fr	La valeur de la statistique augmente de dix pour cent entre les deux séries observées.	La valeur de la statistique diminue de 10 % entre les deux séries observées.	FAIL	known gap: one word swapped, within max_wer; only numbers, signs and powers are compared exactly
 fr	La fonction de répartition est croissante, elle vaut zéro en moins l'infini et un en plus l'infini.	La fonction de répartition est décroissante, elle vaut 0 en moins l'infini et 1 en plus l'infini.	FAIL	known gap: one word swapped, within max_wer; only numbers, signs and powers are compared exactly
-fr	La probabilité conditionnelle de A sachant B est égale à P de A inter B sur P de B.	La probabilité conditionnelle de B sachant A est égale à P de A inter B sur P de B.	FAIL	known gap: one word swapped, within max_wer; only numbers, signs and powers are compared exactly
+fr	La probabilité conditionnelle de A sachant B est égale à P de A inter B sur P de B.	La probabilité conditionnelle de B sachant A est égale à P de A inter B sur P de B.	FAIL	variable, in its place: B said where A is (a known gap until the 3d fix round)
 fr	La probabilité de l'événement contraire vaut un moins p.	La probabilité de l'événement contraire vaut p.	FAIL	review (numbers)
 fr	La probabilité de l'événement contraire vaut un moins p.	La probabilité de l'événement contraire vaut 1 + p.	FAIL	review (numbers)
 fr	Les valeurs observées sont comprises entre moins trois et trois.	Les valeurs observées sont comprises entre 3 et 3.	FAIL	review (numbers)
@@ -1076,3 +1076,115 @@ fr	Le modèle s'écrit y égale a moins b x dans ce cas.	Le modèle s'écrit y =
 fr	Le modèle s'écrit y égale a moins b x dans ce cas.	Le modèle s'écrit y = a - b dans ce cas.	FAIL	variable: x dropped
 en	The model is y equals minus a x plus c here.	The model is y = -ax + c here.	PASS	variable: -ax is a minus and a product
 fr	Une prévision ex-post est faite ici.	Une prévision ex post est faite ici.	PASS	variable: ex-post is a word, no product
+fr	Dans ce cas, k vaut trois.	Dans ce cas, vaut trois.	FAIL	variable, in its place: k dropped, the cas of dans ce cas is said where it is
+fr	Dans ce cas, k vaut trois.	Dans ce cas, cas vaut trois.	PASS	variable, in its place: cas where k is
+fr	Dans ce cas, k vaut trois.	Dans ce cas, K vaut 3.	PASS	variable, in its place
+fr	k vaut trois	cas vaut trois	PASS	variable, in its place: cas where k is, no edit for the 3-word rule
+fr	Dans ce cas k vaut n moins un.	Dans ce cas n moins un.	FAIL	variable, in its place: k dropped
+fr	Dans ce cas, on prend les k plus proches voisins.	Dans ce cas, on prend les plus proches voisins.	FAIL	variable, in its place: k dropped
+fr	Les cas k plus proches voisins sont retenus.	Les cas plus proches voisins sont retenus.	FAIL	variable, in its place: k dropped, cas said as cas
+fr	En pratique, on choisit n par validation croisée.	En pratique, on choisit par validation croisée.	FAIL	variable, in its place: n dropped, en said as en
+fr	En pratique, on choisit n par validation croisée.	En pratique, on choisit haine par validation croisée.	PASS	variable, in its place: haine where n is
+fr	Pour n grand, ce n'est pas un problème.	Pour grand, ce n'est pas un problème.	FAIL	variable, in its place: n dropped, n' elsewhere
+fr	On note c la constante, et ce résultat est vrai.	On note la constante, et ce résultat est vrai.	FAIL	variable, in its place: c dropped, ce elsewhere
+fr	On note c la constante, et ce résultat est vrai.	On note cé la constante, et ce résultat est vrai.	PASS	variable, in its place: its name
+fr	On note l la longueur de l'intervalle.	On note la longueur de l'intervalle.	FAIL	variable, in its place: l dropped, l' elsewhere
+fr	On note l la longueur de l'intervalle.	On note elle la longueur de l'intervalle.	PASS	variable, in its place: elle where l is
+fr	Soit d la distance de l'origine au point.	Soit la distance de l'origine au point.	FAIL	variable, in its place: d dropped, de elsewhere
+fr	Soit d la distance d'un point à l'origine.	Soit la distance d'un point à l'origine.	FAIL	variable, in its place: d dropped, d' elsewhere
+fr	On note s l'écart type, s'il existe.	On note l'écart type, s'il existe.	FAIL	variable, in its place: s dropped, s' elsewhere
+fr	On note m la médiane, elle m'intéresse.	On note la médiane, elle m'intéresse.	FAIL	variable, in its place: m dropped, m' elsewhere
+fr	Pour j fixé, j'ajoute un terme.	Pour fixé, j'ajoute un terme.	FAIL	variable, in its place: j dropped, j' elsewhere
+fr	Le test t, tu t'en sers souvent.	Le test, tu t'en sers souvent.	FAIL	variable, in its place: t dropped, t' elsewhere
+fr	Soit q la proportion qu'on estime.	Soit la proportion qu'on estime.	FAIL	variable, in its place: q dropped, qu' elsewhere
+fr	Le coefficient r mesure la liaison, elle a l'air forte.	Le coefficient mesure la liaison, elle a l'air forte.	FAIL	variable, in its place: r dropped, air elsewhere
+fr	Le coefficient r mesure la liaison, elle a l'air forte.	Le coefficient air mesure la liaison, elle a l'air forte.	PASS	variable, in its place: air where r is
+fr	On tire n observations.	On tire haine observations.	PASS	variable, in its place: haine where n is, no edit
+fr	n moins un	en moins un	PASS	variable, in its place: en where n is
+en	We have r points, which are many.	We have points, which are many.	FAIL	variable, in its place: r dropped, are elsewhere
+en	Let b be the slope of the line.	Let be the slope of the line.	FAIL	variable, in its place: b dropped, be elsewhere
+en	We fix c, as you can see in the plot.	We fix, as you can see in the plot.	FAIL	variable, in its place: c dropped, see elsewhere
+en	We test y, and that is why it works.	We test, and that is why it works.	FAIL	variable, in its place: y dropped, why elsewhere
+en	We take u, and you compute it.	We take, and you compute it.	FAIL	variable, in its place: u dropped, you elsewhere
+en	The statistic t is large, so have some tea.	The statistic is large, so have some tea.	FAIL	variable, in its place: t dropped, tea elsewhere
+en	We have r points, which are many.	We have R points, which are many.	PASS	variable, in its place
+en	Let b be the slope of the line.	Let B be the slope of the line.	PASS	variable, in its place
+fr	Le i-ème terme de la suite tend vers zéro.	Le i-ième terme de la suite tend vers 0.	PASS	ordinal of a letter: the suffix is none
+fr	Le i-ème terme de la suite tend vers zéro.	Le ième terme de la suite tend vers 0.	PASS	ordinal of a letter: ième is i
+fr	Le i-ème terme de la suite tend vers zéro.	Le n-ième terme de la suite tend vers 0.	FAIL	ordinal of a letter: another letter
+fr	Le n-ème terme de la suite tend vers zéro.	Le énième terme de la suite tend vers 0.	PASS	ordinal of a letter: énième is n
+fr	Le n-ème terme de la suite tend vers zéro.	Le nème terme de la suite tend vers 0.	PASS	ordinal of a letter
+fr	Le n-ème terme de la suite tend vers zéro.	Le nième terme de la suite tend vers 0.	PASS	ordinal of a letter
+fr	Le n-ème terme de la suite tend vers zéro.	Le ène-ième terme de la suite tend vers 0.	PASS	ordinal of a letter: its name
+fr	Le n-ème terme de la suite tend vers zéro.	Le terme de la suite tend vers 0.	FAIL	ordinal of a letter: n dropped
+fr	Le n-ème terme de la suite tend vers zéro.	Le ième terme de la suite tend vers 0.	FAIL	ordinal of a letter: i is no n
+fr	Le énième terme de la suite tend vers zéro.	Le n-ième terme de la suite tend vers 0.	PASS	ordinal of a letter, the other way
+fr	Le n-ième terme de la suite tend vers zéro.	Le n ème terme de la suite tend vers 0.	PASS	ordinal of a letter: spaced
+fr	Le k-ième voisin vote aussi.	Le kième voisin vote aussi.	PASS	ordinal of a letter
+fr	On note m la médiane.	On note ème la médiane.	PASS	ème alone is m
+fr	Le paramètre xi est positif dans le modèle.	Le paramètre ξ est positif dans le modèle.	PASS	Greek: xi is one letter
+fr	Le paramètre xi est positif dans le modèle.	Le paramètre ksi est positif dans le modèle.	PASS	Greek: ksi is xi
+fr	Le paramètre ξ est positif dans le modèle.	Le paramètre xi est positif dans le modèle.	PASS	Greek: the other way
+fr	Le paramètre xi est positif dans le modèle.	Le paramètre est positif dans le modèle.	FAIL	Greek: a variable, dropped
+fr	Le paramètre thêta est positif dans le modèle.	Le paramètre est positif dans le modèle.	FAIL	Greek: a variable, dropped
+fr	Le paramètre mu est positif dans le modèle.	Le paramètre nu est positif dans le modèle.	FAIL	Greek: another letter
+fr	Le paramètre khi est positif dans le modèle.	Le paramètre χ est positif dans le modèle.	PASS	Greek
+fr	Le paramètre phi est positif dans le modèle.	Le paramètre psi est positif dans le modèle.	FAIL	Greek: another letter
+fr	Le paramètre êta est positif dans le modèle.	Le paramètre η est positif dans le modèle.	PASS	Greek
+fr	Le paramètre rhô est positif dans le modèle.	Le paramètre tau est positif dans le modèle.	FAIL	Greek: another letter
+fr	On pose x indice i.	On pose xi.	PASS	index: xi is x and i where the narration says them
+fr	On pose x indice i.	On pose x i.	PASS	index: the index word is optional
+fr	On pose x i.	On pose x indice i.	PASS	index: the index word is optional
+fr	On pose x indice i.	On pose x indice j.	FAIL	index: another letter
+en	The parameter xi is positive in the model.	The parameter ξ is positive in the model.	PASS	Greek
+en	The parameter nu is positive in the model.	The parameter mu is positive in the model.	FAIL	Greek: another letter
+en	The parameter psi is positive in the model.	The parameter is positive in the model.	FAIL	Greek: a variable, dropped
+en	The estimator of b is unbiased here.	The estimator of beta is unbiased here.	FAIL	Greek: beta is no b
+fr	La dérivée f'(x) est positive.	La dérivée g'(x) est positive.	FAIL	prime: another letter
+fr	La dérivée f'(x) est positive.	La dérivée f prime de x est positive.	PASS	prime: said
+fr	La dérivée f'(x) est positive.	La dérivée f(x) est positive.	FAIL	prime: dropped
+fr	La dérivée f' de x est positive.	La dérivée f prime de x est positive.	PASS	prime: said
+fr	Le point x' est proche de x.	Le point y' est proche de x.	FAIL	prime: another letter
+fr	Le point x' est proche de x.	Le point x prime est proche de x.	PASS	prime: said
+fr	Le point x' est proche de x.	Le point x est proche de x.	FAIL	prime: dropped
+fr	On mesure la loi de l'x observé.	On mesure la loi de l'y observé.	FAIL	elision: the letter after it is a variable
+fr	On mesure la loi de l'x observé.	On mesure la loi de l x observé.	FAIL	elision: a lone l before a letter is a variable
+fr	Le nombre d'n points est fini.	Le nombre d'm points est fini.	FAIL	elision: the letter after it is a variable
+fr	Le nombre d'n points est fini.	Le nombre d'ène points est fini.	PASS	elision: the letter's name
+fr	C'est un résultat de l'ordre de dix.	C est un résultat de l ordre de 10.	PASS	elision: the apostrophe lost
+fr	Il suffit d'un seul point, qu'il soit loin ou non.	Il suffit d'1 seul point, qu'il soit loin ou non.	PASS	elision: before a digit
+en	The derivative f'(x) is positive.	The derivative g'(x) is positive.	FAIL	prime: another letter
+en	The derivative f'(x) is positive.	The derivative f prime of x is positive.	PASS	prime: said
+en	It's x's value that we don't know.	It's y's value that we don't know.	FAIL	contraction: the letter before 's is a variable
+en	It's x's value that we don't know.	It's X's value that we don't know.	PASS	contraction: 's is no prime
+fr	Soit a un réel positif.	Soit un réel positif.	FAIL	a in context: soit a
+fr	Soit a un réel positif.	Soit A un réel positif.	PASS	a in context
+fr	La droite a pour équation y égale a x plus b.	La droite a pour équation y = x + b.	FAIL	a in context: a x plus; « égale a » is no « égal à »
+fr	La droite a pour équation y égal à x plus b.	La droite a pour équation y = x + b.	PASS	« égal à »: its à may go unheard
+fr	Les constantes a et b sont positives.	Les constantes et b sont positives.	FAIL	a in context: a et b
+fr	Le modèle vaut a fois x plus b.	Le modèle vaut fois x plus b.	FAIL	a in context: a fois
+fr	Le coefficient a est positif ici.	Le coefficient est positif ici.	FAIL	a in context: le coefficient a
+fr	L'estimateur a chapeau est sans biais.	L'estimateur chapeau est sans biais.	FAIL	a in context: a chapeau
+fr	Le modèle s'écrit a plus b x.	Le modèle s'écrit a plus bx.	PASS	product: bx heard glued, b x expected
+fr	Le modèle s'écrit a plus b x.	Le modèle s'écrit a plus x.	FAIL	a plus b x: b dropped
+fr	Le modèle s'écrit a plus b x.	Le modèle s'écrit plus b x.	FAIL	a in context: a plus b
+fr	Il y a plus de points que prévu.	Il y a plus de points que prévu.	PASS	the a of il y a is a word
+fr	On a x plus grand que y.	On a X plus grand que Y.	PASS	the a after on is a word
+en	The sum for i from one to n is finite.	The sum for from 1 to n is finite.	FAIL	i in context: for i from
+en	The i-th term goes to zero.	The th term goes to 0.	FAIL	i in context: i-th
+en	Here x sub i is small.	Here x sub is small.	FAIL	i in context: x sub i
+en	Let a be the intercept of the line.	Let be the intercept of the line.	FAIL	a in context: let a
+en	The constants a and b are positive.	The constants and b are positive.	FAIL	a in context: a and b
+en	The line is y equals a x plus b.	The line is y = x + b.	FAIL	a in context: equals a
+en	The model is a plus b x.	The model is a plus bx.	PASS	product: bx heard glued, b x expected
+en	I think it is a good idea.	I think it is good idea.	PASS	the article a is a word
+en	There is a plus side to it.	There is plus side to it.	PASS	the article a before plus is a word
+fr	La valeur de x barre est grande ici.	La valeur de x est grande ici.	FAIL	mark: x barre is no x
+fr	La valeur de x est grande ici.	La valeur de x̄ est grande ici.	FAIL	mark: x̄ is no x
+fr	La valeur de x barre est grande ici.	La valeur de X bar est grande ici.	PASS	mark: bar is barre
+en	Here x bar is the sample mean.	Here x is the sample mean.	FAIL	mark: x bar is no x
+en	Here t star is the critical value.	Here t* is the critical value.	PASS	mark: t* is t star
+fr	Les k-NN sont simples ici.	Les NN sont simples ici.	FAIL	spelt: a spelt term is a variable, dropped in part	{"k-NN": "ka-ène-ène"}
+fr	Les k-NN sont simples ici.	Les cannes sont simples ici.	FAIL	spelt: a spelt term is a variable, not heard	{"k-NN": "ka-ène-ène"}
+fr	La méthode k-NN est simple.	La méthode est simple.	FAIL	spelt: a spelt term is a variable, dropped	{"k-NN": "ka-ène-ène"}
+fr	Les k-NN sont simples ici.	Les KNN sont simples ici.	PASS	spelt: glued	{"k-NN": "ka-ène-ène"}

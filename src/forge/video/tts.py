@@ -62,8 +62,9 @@ def spoken_text(sentence: str, pronunciation: dict[str, str]) -> str:
     """``sentence`` with each pronunciation key replaced by its value.
 
     Keys match whole words, case-sensitively, longest first; a replacement is never
-    replaced again. A key that ends the sentence with its own stop ("i.i.d." in "… sont
-    i.i.d.") leaves that stop after its value, so the sentence still ends as one.
+    replaced again. A sentence keeps exactly one final stop, its own: a value that ends
+    the sentence loses its trailing stops, and a key that ends the sentence with its own
+    ("i.i.d." in "… sont i.i.d.") leaves that stop after its value.
     """
     if not pronunciation:
         return sentence
@@ -71,13 +72,20 @@ def spoken_text(sentence: str, pronunciation: dict[str, str]) -> str:
     pattern = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, keys)) + r")(?!\w)")
 
     def spoken(m: re.Match) -> str:
-        key, value = m.group(0), pronunciation[m.group(0)]
-        stop = key[-1]
-        if stop in ".!?…" and not sentence[m.end():].strip() and not value.rstrip().endswith(stop):
-            return value + stop
+        key, value, rest = m.group(0), pronunciation[m.group(0)], sentence[m.end():]
+        if rest.strip(_STOPS + " \t\r\n"):  # the sentence goes on
+            return value
+        value = value.rstrip().rstrip(_STOPS).rstrip()
+        stop = key[-1] if key[-1] in _STOPS else ""
+        # The key's stop is the sentence's when nothing follows, or the first dot of "...".
+        if stop and (not rest.strip() or (stop == "." and rest.startswith("."))):
+            value += stop
         return value
 
     return pattern.sub(spoken, sentence)
+
+
+_STOPS = ".!?…"
 
 
 def clip_key(spec: VideoSpec, spoken: str) -> str:
