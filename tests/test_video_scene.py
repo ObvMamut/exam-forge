@@ -441,13 +441,13 @@ def test_lesson_reads_its_cues(restore_style, timed_project, monkeypatch):
 
 
 def _rendered(project: Path, scene_id: str, timing: SceneTiming, quality: str = "m",
-              file: str = "scenes.py") -> None:
+              file: str = "scenes.py", shared: dict[str, str] | None = None) -> None:
     from forge.video.render import RenderRecord
 
     (project / "scenes.py").write_text("# scenes\n")
     (project / "render").mkdir(exist_ok=True)
     (project / "render" / f"{scene_id}.mp4").write_bytes(b"x")
-    record = RenderRecord(quality=quality, timing=timing, file=file)
+    record = RenderRecord(quality=quality, timing=timing, file=file, shared=shared or {})
     (project / "render" / f"{scene_id}.json").write_text(record.model_dump_json())
     old = 1_000_000_000
     os.utime(project / "scenes.py", ns=(old, old))
@@ -611,6 +611,9 @@ def _two_files(project: Path, monkeypatch) -> list[str]:
     def render_scene(p, spec, scene, timing):
         done.append(f"{scene.id}:{scene.file}")
         os.utime(p / "render" / f"{scene.id}.mp4")  # rendered now
+        record = render.RenderRecord(quality=spec.quality, timing=timing, file=scene.file,
+                                     shared=render.shared_modules(p, spec))
+        (p / "render" / f"{scene.id}.json").write_text(record.model_dump_json())
         return []
 
     monkeypatch.setattr(render, "ProcessPoolExecutor", Pool)
@@ -627,6 +630,30 @@ def test_an_edit_to_one_scenes_file_renders_only_its_scenes(tmp_path, monkeypatc
     assert render(tmp_path) == 0 and done == ["c:scenes_b.py"]
     os.utime(tmp_path / "scenes.py")
     assert render(tmp_path) == 0 and sorted(done[1:]) == ["a:scenes.py", "b:scenes.py"]
+
+
+def test_an_edit_to_a_shared_module_renders_every_scene(tmp_path, monkeypatch):
+    """Every .py file of the project folder that no scene names (common.py) is a
+    module the scene files share: one edited, added or gone renders every scene."""
+    from forge.video.render import render, shared_modules
+    from forge.video.spec import load_spec
+
+    every = ["a:scenes.py", "b:scenes.py", "c:scenes_b.py"]
+    done = _two_files(tmp_path, monkeypatch)
+    (tmp_path / "common.py").write_text("STEP = 1\n")  # added
+    (tmp_path / "notes.md").write_text("not a module\n")
+    assert list(shared_modules(tmp_path, load_spec(tmp_path))) == ["common.py"]
+    assert render(tmp_path) == 0 and sorted(done) == every
+    done.clear()
+    assert render(tmp_path) == 0 and done == []
+    (tmp_path / "common.py").write_text("STEP = 2\n")  # edited
+    assert render(tmp_path) == 0 and sorted(done) == every
+    done.clear()
+    (tmp_path / "scenes_b.py").write_text("# scenes, edited\n")
+    assert render(tmp_path) == 0 and done == ["c:scenes_b.py"]
+    done.clear()
+    (tmp_path / "common.py").unlink()  # gone
+    assert render(tmp_path) == 0 and sorted(done) == every
 
 
 def test_render_scene_runs_manim_on_the_scene_s_file(tmp_path, monkeypatch):
@@ -675,10 +702,12 @@ def test_a_scene_moved_to_another_file_renders_again(tmp_path):
     os.utime(tmp_path / "scenes_b.py", ns=(old, old))  # older than the render
     assert not is_stale(tmp_path, "a", TIMING, "m", "scenes.py")
     assert is_stale(tmp_path, "a", TIMING, "m", "scenes_b.py")
-    # A record from before the file was recorded: rendered again once.
-    (tmp_path / "render" / "a.json").write_text(
-        RenderRecord(quality="m", timing=TIMING, file="scenes.py").model_dump_json(exclude={"file"}))
-    assert is_stale(tmp_path, "a", TIMING, "m", "scenes.py")
+    # A record from before the file (or the shared modules) was recorded: rendered again once.
+    for old_field in ("file", "shared"):
+        (tmp_path / "render" / "a.json").write_text(
+            RenderRecord(quality="m", timing=TIMING, file="scenes.py", shared={})
+            .model_dump_json(exclude={old_field}))
+        assert is_stale(tmp_path, "a", TIMING, "m", "scenes.py")
 
 
 def test_render_with_a_missing_scenes_file_says_so_in_one_line(tmp_path, monkeypatch, capsys):
@@ -949,7 +978,7 @@ def test_render_in_parallel_reports_failures_and_warnings(tmp_path, capsys):
     for scene in ("good", "crowded"):
         assert _duration(project / "render" / f"{scene}.mp4") == pytest.approx(6.0, abs=0.15)
         assert json.loads((project / "render" / f"{scene}.json").read_text()) == {
-            "quality": "l", "timing": TIMING.model_dump(), "file": "scenes.py",
+            "quality": "l", "timing": TIMING.model_dump(), "file": "scenes.py", "shared": {},
         }
     assert not (project / "render" / "broken.mp4").exists()
     # A fresh scene is not rendered again.
@@ -973,6 +1002,7 @@ def test_scenes_in_two_files_render_and_get_their_sheets(tmp_path, capsys):
     )
     (tmp_path / "scenes.py").write_text(_SCENES, encoding="utf-8")
     (tmp_path / "scenes_b.py").write_text(_SCENES, encoding="utf-8")
+    (tmp_path / "common.py").write_text("STEP = 1\n", encoding="utf-8")
     write_timings(tmp_path, Timings(scenes={"good": TIMING, "other": TIMING}))
     code, first = render(tmp_path, jobs=2), capsys.readouterr()
     assert code == 0, first.out + first.err
@@ -981,10 +1011,14 @@ def test_scenes_in_two_files_render_and_get_their_sheets(tmp_path, capsys):
     assert list((tmp_path / "render" / "_media" / "other").glob("videos/scenes_b/*/other.mp4"))
     assert frames(tmp_path) == 0
     assert (tmp_path / "frames" / "good.png").exists() and (tmp_path / "frames" / "other.png").exists()
-    # Fresh now: a second run renders nothing.
+    # Fresh now: a second run renders nothing; an edit to the shared module, both.
     capsys.readouterr()
     assert render(tmp_path) == 0
     assert "render:" not in capsys.readouterr().out
+    (tmp_path / "common.py").write_text("STEP = 2\n", encoding="utf-8")
+    assert render(tmp_path, jobs=2) == 0
+    out = capsys.readouterr().out
+    assert "render: good" in out and "render: other" in out
 
 
 @pytest.mark.slow
