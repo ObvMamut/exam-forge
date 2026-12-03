@@ -6,8 +6,10 @@ import json
 import subprocess
 from pathlib import Path
 
+from forge.video.engines import engine_info
 from forge.video.spec import SceneTiming, VideoSpec, load_spec, read_timings
 from forge.video.util import _ffmpeg, _fresh, _partial, _probe, _write_if_changed
+from forge.video.voices import VOICES
 
 # EBU R128 target for spoken content online; applied in two passes.
 _LOUDNORM = "loudnorm=I=-16:TP=-1.5:LRA=11"
@@ -57,6 +59,22 @@ def _chapters(spec: VideoSpec, offsets: list[float], total: float) -> list[tuple
     starts = [(scene.chapter, offset) for scene, offset in zip(spec.scenes, offsets) if scene.chapter]
     ends = [start for _, start in starts[1:]] + [total]
     return [(title, start, end) for (title, start), end in zip(starts, ends)]
+
+
+_GENERATED_CREDITS = "\nSpeech synthesis: "  # in every CREDITS.txt that assemble writes
+
+
+def credits_text(spec: VideoSpec) -> str | None:
+    """``CREDITS.txt``: the voice's credit line, its licence, and the engine with its
+    weights' licence; None when the voice asks for no credit."""
+    voice = VOICES.get(spec.voice)
+    if voice is None or not voice.credit:
+        return None
+    return (
+        f"{voice.credit}\n"
+        f"Voice licence: {voice.licence}\n"
+        f"Speech synthesis: {spec.engine} ({engine_info(spec.engine).licence})\n"
+    )
 
 
 def _loudness(path: Path) -> dict[str, str]:
@@ -136,4 +154,9 @@ def assemble(project: Path) -> int:
     _write_if_changed(project / "lecture.srt", srt_cues(
         [(timings.scenes[s.id], offset) for s, offset in zip(spec.scenes, offsets)]
     ))
+    credits, credits_file = credits_text(spec), project / "CREDITS.txt"
+    if credits is not None:
+        _write_if_changed(credits_file, credits)
+    elif credits_file.exists() and _GENERATED_CREDITS in credits_file.read_text(encoding="utf-8"):
+        credits_file.unlink()  # written for an earlier voice; a file of the user's stays
     return 0
