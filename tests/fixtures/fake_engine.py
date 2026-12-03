@@ -1,0 +1,60 @@
+"""Fake TTS engine worker for the tests: the engine worker contract, no forge import.
+
+For each job it writes a 440 Hz tone lasting 0.06 s per character of the text, at
+22.05 kHz; stores ``{"text", "seed"}`` next to the WAV (``<out stem>.json``) for the
+fake transcriber; and appends one JSON line per job to ``$FAKE_ENGINE_LOG`` when set.
+``FAKE_ENGINE_FAIL=1`` makes it exit 3 before writing anything.
+"""
+
+import argparse
+import json
+import math
+import os
+import sys
+import wave
+from array import array
+
+RATE = 22050
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--voice", required=True)
+    parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--speed", type=float, required=True)
+    parser.add_argument("jobs")
+    args = parser.parse_args()
+    if os.environ.get("FAKE_ENGINE_FAIL") == "1":
+        print("fake engine: planted failure", file=sys.stderr)
+        return 3
+    with open(args.jobs, encoding="utf-8") as f:
+        jobs = json.load(f)
+    log = os.environ.get("FAKE_ENGINE_LOG")
+    for job in jobs:
+        seed = job.get("seed", args.seed)
+        n = round(0.06 * len(job["text"]) * RATE)
+        samples = array(
+            "h", (int(16000 * math.sin(2 * math.pi * 440 * i / RATE)) for i in range(n))
+        )
+        if sys.byteorder == "big":
+            samples.byteswap()
+        with wave.open(job["out"], "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(RATE)
+            w.writeframes(samples.tobytes())
+        sidecar = os.path.splitext(job["out"])[0] + ".json"
+        with open(sidecar, "w", encoding="utf-8") as f:
+            json.dump({"text": job["text"], "seed": seed}, f)
+        if log:
+            with open(log, "a", encoding="utf-8") as f:
+                f.write(json.dumps({
+                    "text": job["text"], "seed": seed,
+                    "voice": args.voice, "speed": args.speed,
+                }) + "\n")
+        print(json.dumps({"out": job["out"], "seconds": n / RATE}), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

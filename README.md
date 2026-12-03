@@ -33,7 +33,8 @@ finals with corrections, and it is already ingested.
   exam questions, and interactive widgets such as the regression above. There are 15
   widgets, from a boxplot to k-means.
 - **Videos.** `/exam-forge:video <topic>` makes an 8–12 minute narrated lecture: manim
-  animations timed to a piper voice, with subtitles.
+  animations timed to a local voice, with subtitles. Every sentence of the narration is
+  transcribed back and compared with the script before it is used.
 
 ### What "checked" means
 
@@ -63,7 +64,9 @@ correction before you hand them out.**
   layouts.
 - **Node.js 22 or later**, to render lecture maths and check lecture pages. The check
   also needs **Chromium**.
-- For videos only: **ffmpeg**, **dvisvgm** and the `video` extra (manim, piper-tts).
+- For videos only: **ffmpeg**, **dvisvgm** and the `video` extra (manim).
+  `forge setup-video` installs the voice engine (piper) and the transcriber
+  (faster-whisper) in their own environments.
 
 ## Install
 
@@ -81,12 +84,32 @@ Then, in Claude Code:
 On Claude Code 2.1.275 or later, `/plugin install exam-forge --marketplace ObvMamut/exam-forge`
 does both steps at once.
 
-For videos, install the extra and fetch a voice:
+For videos, install the extra, then set up the voice:
 
 ```bash
 uv tool install --force 'exam-forge[video] @ git+https://github.com/ObvMamut/exam-forge'
-forge setup-video        # checks ffmpeg, LaTeX, dvisvgm, manim, piper; downloads the voice
+forge setup-video        # checks ffmpeg, LaTeX, dvisvgm, manim; installs piper and the
+                         # transcriber; downloads the voice and the transcriber's model
 ```
+
+`forge setup-video` puts each engine in its own virtual environment under
+`~/.cache/exam-forge/tts/` (`$FORGE_TTS_CACHE` moves it); the first run downloads about
+1.5 GB for the transcriber's model. `forge video tts` synthesises one clip per sentence
+and has faster-whisper transcribe it on the CPU: a clip that does not match its sentence
+is synthesised again, and after three failed tries the command exits 1 and names the
+sentence. `forge video tts --no-qc` skips that check; the next run without it checks the
+clips it made. The check listens for the language in `lang:` of `video.yaml` (`fr`,
+`fr-FR` and `FR` are all French), or else the one in the voice name
+(`fr_FR-siwis-medium`: French). In French and English, numbers the transcriber writes as
+digits or symbols (`30 %`, `0,45`, `1er`, `2 500 000`, `-3`, `n-1`, `±`) are compared as
+words, and a clip whose numbers differ from the sentence's fails whatever else matches. A
+minus sign counts on its own, so `n moins un` matches `n-1` (a dash before a digit is
+always a minus: `Covid-19` and `2010-2020` read as minus signs). `²` and `³` are heard as
+carré and cube or as a power: write `sigma carré` or `dix puissance trois`, not
+`sigma deux`, which may fail. A bare `un` before a word may be an article; at the end of
+a clause it is the number 1 and must be heard. In other languages digits are compared as
+digits: write such a number in digits in the narration and give its spoken form in
+`pronunciation:`.
 
 `/exam-forge:video` picks the voice from the course's language: `fr_FR-siwis-medium` for
 French, `en_US-lessac-medium` for English, and a medium
@@ -171,7 +194,7 @@ The skills call these commands. You can also run them yourself.
 | `forge lecture gallery <outdir> [--lang en\|fr]` | a page showing every widget with its defaults (default: English) |
 | `forge video tts\|render\|assemble\|frames\|build <dir>` | the video pipeline, step by step or all at once |
 | `forge video check <dir>` | which scenes move and which are static slides, with play counts and the total duration |
-| `forge setup-video` | check the video toolchain and download the voice |
+| `forge setup-video` | check the video toolchain, install the voice engine and the transcriber, download the voice |
 
 `forge exam stats`, `forge verify` and `forge render` take `--course <dir>`; the default
 is `./course`.
@@ -235,7 +258,8 @@ difficulty:
 The course pack, exams, lectures and videos are written in your working folder. The
 skills tell Claude never to copy any of it into this repository or any other git
 repository. `forge` makes no network calls, except `forge setup-video`, which
-downloads the voice from Hugging Face. The course text that Claude reads goes to Claude
+installs the voice engine and the transcriber from PyPI and downloads the voice and the
+transcriber's model from Hugging Face. The course text that Claude reads goes to Claude
 as part of your Claude Code session, like any file you open there.
 
 The skills tell Claude to keep personal data out of what it writes: no student names,
@@ -251,13 +275,13 @@ to API billing or another provider (`ANTHROPIC_*`, `CLAUDE_CODE_USE_*`,
 settings files: if they set an `apiKeyHelper` or an API key, Claude Code uses it.
 
 Everything else is free and runs on your machine: the checks, XeLaTeX, the lecture
-build, manim and piper.
+build, manim, piper and faster-whisper.
 
 ## Development
 
 ```bash
 uv run pytest                        # the slow video tests are skipped by default
-uv run pytest -m slow                # needs manim, piper, dvisvgm and ffmpeg
+uv run pytest -m slow                # needs manim, dvisvgm, ffmpeg and forge setup-video
 node --test tests/js/*.test.mjs      # widget tests
 ```
 

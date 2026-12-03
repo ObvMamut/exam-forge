@@ -31,6 +31,12 @@ def _partial(path: Path) -> Path:
     return path.with_name(f"{path.stem}.part{path.suffix}")
 
 
+def _write_if_changed(path: Path, text: str) -> None:
+    """Write ``text`` to ``path``, leaving the file (and its mtime) alone if unchanged."""
+    if not path.exists() or path.read_text(encoding="utf-8") != text:
+        path.write_text(text, encoding="utf-8")
+
+
 def _probe(path: Path) -> float:
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration",

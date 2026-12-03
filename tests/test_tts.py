@@ -1,0 +1,1055 @@
+"""Tests for the voice core: engines, workers, transcript check, tts and assembly.
+
+Synthesis goes through the fake workers in ``tests/fixtures`` (registered with
+``FORGE_TTS_ENGINE_PATH``); ffmpeg runs for real on the clips they write.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import wave
+from pathlib import Path
+
+import pytest
+
+from forge.video import engines, qc
+from forge.video.spec import read_timings
+
+FIXTURES = Path(__file__).parent / "fixtures"
+WORKERS = Path(__file__).parent.parent / "src" / "forge" / "video" / "workers"
+needs_ffmpeg = pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="needs ffmpeg and ffprobe",
+)
+
+
+# --- fixtures and helpers ------------------------------------------------------
+
+
+@pytest.fixture
+def fake(tmp_path, monkeypatch):
+    """Fake engine ``fake`` and fake transcriber; returns the engine's job log."""
+    log = tmp_path / "engine.log"
+    monkeypatch.setenv(
+        "FORGE_TTS_ENGINE_PATH",
+        f"fake={sys.executable}:{FIXTURES / 'fake_engine.py'},"
+        f"whisper={sys.executable}:{FIXTURES / 'fake_transcriber.py'}",
+    )
+    monkeypatch.setenv("FAKE_ENGINE_LOG", str(log))
+    monkeypatch.setenv("FORGE_TTS_CACHE", str(tmp_path / "cache"))
+    monkeypatch.delenv("FAKE_HEARD", raising=False)
+    monkeypatch.delenv("FAKE_ENGINE_FAIL", raising=False)
+    return log
+
+
+def _jobs(log: Path) -> list[dict]:
+    if not log.exists():
+        return []
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+
+def _project(d: Path, scenes: list[dict], extra: str = "") -> Path:
+    d.mkdir(parents=True, exist_ok=True)
+    data = {"title": "STAT101 test", "engine": "fake", "voice": "fr_FR-fake", "scenes": scenes}
+    text = json.dumps(data, ensure_ascii=False)  # JSON is YAML
+    if extra:
+        text = text[:-1] + ", " + extra + "}"
+    (d / "video.yaml").write_text(text, encoding="utf-8")
+    return d
+
+
+def _scene(id_: str, narration: str, chapter: str | None = None) -> dict:
+    scene = {"id": id_, "cls": "S", "narration": narration}
+    if chapter:
+        scene["chapter"] = chapter
+    return scene
+
+
+def _frames(path: Path) -> int:
+    with wave.open(str(path), "rb") as w:
+        assert (w.getframerate(), w.getnchannels(), w.getsampwidth()) == (48000, 1, 2)
+        return w.getnframes()
+
+
+def _key(spoken: str, engine="fake", voice="fr_FR-fake", seed=1234, speed=1.0) -> str:
+    raw = f"{engine}|{voice}|{seed}|{speed}|{spoken}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _tts(project: Path, *args: str) -> int:
+    from forge.cli import main
+
+    return main(["video", "tts", *args, str(project)])
+
+
+TWO_SCENES = [
+    _scene("intro", "Bonjour à tous. On commence."),
+    _scene("suite", "Voici la suite. Et la fin du cours."),
+]
+
+
+# --- qc: normalisation, numbers, WER ---------------------------------------------
+
+
+def test_normalise_strips_case_accents_punctuation_apostrophes_and_hyphens():
+    assert qc.normalise("L'écart-type, c’est ça !", "fr") == [
+        "l", "ecart", "type", "c", "est", "ca",
+    ]
+    assert qc.normalise("  Œuvre « déjà » vue…  ", "fr") == ["oeuvre", "deja", "vue"]
+
+
+@pytest.mark.parametrize("n, words", [
+    (71, "soixante et onze"),
+    (80, "quatre-vingts"),
+    (91, "quatre-vingt-onze"),
+    (200, "deux cents"),
+    (291, "deux cent quatre-vingt-onze"),
+    (1000, "mille"),
+    (21, "vingt et un"),
+    (81, "quatre-vingt-un"),
+    (17, "dix-sept"),
+    (101, "cent un"),
+    (80_000, "quatre-vingt mille"),
+    (200_000, "deux cent mille"),
+    (21_291, "vingt et un mille deux cent quatre-vingt-onze"),
+    (0, "zéro"),
+])
+def test_french_number_words(n, words):
+    assert qc.number_words(n, "fr") == words
+
+
+@pytest.mark.parametrize("n, words", [
+    (0, "zero"), (13, "thirteen"), (40, "forty"), (291, "two hundred ninety-one"),
+    (1000, "one thousand"), (120_005, "one hundred twenty thousand five"),
+])
+def test_english_number_words(n, words):
+    assert qc.number_words(n, "en") == words
+
+
+def test_digits_in_the_heard_text_compare_as_words():
+    written = "La somme vaut deux cent quatre-vingt-onze, soit mille moins sept cent neuf."
+    heard = "La somme vaut 291, soit 1 000 moins 709."
+    assert qc.normalise(heard, "fr") == qc.normalise(written, "fr")
+    assert qc.normalise("It costs 1,000 dollars.", "en") == ["it", "costs", "one", "thousand", "dollars"]
+    # Other languages compare digits as digits.
+    assert qc.normalise("Es kostet 291 Euro.", "de") == ["es", "kostet", "291", "euro"]
+
+
+_OK = dict(max_wer=0.2, rate=10.0, median_rate=10.0)
+
+
+@pytest.mark.parametrize("lang, written, heard", [
+    ("fr", "Le seuil vaut trente pour cent.", "Le seuil vaut 30 %."),
+    ("en", "The correlation is zero point four five.", "The correlation is 0.45."),
+    ("en", "About thirty percent.", "About 30%."),
+    ("fr", "Soit cinq pour cent.", "Soit 5 %."),
+    ("fr", "La moyenne vaut zéro virgule quarante-cinq.", "La moyenne vaut 0,45."),
+    ("fr", "L'écart type vaut un virgule zéro huit.", "L'écart-type vaut 1,08."),
+    ("fr", "Le quantile vaut un virgule quatre-vingt-seize.", "Le quantile vaut 1,96."),
+    ("fr", "Avec n égal à deux cent quatre-vingt-onze.", "Avec n égal à 291."),
+    # Both readings of a French decimal part, and a decimal point.
+    ("fr", "Soit zéro virgule quatre cinq.", "Soit 0,45."),
+    ("fr", "On trouve zéro virgule quarante-cinq.", "On trouve 0.45."),
+    ("fr", "Soit trois pour mille.", "Soit 3 ‰."),
+    ("en", "Three per mille.", "3‰."),
+    ("fr", "Le premier et la première, puis le deuxième.", "Le 1er et la 1re, puis le 2e."),
+    ("fr", "La première ligne et la vingt et unième.", "La 1ère ligne et la 21ème."),
+    ("fr", "Les deuxièmes valeurs.", "Les 2es valeurs."),
+    ("en", "The first, second, third and fourth rows.", "The 1st, 2nd, 3rd and 4th rows."),
+    ("en", "The twenty-first and the ninetieth.", "The 21st and the 90th."),
+    ("fr", "La température vaut moins trois.", "La température vaut −3."),
+    ("fr", "Il vaut moins zéro virgule cinq.", "Il vaut -0,5."),
+    ("en", "It is minus three.", "It is -3."),
+    ("fr", "Il y a deux mille cinq cents cas.", "Il y a 2\u202f500 cas."),
+    ("fr", "Soit mille virgule cinq.", "Soit 1 000,5."),
+    ("en", "One thousand point two five.", "1,000.25."),
+])
+def test_numbers_heard_as_digits_pass_the_check(lang, written, heard):
+    assert qc.check_clip([written], heard, lang, **_OK) == (0.0, None)
+
+
+def test_a_wrong_number_fails_whatever_the_sentence_length():
+    wer, reason = qc.check_clip(
+        ["Le seuil vaut trente pour cent."], "Le seuil vaut 13 %.", "fr", **_OK
+    )
+    assert wer < 0.2 and reason == "numbers differ: expected 30 %, heard 13 %"
+    assert qc.check_clip(["Trente pour cent."], "13 %.", "fr", **_OK)[1].startswith("numbers")
+    assert qc.check_clip(["Soit zéro virgule quarante-cinq."], "Soit 0,54.", "fr", **_OK)[1] == (
+        "numbers differ: expected 0,45, heard 0,54"
+    )
+    assert qc.check_clip(["Il vaut moins trois."], "Il vaut 3.", "fr", **_OK)[1] == (
+        "numbers differ: expected -3, heard 3"
+    )
+
+
+_SENTENCE = "La moyenne vaut douze et l'écart type vaut trois."
+
+
+@pytest.mark.parametrize("lang, written, heard, reason", [
+    ("fr", _SENTENCE, "La moyenne vaut 12 et l'écart-type vaut 3.", None),
+    ("fr", _SENTENCE, "La moyenne vaut 13 et l'écart-type vaut 3.",
+     "numbers differ: expected 12, 3, heard 13, 3"),
+    ("fr", _SENTENCE, "La moyenne vaut 12 et l'écart-type vaut.",
+     "numbers differ: expected 12, 3, heard 12"),
+    ("fr", _SENTENCE, "La moyenne vaut 12 et l'écart-type vaut 3 et 4.",
+     "numbers differ: expected 12, 3, heard 12, 3, 4"),
+    # "un"/"une" as an article is no number, unless the other side wrote 1 there.
+    ("fr", "On tire un échantillon de taille dix.", "On tire un échantillon de taille 10.", None),
+    ("fr", "On tire un échantillon de taille dix.", "On tire 1 échantillon de taille 10.", None),
+    ("fr", "Il y a une seule racine.", "Il y a une seule racine.", None),
+    ("fr", "Il y a une seule racine en x.", "Il y a 2 seules racines en x.",
+     "numbers differ: expected 1, heard 2"),
+    ("fr", "On ajoute un et on garde le reste.", "On ajoute 1 et on garde le reste.", None),
+    ("fr", "Il reste donc vingt et un cas.", "Il reste donc 21 cas.", None),
+    ("fr", "Il reste donc vingt et un cas.", "Il reste donc 20 et 1 cas.",
+     "numbers differ: expected 21, heard 20, 1"),
+    ("fr", "La pente vaut un virgule cinq ici.", "La pente vaut 1,5 ici.", None),
+    ("fr", "On pose x un égal à trois.", "On pose x1 égal à 3.", None),
+    ("fr", "Puis trois moins deux font un.", "Puis 3 - 2 font 1.", None),
+    ("fr", "C'est la deuxième ligne du tableau.", "C'est la 3e ligne du tableau.",
+     "numbers differ: expected 2e, heard 3e"),
+    ("en", "The mean is twelve and the variance is three.",
+     "The mean is 12 and the variance is 3.", None),
+    ("en", "The mean is twelve and the variance is three.",
+     "The mean is 13 and the variance is 3.", "numbers differ: expected 12, 3, heard 13, 3"),
+    ("en", "The mean is 12 and the variance is 3.",
+     "The mean is twelve and the variance is three.", None),
+    ("en", "We draw a sample and one more of size ten.",
+     "We draw a sample and one more of size 10.", None),
+    ("en", "Take the second row.", "Take the 3rd row.",
+     "numbers differ: expected 2nd, heard 3rd"),
+])
+def test_numbers_must_match(lang, written, heard, reason):
+    assert qc.check_clip([written], heard, lang, **_OK)[1] == reason
+
+
+_QUANTILE = "Le quantile vaut moins un virgule quatre-vingt-seize."
+
+
+@pytest.mark.parametrize("lang, written, heard, reason", [
+    # A minus is its own element: "n moins un" is [-, 1], as "n-1" and "n − 1" are.
+    ("fr", "n moins un", "n-1", None),
+    ("fr", "n moins un", "n - 1", None),
+    ("fr", "n moins un", "n − 1", None),
+    ("fr", "La loi de Student à n moins deux degrés de liberté",
+     "La loi de Student à n-2 degrés de liberté", None),
+    ("fr", _QUANTILE, "Le quantile vaut -1,96.", None),
+    ("fr", _QUANTILE, "Le quantile vaut −1,96.", None),
+    ("fr", _QUANTILE, "Le quantile vaut 1,96.", "numbers differ: expected -1,96, heard 1,96"),
+    ("fr", "On garde n moins un.", "On garde n.", "numbers differ: expected -1, heard none"),
+    ("fr", "plus ou moins deux écarts types", "± 2 écarts-types", None),
+    ("fr", "plus ou moins deux écarts types", "Plus ou moins 2 écarts types", None),
+    ("en", "We divide by n minus one.", "We divide by n-1.", None),
+    ("en", "Plus or minus two standard deviations.", "± 2 standard deviations.", None),
+    # Superscripts: ² and ³ read as carré/cube or as a power, other ones as a power.
+    ("fr", "R carré vaut zéro virgule neuf", "R² vaut 0,9", None),
+    ("fr", "sigma carré", "σ²", None),
+    ("fr", "x au carré", "x²", None),
+    ("fr", "dix puissance trois", "10³", None),
+    ("fr", "dix au cube", "10³", None),
+    ("fr", "dix puissance moins trois", "10⁻³", None),
+    ("fr", "dix puissance six", "10⁶", None),
+    ("fr", "On trouve dix puissance quatre.", "On trouve 10³.",
+     "numbers differ: expected 10, 4, heard 10"),
+    ("en", "Then x squared and y cubed.", "Then x² and y³.", None),
+    ("en", "Ten to the power six.", "10⁶.", None),
+    # A bare un/une/one/a before punctuation, et/ou/and/or or the end is the number 1.
+    ("fr", "Le biais vaut un.", "Le biais vaut.", "numbers differ: expected 1, heard none"),
+    ("fr", "Le poids vaut deux.", "Le poids vaut deux un.",
+     "numbers differ: expected 2, heard 2, 1"),
+    ("fr", "Le biais vaut un.", "Le biais vaut 1.", None),
+    ("fr", "Il en reste un ou deux.", "Il en reste deux.",
+     "numbers differ: expected 1, 2, heard 2"),
+    ("fr", "x un et x deux", "x1 et x2", None),
+    ("en", "The bias is one.", "The bias is.", "numbers differ: expected 1, heard none"),
+    # "un" and "une" are one word.
+    ("fr", "Une fois sur deux.", "1 fois sur 2.", None),
+    ("fr", "Une fois sur deux.", "Un fois sur deux.", None),
+    # Millions.
+    ("fr", "Il y a un million d'échantillons.", "Il y a 1 000 000 d'échantillons.", None),
+    ("fr", "Il y a un million d'échantillons.", "Il y a 1 million d'échantillons.", None),
+    ("fr", "Soit deux millions cinq cent mille.", "Soit 2 500 000.", None),
+    ("fr", "Soit deux millions de cas.", "Soit 3 millions de cas.",
+     "numbers differ: expected 2000000, heard 3000000"),
+    ("fr", "Soit deux virgule cinq millions de cas.", "Soit 2,5 millions de cas.", None),
+    ("en", "About two million five hundred thousand.", "About 2,500,000.", None),
+])
+def test_signs_superscripts_articles_and_millions(lang, written, heard, reason):
+    assert qc.check_clip([written], heard, lang, **_OK)[1] == reason
+
+
+@pytest.mark.parametrize("n, lang, words", [
+    (1_000_000, "fr", "un million"),
+    (2_500_000, "fr", "deux millions cinq cent mille"),
+    (80_000_000, "fr", "quatre-vingts millions"),
+    (999_999_999, "fr", "neuf cent quatre-vingt-dix-neuf millions neuf cent "
+                        "quatre-vingt-dix-neuf mille neuf cent quatre-vingt-dix-neuf"),
+    (2_500_000, "en", "two million five hundred thousand"),
+    (1_000_001, "en", "one million one"),
+])
+def test_number_words_up_to_a_billion(n, lang, words):
+    assert qc.number_words(n, lang) == words
+
+
+def test_number_words_stop_below_a_billion():
+    with pytest.raises(ValueError, match="999999999"):
+        qc.number_words(1_000_000_000, "fr")
+
+
+def test_number_values():
+    def values(text, lang, power=False):
+        found = qc.numbers(text, lang, power=power)
+        return [(f"{n.value.normalize():f}", n.kind, n.optional) for n in found]
+
+    minus = ("0", "-", False)
+    assert values("About a hundred and twenty cases, one of them at -0.5 %.", "en") == [
+        ("120", "", False), ("1", "", True), minus, ("0.5", "%", False),
+    ]
+    assert qc.same_numbers(qc.numbers("a hundred and twenty", "en"), qc.numbers("120", "en"))
+    assert values("Deux mille trois cents, le vingt et unième, quatre-vingt pour mille.", "fr") == [
+        ("2300", "", False), ("21", "ord", False), ("80", "‰", False),
+    ]
+    # A bare "un" before a word may be an article; before punctuation, et/ou or the
+    # end, or after a minus, it is the number 1.
+    assert values("Un virgule zéro huit, un cas et un.", "fr") == [
+        ("1.08", "", False), ("1", "", True), ("1", "", False),
+    ]
+    assert values("Un ou deux, moins un cas.", "fr") == [
+        ("1", "", False), ("2", "", False), minus, ("1", "", False),
+    ]
+    assert values("1", "fr") == [("1", "", False)]
+    assert values("Es kostet 291 Euro.", "de") == [("291", "", False)]
+    # The sign is its own element; a hyphen inside words or compound numbers is not one.
+    assert values("3 - 2, n-1, x−4 et -5", "fr") == [
+        ("3", "", False), minus, ("2", "", False), minus, ("1", "", False),
+        minus, ("4", "", False), minus, ("5", "", False),
+    ]
+    assert values("Quatre-vingt-dix, l'écart-type, peut-être x-barre.", "fr") == [("90", "", False)]
+    assert values("Au moins, plus ou moins deux.", "fr") == [minus, ("2", "", False)]
+    # Millions, in words or digits, and a decimal before "millions".
+    assert values("Deux millions cinq cent mille, 2 500 000, 1 million, 2,5 millions.", "fr") == [
+        ("2500000", "", False), ("2500000", "", False), ("1000000", "", False),
+        ("2500000", "", False),
+    ]
+    assert values("A million and 1.5 million.", "en") == [
+        ("1000000", "", False), ("1500000", "", False),
+    ]
+    # Superscripts: ² and ³ are carré/cube (not numbers) or a power; others a power.
+    assert values("10³ et x⁻¹", "fr") == [("10", "", False), minus, ("1", "", False)]
+    assert values("10³ et x⁻¹", "fr", power=True) == [
+        ("10", "", False), ("3", "", False), minus, ("1", "", False),
+    ]
+
+
+@pytest.mark.parametrize("n, words", [
+    (2, "deuxième"), (5, "cinquième"), (9, "neuvième"), (11, "onzième"),
+    (21, "vingt et unième"), (80, "quatre-vingtième"), (200, "deux centième"),
+    (1000, "millième"),
+])
+def test_french_ordinals(n, words):
+    assert qc.ordinal_words(n, "fr") == words
+
+
+def test_wer():
+    assert qc.wer(["a", "b", "c", "d"], ["a", "b", "c", "d"]) == 0
+    assert qc.wer(["a", "b", "c", "d"], ["a", "x", "c", "d"]) == 0.25
+    assert qc.wer(["a", "b"], ["a", "b", "c", "d"]) == 1.0
+    assert qc.wer(["a", "b", "c", "d"], []) == 1.0
+    assert qc.wer([], []) == 0.0
+
+
+def test_check_clip_rules():
+    ok = dict(lang="fr", max_wer=0.2, rate=10.0, median_rate=10.0)
+    sentence = "On calcule la moyenne puis la variance de l'échantillon."
+    assert qc.check_clip([sentence], sentence.upper(), **ok) == (0.0, None)
+    # One word in ten is within 0.2; three are not.
+    assert qc.check_clip([sentence], sentence.replace("moyenne", "moyen"), **ok)[1] is None
+    wer, reason = qc.check_clip(
+        [sentence], "On calcule la médiane puis la valeur du truc.", **ok,
+    )
+    assert wer > 0.2 and "word error rate" in reason
+    # A sentence of at most three words must be heard exactly.
+    assert "exactly" in qc.check_clip(["Bonjour à tous."], "Bonjour à tout.", **{**ok, "max_wer": 0.5})[1]
+    assert qc.check_clip(["Bonjour à tous."], "bonjour, à tous", **ok)[1] is None
+    # The heard text may match the written sentence or its spoken form.
+    assert qc.check_clip(["Soit σ.", "Soit sigma."], "Soit sigma.", **ok)[1] is None
+    # Speaking rate outside 0.5x-1.8x the median.
+    assert "speaking rate" in qc.check_clip([sentence], sentence, **{**ok, "rate": 4.9})[1]
+    assert "speaking rate" in qc.check_clip([sentence], sentence, **{**ok, "rate": 18.1})[1]
+    assert qc.check_clip([sentence], sentence, **{**ok, "rate": 17.9})[1] is None
+
+
+def test_speaking_rate_counts_letters_per_second():
+    assert qc.speaking_rate("Un, deux.", 1.0, "fr") == 6.0  # u-n-d-e-u-x
+    assert qc.speaking_rate("Un.", 0.0, "fr") == 0.0
+
+
+# --- engines -------------------------------------------------------------------
+
+
+def test_engine_registry_and_cache_dir(monkeypatch, tmp_path):
+    monkeypatch.delenv("FORGE_TTS_ENGINE_PATH", raising=False)
+    monkeypatch.delenv("FORGE_TTS_CACHE", raising=False)
+    assert engines.cache_dir() == Path.home() / ".cache" / "exam-forge" / "tts"
+    monkeypatch.setenv("FORGE_TTS_CACHE", str(tmp_path))
+    assert engines.cache_dir() == tmp_path
+    piper = engines.ENGINES["piper"]
+    assert piper.worker == WORKERS / "piper.py" and piper.worker.exists()
+    assert piper.speed_control and not piper.needs_reference
+    assert any(p.startswith("piper-tts") for p in piper.packages)
+    assert engines.engine_python("piper") == tmp_path / "piper" / "venv" / "bin" / "python"
+    assert engines.engine_python("whisper") == tmp_path / "whisper" / "venv" / "bin" / "python"
+    with pytest.raises(SystemExit, match="unknown TTS engine 'nope'"):
+        engines.engine_python("nope")
+
+
+def test_engine_path_env_registers_and_overrides(monkeypatch):
+    monkeypatch.setenv("FORGE_TTS_ENGINE_PATH", "x=/opt/py/bin/python:/w/x.py,piper=/usr/bin/python3:/w/p.py")
+    assert engines.engine_python("x") == Path("/opt/py/bin/python")
+    assert engines.engine_info("x").worker == Path("/w/x.py")
+    assert engines.engine_info("piper").worker == Path("/w/p.py")
+    monkeypatch.setenv("FORGE_TTS_ENGINE_PATH", "broken")
+    with pytest.raises(SystemExit, match="FORGE_TTS_ENGINE_PATH"):
+        engines.engine_info("piper")
+
+
+def test_run_worker_follows_the_contract(fake, tmp_path):
+    out = tmp_path / "a.wav"
+    results = engines.run_worker("fake", "fr_FR-fake", 7, 1.25, [{"text": "abcde", "out": str(out)}])
+    assert results == [{"out": str(out), "seconds": pytest.approx(0.3)}]
+    with wave.open(str(out), "rb") as w:
+        assert (w.getnchannels(), w.getsampwidth()) == (1, 2)
+    assert _jobs(fake) == [{"text": "abcde", "seed": 7, "voice": "fr_FR-fake", "speed": 1.25}]
+
+
+def test_run_worker_failure_names_the_engine(fake, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_ENGINE_FAIL", "1")
+    with pytest.raises(SystemExit, match="fake worker failed"):
+        engines.run_worker("fake", "v", 1, 1.0, [{"text": "a", "out": str(tmp_path / "a.wav")}])
+
+
+def test_missing_engine_venv_names_the_setup_command(monkeypatch, tmp_path):
+    monkeypatch.delenv("FORGE_TTS_ENGINE_PATH", raising=False)
+    monkeypatch.setenv("FORGE_TTS_CACHE", str(tmp_path))
+    with pytest.raises(SystemExit, match="forge setup-video --engine piper"):
+        engines.run_worker("piper", "v", 1, 1.0, [{"text": "a", "out": str(tmp_path / "a.wav")}])
+
+
+# --- the real workers, against stub libraries ------------------------------------------
+
+
+def _stub_run(tmp_path: Path, worker: str, stub: dict[str, str], args: list[str], jobs: list) -> subprocess.CompletedProcess:
+    lib = tmp_path / "lib"
+    for rel, code in stub.items():
+        (lib / rel).parent.mkdir(parents=True, exist_ok=True)
+        (lib / rel).write_text(code, encoding="utf-8")
+    jobs_file = tmp_path / "jobs.json"
+    jobs_file.write_text(json.dumps(jobs), encoding="utf-8")
+    return subprocess.run(
+        [sys.executable, str(WORKERS / worker), *args, str(jobs_file)],
+        capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(lib)},
+        cwd=tmp_path,
+    )
+
+
+_PIPER_STUB = '''
+import json, os, sys
+LOG = os.path.join(os.path.dirname(__file__), "..", "..", "calls.json")
+
+class SynthesisConfig:
+    def __init__(self, length_scale=None):
+        self.length_scale = length_scale
+
+class PiperVoice:
+    @classmethod
+    def load(cls, model, config_path=None):
+        print("noise from the library on stdout")
+        os.write(1, b"and from C code\\n")
+        voice = cls()
+        voice.loaded = [str(model), str(config_path)]
+        return voice
+
+    def synthesize_wav(self, text, out, syn_config=None):
+        with open(LOG, "a") as f:
+            f.write(json.dumps([self.loaded, text, syn_config.length_scale]) + "\\n")
+        out.setnchannels(1); out.setsampwidth(2); out.setframerate(22050)
+        out.writeframes(b"\\0\\0" * 2205)
+'''
+
+
+@pytest.mark.parametrize("speed, length_scale", [(0.8, 1.25), (2.0, 0.5), (1.0, None)])
+def test_piper_worker_maps_speed_to_length_scale(tmp_path, speed, length_scale):
+    out = tmp_path / "a.wav"
+    proc = _stub_run(
+        tmp_path, "piper.py", {"piper/__init__.py": _PIPER_STUB},
+        ["--voice", "/v/fr.onnx", "--seed", "1", "--speed", str(speed)],
+        [{"text": "Bonjour.", "out": str(out)}],
+    )
+    assert proc.returncode == 0, proc.stderr
+    # stdout carries only the result lines, whatever the library prints.
+    assert [json.loads(line) for line in proc.stdout.splitlines()] == [
+        {"out": str(out), "seconds": 0.1},
+    ]
+    assert "noise from the library" in proc.stderr and "from C code" in proc.stderr
+    calls = [json.loads(x) for x in (tmp_path / "calls.json").read_text().splitlines()]
+    assert calls == [[["/v/fr.onnx", "/v/fr.onnx.json"], "Bonjour.", length_scale]]
+
+
+_WHISPER_STUB = '''
+import json, os
+LOG = os.path.join(os.path.dirname(__file__), "..", "..", "calls.json")
+
+class _Seg:
+    def __init__(self, text):
+        self.text = text
+
+class WhisperModel:
+    def __init__(self, name, device=None, compute_type=None):
+        with open(LOG, "a") as f:
+            f.write(json.dumps(["load", name, device, compute_type]) + "\\n")
+
+    def transcribe(self, path, language=None):
+        with open(LOG, "a") as f:
+            f.write(json.dumps(["transcribe", path, language]) + "\\n")
+        print("progress on stdout")
+        return iter([_Seg(" Deux cent"), _Seg(" quatre-vingt-onze.")]), None
+'''
+
+
+def test_transcribe_worker(tmp_path):
+    proc = _stub_run(
+        tmp_path, "transcribe.py", {"faster_whisper/__init__.py": _WHISPER_STUB},
+        ["--lang", "fr"], [{"wav": "/x/a.wav"}],
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert [json.loads(line) for line in proc.stdout.splitlines()] == [
+        {"wav": "/x/a.wav", "text": "Deux cent quatre-vingt-onze."},
+    ]
+    calls = [json.loads(x) for x in (tmp_path / "calls.json").read_text().splitlines()]
+    assert calls == [["load", "medium", "cpu", "int8"], ["transcribe", "/x/a.wav", "fr"]]
+
+
+def test_workers_never_import_forge():
+    for worker in WORKERS.glob("*.py"):
+        text = worker.read_text(encoding="utf-8")
+        assert "import forge" not in text and "from forge" not in text, worker
+
+
+# --- tts -----------------------------------------------------------------------
+
+
+def test_spoken_text_applies_pronunciation_whole_words_longest_first():
+    from forge.video.tts import spoken_text
+
+    rules = {"Var": "variance", "Var(X)": "variance de X", "X": "iks", "σ": "sigma"}
+    assert spoken_text("Var(X) et Var Y, σ.", rules) == "variance de X et variance Y, sigma."
+    # Whole words only, case-sensitive, and a replacement is not replaced again.
+    assert spoken_text("Variable var X", rules) == "Variable var iks"
+    assert spoken_text("Rien.", {}) == "Rien."
+
+
+def test_clip_key_formula():
+    from forge.video.spec import VideoSpec
+    from forge.video.tts import clip_key
+
+    spec = VideoSpec.model_validate({"title": "T", "engine": "fake", "voice": "fr_FR-fake"})
+    assert clip_key(spec, "Bonjour.") == _key("Bonjour.")
+    assert len(clip_key(spec, "Bonjour.")) == 16
+    slower = VideoSpec.model_validate({"title": "T", "length_scale": 1.25})
+    assert clip_key(slower, "a") == _key("a", engine="piper", voice=slower.voice, speed=0.8)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("edge, low, high", [
+    (0.02, 0.62, 0.69),   # quiet edges (about -39 dB) are speech: kept, plus padding
+    (0.0, 0.50, 0.565),   # pure silence goes, but for at most 30 ms each side
+])
+def test_finish_clip_trims_silence_but_keeps_quiet_edges(tmp_path, edge, low, high):
+    from forge.video.tts import finish_clip
+
+    raw = tmp_path / "raw.wav"
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error",
+         "-f", "lavfi", "-i", f"anoisesrc=d=0.06:a={edge}:r=22050:seed=1",
+         "-f", "lavfi", "-i", "sine=f=440:d=0.5:r=22050",
+         "-f", "lavfi", "-i", "anullsrc=r=22050:cl=mono",
+         "-filter_complex",
+         "[2]atrim=duration=0.5[s1];[2]atrim=duration=0.5[s2];[0]asplit[n1][n2];"
+         "[s1][n1][1][n2][s2]concat=n=5:v=0:a=1,"
+         "aformat=sample_fmts=s16:channel_layouts=mono",
+         str(raw)],
+        check=True,
+    )
+    out = tmp_path / "out.wav"
+    finish_clip(raw, out)
+    assert low <= _frames(out) / 48000 <= high
+
+
+@needs_ffmpeg
+def test_tts_builds_clips_scene_audio_and_timings(fake, tmp_path):
+    proj = _project(tmp_path / "v", TWO_SCENES, '"pause_sentence": 0.25, "pause_scene": 0.75')
+    (proj / "durations.json").write_text("{}")
+    assert _tts(proj) == 0
+    texts = ["Bonjour à tous.", "On commence.", "Voici la suite.", "Et la fin du cours."]
+    assert sorted(j["text"] for j in _jobs(fake)) == sorted(texts)
+    assert not (proj / "durations.json").exists()
+
+    timings = read_timings(proj)
+    qc_log = json.loads((proj / "audio" / "qc.json").read_text())
+    for scene in TWO_SCENES:
+        timing = timings.scenes[scene["id"]]
+        pos = 0
+        for sentence in timing.sentences:
+            frames = _frames(proj / "audio" / "clips" / f"{_key(sentence.text)}.wav")
+            assert sentence.start == pytest.approx(pos / 48000, abs=1e-3)
+            assert sentence.end == pytest.approx((pos + frames) / 48000, abs=1e-3)
+            # The fake tone lasts 0.06 s per character; trimming leaves it whole.
+            assert frames / 48000 == pytest.approx(0.06 * len(sentence.text), abs=0.01)
+            pos += frames + 0.25 * 48000
+            entry = qc_log[_key(sentence.text)]
+            assert entry == {"seed": 1234, "wer": 0.0, "heard": sentence.text}
+        assert [s.text for s in timing.sentences] == [t for t in texts if t in scene["narration"]]
+        scene_frames = pos - 0.25 * 48000 + 0.75 * 48000
+        assert timing.duration == pytest.approx(scene_frames / 48000, abs=1e-3)
+        assert _frames(proj / "audio" / f"{scene['id']}.wav") == scene_frames
+
+
+@needs_ffmpeg
+def test_second_run_synthesises_nothing_and_touches_nothing(fake, tmp_path):
+    proj = _project(tmp_path / "v", TWO_SCENES)
+    assert _tts(proj) == 0
+    outputs = [proj / "timings.json", proj / "audio" / "intro.wav", proj / "audio" / "suite.wav"]
+    before = [p.stat().st_mtime_ns for p in outputs]
+    jobs = len(_jobs(fake))
+    assert _tts(proj) == 0
+    assert len(_jobs(fake)) == jobs
+    assert [p.stat().st_mtime_ns for p in outputs] == before
+
+
+@needs_ffmpeg
+def test_editing_one_sentence_synthesises_one_clip_and_rebuilds_one_scene(fake, tmp_path):
+    proj = _project(tmp_path / "v", TWO_SCENES)
+    assert _tts(proj) == 0
+    intro = proj / "audio" / "intro.wav"
+    before = intro.stat().st_mtime_ns
+    jobs = len(_jobs(fake))
+    edited = [TWO_SCENES[0], _scene("suite", "Voici la suite. Et la fin du chapitre.")]
+    _project(proj, edited)
+    assert _tts(proj) == 0
+    assert [j["text"] for j in _jobs(fake)[jobs:]] == ["Et la fin du chapitre."]
+    assert intro.stat().st_mtime_ns == before
+    assert read_timings(proj).scenes["suite"].sentences[1].text == "Et la fin du chapitre."
+
+
+@needs_ffmpeg
+def test_a_clip_made_again_rebuilds_its_scene(fake, tmp_path):
+    proj = _project(tmp_path / "v", TWO_SCENES)
+    assert _tts(proj) == 0
+    (proj / "audio" / "clips" / f"{_key('On commence.')}.wav").unlink()
+    intro, suite = proj / "audio" / "intro.wav", proj / "audio" / "suite.wav"
+    before = intro.stat().st_mtime_ns, suite.stat().st_mtime_ns
+    assert _tts(proj) == 0
+    assert [j["text"] for j in _jobs(fake)][-1] == "On commence."
+    assert intro.stat().st_mtime_ns != before[0]
+    assert suite.stat().st_mtime_ns == before[1]
+
+
+@needs_ffmpeg
+def test_changed_pauses_rebuild_scene_audio_without_synthesis(fake, tmp_path):
+    proj = _project(tmp_path / "v", TWO_SCENES)
+    assert _tts(proj) == 0
+    jobs = len(_jobs(fake))
+    first = read_timings(proj).scenes["intro"]
+    _project(proj, TWO_SCENES, '"pause_sentence": 0.6')
+    assert _tts(proj) == 0
+    assert len(_jobs(fake)) == jobs
+    second = read_timings(proj).scenes["intro"]
+    assert second.sentences[1].start == pytest.approx(first.sentences[1].start + 0.2, abs=1e-3)
+    assert _frames(proj / "audio" / "intro.wav") / 48000 == pytest.approx(second.duration, abs=1e-3)
+
+
+@needs_ffmpeg
+def test_clip_failing_three_times_exits_1_and_is_not_cached(fake, tmp_path, monkeypatch, capsys):
+    bad = "Et la fin du cours."
+    monkeypatch.setenv("FAKE_HEARD", json.dumps(
+        {bad: {"1234": "Et la faim du court.", "1235": "Elle a fait un cours.", "1236": "Et là."}}
+    ))
+    proj = _project(tmp_path / "v", TWO_SCENES)
+    assert _tts(proj) == 1
+    assert [j["seed"] for j in _jobs(fake) if j["text"] == bad] == [1234, 1235, 1236]
+    assert not (proj / "audio" / "clips" / f"{_key(bad)}.wav").exists()
+    record = json.loads((proj / "audio" / "qc.json").read_text())[_key(bad)]
+    assert record["seed"] == 1236 and record["heard"] == "Et là."
+    assert record["failed"].startswith("word error rate")
+    err = capsys.readouterr().err
+    line = next(x for x in err.splitlines() if "suite" in x)
+    assert "sentence 2" in line and bad in line and "Et là." in line
+    assert not (proj / "timings.json").exists()
+    # The good clips are cached: a second run retries only the bad one.
+    jobs = len(_jobs(fake))
+    assert _tts(proj) == 1
+    assert {j["text"] for j in _jobs(fake)[jobs:]} == {bad}
+
+
+@needs_ffmpeg
+def test_a_wrong_number_is_named_in_the_error_and_qc_json(fake, tmp_path, monkeypatch, capsys):
+    sentence = "Le seuil de ce test vaut trente pour cent."
+    heard = "Le seuil de ce test vaut 13 %."
+    monkeypatch.setenv("FAKE_HEARD", json.dumps(
+        {sentence: {"1234": heard, "1235": heard, "1236": heard}}
+    ))
+    proj = _project(tmp_path / "v", [_scene("a", sentence)])
+    assert _tts(proj) == 1
+    reason = "numbers differ: expected 30 %, heard 13 %"
+    assert json.loads((proj / "audio" / "qc.json").read_text())[_key(sentence)]["failed"] == reason
+    line = next(x for x in capsys.readouterr().err.splitlines() if "sentence 1" in x)
+    assert "scene a" in line and f"({reason})" in line
+
+
+@needs_ffmpeg
+def test_clip_passing_on_retry_records_the_seed(fake, tmp_path, monkeypatch):
+    bad = "On commence."
+    monkeypatch.setenv("FAKE_HEARD", json.dumps({bad: {"1234": "On commença."}}))
+    proj = _project(tmp_path / "v", TWO_SCENES)
+    assert _tts(proj) == 0
+    assert [j["seed"] for j in _jobs(fake) if j["text"] == bad] == [1234, 1235]
+    entry = json.loads((proj / "audio" / "qc.json").read_text())[_key(bad)]
+    assert entry == {"seed": 1235, "wer": 0.0, "heard": bad}
+    # The key keeps the spec's seed.
+    assert (proj / "audio" / "clips" / f"{_key(bad)}.wav").exists()
+
+
+@needs_ffmpeg
+def test_pronunciation_changes_spoken_text_and_key_not_subtitles(fake, tmp_path):
+    scenes = [_scene("a", "Soit σ positif.")]
+    proj = _project(tmp_path / "v", scenes, '"pronunciation": {"σ": "sigma"}')
+    assert _tts(proj) == 0
+    assert [j["text"] for j in _jobs(fake)] == ["Soit sigma positif."]
+    assert (proj / "audio" / "clips" / f"{_key('Soit sigma positif.')}.wav").exists()
+    assert read_timings(proj).scenes["a"].sentences[0].text == "Soit σ positif."
+
+
+@needs_ffmpeg
+def test_old_length_scale_reaches_the_engine_as_speed(fake, tmp_path):
+    proj = _project(tmp_path / "v", [_scene("a", "Bonjour à tous.")], '"length_scale": 1.25')
+    assert _tts(proj) == 0
+    assert [(j["voice"], j["speed"]) for j in _jobs(fake)] == [("fr_FR-fake", 0.8)]
+    assert (proj / "audio" / "clips" / f"{_key('Bonjour à tous.', speed=0.8)}.wav").exists()
+
+
+@needs_ffmpeg
+def test_piper_gets_the_voice_file(fake, tmp_path, monkeypatch, capsys):
+    import forge.video.tts as tts_module
+
+    monkeypatch.setenv(
+        "FORGE_TTS_ENGINE_PATH",
+        f"piper={sys.executable}:{FIXTURES / 'fake_engine.py'},"
+        f"whisper={sys.executable}:{FIXTURES / 'fake_transcriber.py'}",
+    )
+    onnx, config = tmp_path / "fr_FR-x-medium.onnx", tmp_path / "fr_FR-x-medium.onnx.json"
+    monkeypatch.setattr(tts_module, "voice_paths", lambda name: (onnx, config))
+    proj = _project(tmp_path / "v", [_scene("a", "Bonjour à tous.")])
+    text = (proj / "video.yaml").read_text()
+    (proj / "video.yaml").write_text(text.replace('"fake"', '"piper"'))
+    assert _tts(proj) == 1  # no voice file yet
+    assert "forge setup-video --voice fr_FR-fake" in capsys.readouterr().err
+    onnx.write_text("x")
+    config.write_text("x")
+    assert _tts(proj) == 0
+    assert [j["voice"] for j in _jobs(fake)] == [str(onnx)]
+    key = _key("Bonjour à tous.", engine="piper")
+    assert (proj / "audio" / "clips" / f"{key}.wav").exists()
+
+
+@needs_ffmpeg
+def test_no_qc_skips_the_transcript_check(fake, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_HEARD", json.dumps({"On commence.": {"1234": "Rien du tout."}}))
+    # The transcriber must not even start.
+    monkeypatch.setenv(
+        "FORGE_TTS_ENGINE_PATH",
+        f"fake={sys.executable}:{FIXTURES / 'fake_engine.py'},whisper=/nonexistent/python:/x.py",
+    )
+    proj = _project(tmp_path / "v", TWO_SCENES)
+    assert _tts(proj, "--no-qc") == 0
+    assert "--no-qc" in capsys.readouterr().err
+    assert (proj / "audio" / "clips" / f"{_key('On commence.')}.wav").exists()
+    assert not (proj / "audio" / "qc.json").exists()
+    assert set(read_timings(proj).scenes) == {"intro", "suite"}
+
+
+@needs_ffmpeg
+def test_clips_made_under_no_qc_are_checked_by_the_next_run(fake, tmp_path, monkeypatch, capsys):
+    bad = "On commence."
+    monkeypatch.setenv("FAKE_HEARD", json.dumps({bad: {"1234": "Rien du tout."}}))
+    proj = _project(tmp_path / "v", TWO_SCENES)
+    assert _tts(proj, "--no-qc") == 0
+    assert "the next run without --no-qc checks them" in capsys.readouterr().err
+    jobs = len(_jobs(fake))
+    assert _tts(proj) == 0
+    assert [(j["text"], j["seed"]) for j in _jobs(fake)[jobs:]] == [(bad, 1235)]
+    records = json.loads((proj / "audio" / "qc.json").read_text())
+    texts = ["Bonjour à tous.", bad, "Voici la suite.", "Et la fin du cours."]
+    assert {k: r["seed"] for k, r in records.items()} == {
+        _key(t): 1235 if t == bad else 1234 for t in texts
+    }
+    # Checked once: a third run has nothing to do.
+    assert _tts(proj) == 0
+    assert len(_jobs(fake)) == jobs + 1
+
+
+@needs_ffmpeg
+def test_an_unchecked_clip_that_fails_leaves_the_cache(fake, tmp_path, monkeypatch):
+    bad = "On commence."
+    proj = _project(tmp_path / "v", TWO_SCENES)
+    assert _tts(proj, "--no-qc") == 0
+    monkeypatch.setenv("FAKE_HEARD", json.dumps(
+        {bad: {"1234": "Rien.", "1235": "Rien.", "1236": "Rien."}}
+    ))
+    assert _tts(proj) == 1
+    assert not (proj / "audio" / "clips" / f"{_key(bad)}.wav").exists()
+    assert "failed" in json.loads((proj / "audio" / "qc.json").read_text())[_key(bad)]
+
+
+@needs_ffmpeg
+def test_qc_records_are_saved_after_each_round(fake, tmp_path, monkeypatch):
+    """A transcriber that dies in the retry round keeps the first round's records."""
+    bad = "On commence."
+    monkeypatch.setenv("FAKE_HEARD", json.dumps({bad: {"1234": "Rien du tout."}}))
+    monkeypatch.setenv("FAKE_TRANSCRIBER_CRASH_SEED", "1235")
+    proj = _project(tmp_path / "v", TWO_SCENES)
+    with pytest.raises(SystemExit, match="whisper worker failed"):
+        _tts(proj)
+    records = json.loads((proj / "audio" / "qc.json").read_text())
+    assert set(records) == {_key(t) for t in
+                            ["Bonjour à tous.", "Voici la suite.", "Et la fin du cours."]}
+
+
+def test_check_language_comes_from_lang_then_the_voice_name():
+    from forge.video.spec import VideoSpec
+    from forge.video.tts import narration_language
+
+    def spec(**kw):
+        return VideoSpec.model_validate({"title": "T", **kw})
+
+    assert narration_language(spec(voice="fr_FR-siwis-medium")) == "fr"
+    assert narration_language(spec(voice="en_US-lessac-medium")) == "en"
+    assert narration_language(spec(voice="narrator-1", lang="en")) == "en"
+    assert narration_language(spec(voice="fr_FR-siwis-medium", lang="en")) == "en"
+    for lang, primary in [("fr", "fr"), ("fr-FR", "fr"), ("fr_FR", "fr"), ("FR", "fr"),
+                          ("fra", "fra")]:
+        assert narration_language(spec(voice="narrator-1", lang=lang)) == primary
+    for lang in ("french", "f", "f1", "-FR", ""):
+        with pytest.raises(SystemExit, match="`lang:"):
+            narration_language(spec(voice="narrator-1", lang=lang))
+    with pytest.raises(SystemExit, match="set `lang:` in video.yaml"):
+        narration_language(spec(voice="narrator-1"))
+
+
+def test_tts_needs_a_language_for_the_check(fake, tmp_path):
+    from forge.video.tts import tts
+
+    proj = _project(tmp_path / "v", TWO_SCENES)
+    text = (proj / "video.yaml").read_text().replace("fr_FR-fake", "narrator-2")
+    (proj / "video.yaml").write_text(text)
+    with pytest.raises(SystemExit, match="set `lang:` in video.yaml"):
+        tts(proj)
+    (proj / "video.yaml").write_text(text[:-1] + ', "lang": "fr"}')
+    assert tts(proj) == 0
+
+
+# --- assemble ------------------------------------------------------------------
+
+
+def _render_stub(proj: Path, seconds: float) -> None:
+    """Silent stand-in for manim's renders: a short colour clip per scene."""
+    (proj / "render").mkdir(exist_ok=True)
+    spec = json.loads((proj / "video.yaml").read_text())
+    for scene in spec["scenes"]:
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi",
+             "-i", f"color=c=navy:s=160x90:r=15:d={seconds}",
+             "-c:v", "libx264", "-pix_fmt", "yuv420p",
+             str(proj / "render" / f"{scene['id']}.mp4")],
+            check=True,
+        )
+
+
+def _probe_json(path: Path, *what: str) -> dict:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", *what, "-of", "json", str(path)],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    return json.loads(out)
+
+
+def _srt_cues(path: Path) -> list[tuple[float, float, str]]:
+    def secs(stamp: str) -> float:
+        h, m, rest = stamp.split(":")
+        s, ms = rest.split(",")
+        return int(h) * 3600 + int(m) * 60 + int(s) + int(ms) / 1000
+
+    cues = []
+    for block in path.read_text(encoding="utf-8").strip().split("\n\n"):
+        _, span, text = block.split("\n", 2)
+        a, b = span.split(" --> ")
+        cues.append((secs(a), secs(b), text))
+    return cues
+
+
+@needs_ffmpeg
+def test_assemble_subtitles_chapters_and_loudness_follow_timings(fake, tmp_path):
+    from forge.video.assemble import assemble
+
+    scenes = [
+        _scene("a", "Bonjour à tous.", chapter="Intro"),
+        _scene("b", "On pose σ positif. Puis on avance."),
+        _scene("c", "Voici la méthode.", chapter="Méthode = clé; #1"),
+    ]
+    proj = _project(tmp_path / "v", scenes, '"pronunciation": {"σ": "sigma"}')
+    assert _tts(proj) == 0
+    _render_stub(proj, 0.5)
+    assert assemble(proj) == 0
+
+    timings = read_timings(proj)
+    parts = [float(_probe_json(proj / "build" / f"{s['id']}.mp4", "-show_entries",
+                               "format=duration")["format"]["duration"]) for s in scenes]
+    offsets = [sum(parts[:i]) for i in range(len(parts))]
+    expected = [
+        (off + s.start, off + s.end, s.text)
+        for scene, off in zip(scenes, offsets)
+        for s in timings.scenes[scene["id"]].sentences
+    ]
+    cues = _srt_cues(proj / "lecture.srt")
+    assert [c[2] for c in cues] == [e[2] for e in expected]
+    assert cues[1][2] == "On pose σ positif."  # written text, not the spoken form
+    for (a, b, _), (ea, eb, _) in zip(cues, expected):
+        assert a == pytest.approx(ea, abs=1e-3) and b == pytest.approx(eb, abs=1e-3)
+    # Each part lasts its scene's audio, pauses included.
+    for scene, part in zip(scenes, parts):
+        assert part == pytest.approx(timings.scenes[scene["id"]].duration, abs=0.05)
+
+    lecture = proj / "lecture.mp4"
+    chapters = _probe_json(lecture, "-show_chapters")["chapters"]
+    assert [c["tags"]["title"] for c in chapters] == ["Intro", "Méthode = clé; #1"]
+    assert float(chapters[0]["start_time"]) == pytest.approx(0, abs=1e-3)
+    assert float(chapters[0]["end_time"]) == pytest.approx(offsets[2], abs=1e-3)
+    assert float(chapters[1]["start_time"]) == pytest.approx(offsets[2], abs=1e-3)
+    assert float(chapters[1]["end_time"]) == pytest.approx(sum(parts), abs=1e-3)
+
+    assert not (proj / "build" / "concat.mp4").exists()
+    audio = _probe_json(lecture, "-select_streams", "a", "-show_entries", "stream=sample_rate")
+    assert audio["streams"][0]["sample_rate"] == "48000"
+    loud = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-nostdin", "-i", str(lecture), "-af",
+         "loudnorm=print_format=json", "-f", "null", "-"],
+        check=True, capture_output=True, text=True,
+    ).stderr
+    measured = json.loads(loud[loud.rindex("{"): loud.rindex("}") + 1])
+    assert float(measured["input_i"]) == pytest.approx(-16, abs=1.5)
+
+    # Idempotent: a second assemble rewrites nothing.
+    outputs = [lecture, proj / "lecture.srt"]
+    before = [p.stat().st_mtime_ns for p in outputs]
+    assert assemble(proj) == 0
+    assert [p.stat().st_mtime_ns for p in outputs] == before
+
+
+@needs_ffmpeg
+def test_assemble_without_chapter_keys_writes_no_markers(fake, tmp_path):
+    from forge.video.assemble import assemble
+
+    proj = _project(tmp_path / "v", [_scene("a", "Bonjour à tous.")])
+    assert _tts(proj) == 0
+    _render_stub(proj, 0.5)
+    assert assemble(proj) == 0
+    assert _probe_json(proj / "lecture.mp4", "-show_chapters")["chapters"] == []
+
+
+def test_chapter_metadata_file():
+    from forge.video.assemble import chapter_metadata
+
+    assert chapter_metadata([]) == ";FFMETADATA1\n"
+    assert chapter_metadata([("A = b; #c\\d", 0.0, 1.5), ("Fin", 1.5, 2.0)]) == (
+        ";FFMETADATA1\n"
+        "\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1500\ntitle=A \\= b\\; \\#c\\\\d\n"
+        "\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=1500\nEND=2000\ntitle=Fin\n"
+    )
+
+
+# --- setup-video -------------------------------------------------------------------
+
+
+def test_setup_creates_engine_and_transcriber_venvs_once(monkeypatch, tmp_path, capsys):
+    from forge.video import setup
+
+    monkeypatch.delenv("FORGE_TTS_ENGINE_PATH", raising=False)
+    monkeypatch.setenv("FORGE_TTS_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(setup.shutil, "which", lambda t: f"/bin/{t}")
+    monkeypatch.setattr(setup, "_import_check", lambda module: None)
+    monkeypatch.setattr(setup, "voice_dir", lambda: tmp_path)
+    monkeypatch.setattr(setup, "_download", lambda url, dest: dest.write_text("x"))
+    fetched = []
+    monkeypatch.setattr(setup, "prepare_transcriber", lambda: fetched.append(True))
+    commands = []
+
+    def fake_run(cmd):
+        commands.append(cmd)
+        if cmd[1] == "venv":
+            python = Path(cmd[-1]) / "bin" / "python"
+            python.parent.mkdir(parents=True)
+            python.write_text("")
+
+    monkeypatch.setattr(setup, "_run", fake_run)
+    assert setup.setup_video("piper", "fr_FR-siwis-medium") == 0
+    cache = tmp_path / "cache"
+    piper, whisper = engines.ENGINES["piper"], engines.TRANSCRIBER
+    assert commands == [
+        ["/bin/uv", "venv", "--quiet", "-p", piper.python, str(cache / "piper" / "venv")],
+        ["/bin/uv", "pip", "install", "--quiet", "--python",
+         str(cache / "piper" / "venv" / "bin" / "python"), *piper.packages],
+        ["/bin/uv", "venv", "--quiet", "-p", whisper.python, str(cache / "whisper" / "venv")],
+        ["/bin/uv", "pip", "install", "--quiet", "--python",
+         str(cache / "whisper" / "venv" / "bin" / "python"), *whisper.packages],
+    ]
+    assert fetched == [True]
+    assert (tmp_path / "fr_FR-siwis-medium.onnx").exists()
+    # Second run: everything is in place, nothing is installed again.
+    commands.clear()
+    assert setup.setup_video("piper", "fr_FR-siwis-medium") == 0
+    assert commands == []
+    out = capsys.readouterr().out
+    assert "python module piper" not in out
+
+
+def test_setup_reports_a_failed_install(monkeypatch, tmp_path, capsys):
+    from forge.video import setup
+
+    monkeypatch.delenv("FORGE_TTS_ENGINE_PATH", raising=False)
+    monkeypatch.setenv("FORGE_TTS_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(setup.shutil, "which", lambda t: f"/bin/{t}")
+
+    def failing_run(cmd):
+        raise subprocess.CalledProcessError(2, cmd)
+
+    monkeypatch.setattr(setup, "_run", failing_run)
+    assert setup._ensure_venv(engines.ENGINES["piper"]) is False
+    assert "MISSING  piper" in capsys.readouterr().out
+
+
+def test_setup_skips_engines_given_by_path(fake, monkeypatch, tmp_path, capsys):
+    from forge.video import setup
+
+    monkeypatch.setattr(setup.shutil, "which", lambda t: f"/bin/{t}")
+    monkeypatch.setattr(setup, "_import_check", lambda module: None)
+    monkeypatch.setattr(setup, "_run", lambda cmd: pytest.fail(f"ran {cmd}"))
+    downloads = []
+    monkeypatch.setattr(setup, "_download", lambda url, dest: downloads.append(url))
+    assert setup.setup_video("fake", "fr_FR-fake") == 0
+    assert downloads == []
+    out = capsys.readouterr().out
+    assert "fake" in out and "FORGE_TTS_ENGINE_PATH" in out

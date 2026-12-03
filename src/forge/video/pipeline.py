@@ -1,11 +1,12 @@
-"""Narrated video pipeline: piper (TTS) + manim (visuals) + ffmpeg (assembly).
+"""Narrated video pipeline: a TTS engine worker (narration) + manim (visuals) +
+ffmpeg (assembly).
 
 A video project is a directory holding ``video.yaml`` and ``scenes.py``. Each
 step writes next to them and is idempotent: an output newer than its inputs is
 left alone.
 
     audio/<id>.wav      narration            (tts)
-    durations.json      seconds per scene    (tts)
+    timings.json        sentence times       (tts)
     render/<id>.mp4     silent manim render  (render)
     build/<id>.mp4      muxed, padded scene  (assemble)
     lecture.mp4/.srt    final output         (assemble)
@@ -55,7 +56,10 @@ def register(sub: argparse._SubParsersAction) -> None:
         p.set_defaults(func=handler)
         return p
 
-    add("tts", "synthesize narration with piper", lambda a: tts(a.dir))
+    t = add("tts", "synthesize the narration, one checked clip per sentence",
+            lambda a: tts(a.dir, qc=not a.no_qc))
+    t.add_argument("--no-qc", action="store_true",
+                   help="skip the transcript check of new clips")
     r = add("render", "render scenes with manim",
             lambda a: render(a.dir, a.scene, a.jobs))
     r.add_argument("--scene", help="render only this scene id")

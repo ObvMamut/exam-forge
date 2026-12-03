@@ -22,7 +22,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-video = ["manim", "piper-tts"]
+video = ["manim"]
 
 [project.scripts]
 forge = "forge.cli:main"
