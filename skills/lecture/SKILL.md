@@ -363,8 +363,9 @@ the numbers you write in the steps are written your way.
 
 ### Fit the page
 
-The step column is about 870 px wide on a 1280 px screen. A display formula or code line
-wider than that is cut off, with no error from the build: the later parts of a formula
+The step column is about 870 px wide on a 1280 px screen, and about 810 px at 1024 px
+(where the step's kind goes above it). A display formula or code line wider than that
+is cut off, with no error from the build: the later parts of a formula
 step can be entirely invisible. Budget:
 
 - **A formula step, all parts together: about 45 characters of typeset maths**, fewer

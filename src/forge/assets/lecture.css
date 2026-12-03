@@ -302,13 +302,18 @@ footer button:disabled { opacity: 0.35; cursor: default; }
 
 /* narrow screens --------------------------------------------------------- */
 
-@media (max-width: 760px) {
+/* under 1100 px (a 1024 px laptop) the step's kind goes above it: the body gets the width a
+   formula, a code line or a widget is budgeted for at 1280 px */
+@media (max-width: 1100px) {
   .step { display: block; }
   .gutter { flex-direction: row; align-items: baseline; justify-content: flex-start; text-align: left; gap: 0.7rem; padding: 0 0 0.6rem; }
   .gutter .sub { max-width: none; }
+  .step-trap .gutter { padding-top: 0; }
+  .step-title .body { margin-left: 0; }
+}
+@media (max-width: 760px) {
   .body { border-left: 0; padding-left: 0; }
   .step-trap .body { border-radius: 8px; padding: 1.1rem 1.2rem; }
-  .step-title .body { margin-left: 0; }
   .plate { font-size: 1.1em; padding: 0.8rem; }
 }
 

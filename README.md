@@ -470,6 +470,8 @@ build, manim, piper and faster-whisper.
 - A viz step whose widget and caption do not fit the screen keeps its drawing at 0.75 of
   its size or more, and its text at 10 px or more. From 1100 px of width it puts the
   widget's controls beside the drawing. What still does not fit scrolls.
+- Under 1100 px of width (a 1024 px laptop) a step's kind (Definition, Example…) goes
+  above it instead of in a left column, so the step gets the width it has at 1280 px.
 - A step taller than the screen: → (↓, Space, the next button, a swipe) scrolls it first,
   ← scrolls back up before leaving it, and a fade with ↓ at the bottom edge and « · ↓ »
   after the step counter show that more is below.
