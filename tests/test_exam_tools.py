@@ -461,6 +461,25 @@ def test_selfcheck_warns_about_integers_typed_into_hints_and_marking(exam):
     assert selfcheck_warnings(exam) == ["Question 1.1: integer 40 not templated", "Question 1.1: integer 12 not templated"]
 
 
+@pytest.mark.parametrize(
+    ("last", "named"),
+    [({"kind": "text", "body": "Fin.", "keep_with_next": True}, "Exercise 1 text (body item 4)"),
+     ({"kind": "figure", "path": "figures/fig1.pdf", "caption": "c", "keep_with_next": True},
+      "Exercise 1 figure figures/fig1.pdf")],
+    ids=["text", "figure"],
+)
+def test_selfcheck_warns_about_keep_with_next_on_an_exercises_last_item(exam, last, named):
+    # render drops the flag there (a chain never runs into the next exercise): it used to be silent.
+    edit_spec(exam, lambda spec: spec["exercises"][0]["body"].append(last))
+    assert selfcheck(exam) == []
+    assert selfcheck_warnings(exam) == [
+        f"{named}: keep_with_next on the exercise's last item keeps it with nothing (the next exercise is "
+        "never held to it): remove the flag, or move the item before the one it goes with"
+    ]
+    edit_spec(exam, lambda spec: spec["exercises"][0]["body"].insert(-1, spec["exercises"][0]["body"].pop()))
+    assert selfcheck_warnings(exam) == []  # before an item: it keeps with it
+
+
 # --- Code items: data checks and values --------------------------------------------------
 
 
@@ -521,21 +540,24 @@ def test_selfcheck_answers_satisfy_a_numeric_question(exam):
 
 
 @pytest.mark.parametrize(
-    ("text", "mentions"),
+    ("text", "asks"),
     [
         (r"Donner la part en \%.", True),
         ("Exprimer ce pourcentage.", True),
         ("the percentage of late rides", True),
         ("Exprimer la part en pour cent.", True),
         ("Give it as a percent.", True),
+        ("Donner la proportion.", True),
+        ("Quel est le taux de retard ?", True),
         ("Donner le 90e percentile de la durée.", False),
         ("the 90th percentile", False),
-        ("Donner la proportion.", False),
+        (r"Au niveau 95\,\%, donner la probabilité.", False),  # a datum
+        ("Le tableau donne des pourcentages. Calculer la probabilité.", False),  # not the last sentence
         ("<% for r in v.rows %><< r.x | num(1) >><% endfor %>", False),
         ("<< (100 * v.p) | num(1) >>", False),
     ],
 )
-def test_mentions_percent(text, mentions):
-    from forge.exam.selfcheck import mentions_percent
+def test_asks_for_proportion(text, asks):
+    from forge.exam.selfcheck import asks_for_proportion
 
-    assert mentions_percent(text) is mentions
+    assert asks_for_proportion(text) is asks

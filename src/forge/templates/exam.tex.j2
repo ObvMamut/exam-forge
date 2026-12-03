@@ -32,7 +32,10 @@
 <% macro answer_tex(b) %><< prompt_tex(b) >>
 \nopagebreak
 \begin{solutionbox}
-\textbf{<< labels.solution >><< colon >>} << b.solution >>
+<< solution_body(b) >>
+\end{solutionbox}<% endmacro %>
+<# What a solution box holds. #>
+<% macro solution_body(b) %>\textbf{<< labels.solution >><< colon >>} << b.solution >>
 <% if b.code %>
 
 <# A listing shorter than half a page is one unbreakable box: a page break inside it
@@ -58,12 +61,15 @@
 \emph{<< labels.reference >><< colon >> << b.ref >>}<% if b.trap %>\\
 \warnsign\ << b.trap >><% endif %>
 
-\end{solutionbox}<% endmacro %>
+<% endmacro %>
 <# How much room an item of the correction needs on the page it starts on: all of it
    (prompt and box) when that is under a third of a page, and the box is then unbreakable
-   (\ifshortanswer); otherwise its prompt and the first three lines of its box. Sets
-   \answerneed. The box is measured unbreakable: in a box, a breakable tcolorbox still
-   splits itself by the room left on the page and stacks the parts. #>
+   (\ifshortanswer); otherwise its prompt and the box's content down to its first possible
+   page break with three lines' height or more above it (\answerfirst, on the content set
+   as the box sets it: \answerwidth, \answerparskip), so that a box never starts a page
+   with less, and 2.4 lines more for the box's frame, padding and skips. Sets \answerneed. The whole box is measured unbreakable: in a box, a
+   breakable tcolorbox still splits itself by the room left on the page and stacks the
+   parts. #>
 <% macro answer_need(b) -%>
 \savecounters
 \begin{lrbox}{\answerbox}\begin{minipage}{\linewidth}\setlength{\parskip}{4pt}\shortanswertrue
@@ -74,7 +80,12 @@
 \begin{lrbox}{\answerbox}\begin{minipage}{\linewidth}\setlength{\parskip}{4pt}
 << prompt_tex(b) >>
 \end{minipage}\end{lrbox}
-\setlength{\answerneed}{\dimexpr\ht\answerbox+\dp\answerbox+5\baselineskip\relax}
+\setbox\answerbody=\vbox{\hsize=\answerwidth\linewidth=\answerwidth\parskip=\answerparskip
+\parindent=0pt\answerpenalties
+<< solution_body(b) >>
+}
+\answerfirst
+\setlength{\answerneed}{\dimexpr\ht\answerbox+\dp\answerbox+\answerchunk+2.4\baselineskip\relax}
 \fi
 \restorecounters
 <%- endmacro %>
@@ -134,16 +145,24 @@
   xrightmargin=4pt,
 }
 % A solution box breaks across pages only when it is long (\shortanswerfalse, see
-% answer_need), and then never with fewer than three lines of a paragraph on either side.
+% answer_need), and then never with fewer than three lines of a paragraph on either side
+% of the break, nor with less than three lines' height of the box on its first page
+% (\answerfirst). It records how it sets its content (\answerwidth, \answerparskip): the
+% whole box, measured first in answer_need, sets them for \answerfirst.
 \newif\ifshortanswer
+\newcommand{\answerpenalties}{\clubpenalties=3 10000 10000 0 \widowpenalties=3 10000 10000 0\relax}
+\newlength{\answerwidth}
+\newlength{\answerparskip}
 \newtcolorbox{solutionbox}{breakable,code={\ifshortanswer\pgfkeysalso{breakable=false}\fi},
-  before upper={\clubpenalties=3 10000 10000 0 \widowpenalties=3 10000 10000 0 },
+  before upper={\global\answerwidth=\linewidth\global\answerparskip=\parskip\answerpenalties},
   colback=green!4!white,colframe=green!45!black,
   boxrule=0.5pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt}
 \graphicspath{{../}}
 \newsavebox{\promptbox}
 \newsavebox{\codebox}
 \newsavebox{\answerbox}
+\newsavebox{\answerbody}
+\newlength{\answerchunk}
 \newlength{\promptneed}
 \newlength{\answerneed}
 \makeatletter
@@ -160,6 +179,26 @@
 % environment (center, itemize...), which otherwise allows one there.
 \newcommand{\nobreakbefore}{\@beginparpenalty\@M}
 \newcommand{\nobreakafter}{\@endparpenalty\@M}
+% \answerchunk: the height of \answerbody (a solution box's content) down to its first
+% possible page break with three lines' height or more above it, a display, a table or
+% a listing counting by its height: \vsplit to 0pt takes the content down to the next
+% possible break, and the next piece starts a line's height below the last one
+% (\splittopskip), as on the page.
+\newif\ifanswer@more
+\newcommand{\answerfirst}{\begingroup\vbadness=\@M\vfuzz=\maxdimen
+  \splittopskip=\dimexpr\baselineskip+\answerparskip\relax
+  \setbox\z@=\vbox{}%
+  \loop
+    \answer@morefalse
+    \ifvoid\answerbody\else
+      \ifdim\dimexpr\ht\z@+\dp\z@\relax<2.2\baselineskip\answer@moretrue\fi
+    \fi
+  \ifanswer@more
+    \setbox\tw@=\vsplit\answerbody to\z@
+    \setbox\z@=\vbox{\unvbox\z@\unvbox\tw@}%
+  \repeat
+  \global\answerchunk=\dimexpr\ht\z@+\dp\z@\relax
+  \endgroup}
 % In a solution box: no page break from here to the end of the box (no break before the
 % next paragraph, between lines, around or inside a list).
 \newcommand{\solutiontail}{\par\nopagebreak\interlinepenalty\@M

@@ -313,8 +313,8 @@ Where each part prints (the paper and the correction unless stated):
   item (the whole run is kept on one page when it fits). Set it on a table or a figure
   that the next question reads, and on a run-in sub-heading. In the correction the run
   is kept with the next item's solution box too: all of it when the box is short, its
-  first lines otherwise. On an exercise's last block it does nothing: an exercise never
-  holds on to the next one.
+  first lines otherwise. On an exercise's last block it does nothing (selfcheck warns): an
+  exercise never holds on to the next one.
 - **Item head**: `Question n.m (k pt.) :` or `Code n.m (k pt.) :`, numbered from the order
   of the body, words from `course.yaml` `labels`. Never write the label yourself.
 - **`prompt`**: right after the head.
@@ -324,8 +324,9 @@ Where each part prints (the paper and the correction unless stated):
   verbatim listing, then the marking scheme ("Barème :", one line per mark, its points
   on the right), then "Reference : *ref*" in italics, then "⚠ *trap*". The correction
   lays itself out: a prompt and a box under a third of a page stay on one page; a longer
-  box breaks with three lines or more on each side, never between the prompt and the
-  box, and the marking, the reference and the trap stay with the solution's last lines.
+  box breaks with three lines or more of it on each side (a display, a table or a listing
+  counts by its height), never between the prompt and the box, and the marking, the
+  reference and the trap stay with the solution's last lines.
 - **Hints sheet only** (`indices.pdf`): the paper's header, then each item's head and its
   `hint`, under the exercise headings.
 - `code` is printed **verbatim, never templated** (no `<< >>` inside) and is also the
@@ -484,7 +485,9 @@ bar heights, `[p.get_height() for p in plt.gca().patches]`; an axis label,
   - **Several values asked** ("compute the mean and the standard deviation"): `answers`
     in place of `answer`, one entry per value, `label` as the prompt names it and `expr`:
     `answers: [{label: moyenne, expr: 'mean_a'}, {label: écart-type corrigé, expr: 'sd_a'}]`.
-    The sit asks the solver for each value by its label and scores each one.
+    The sit asks the solver for each value by its label and scores each one. Labels are
+    compared without case, accents, spacing and sentence punctuation; any other sign
+    counts (`T` and `T'`, `n-1` and `n+1` are two labels).
   - **A yes/no question**: `answer: 'int(iqr_b > iqr_a)'` (1 for yes, 0 for no); a choice
     among classes: the class number. A question asking for no value is not `numeric`.
   - **A proportion**: say in the prompt which form is expected ("as a proportion,
@@ -493,9 +496,9 @@ bar heights, `[p.get_height() for p in plt.gca().patches]`; an axis label,
     2 % of the key: a percentage (12.5) for a `fraction` key, a fraction (0.125) for a
     `percent` key, both for `either`. Without `answer_unit`, only a key in [0, 1] of a
     question whose last sentence asks for a rate, a proportion or a percentage is read
-    so. verify warns when a prompt speaks of a percentage, the key is in [0, 1] and
-    `answer_unit` is not set; when the « % » is in the data (« au niveau 95 % ») and the
-    key is a probability or another number that is no percentage, set `answer_unit:
+    so (a number followed by « % », as in « au niveau 95 % », is a datum, not what is
+    asked). verify warns by the same rule: such a question, a key in [0, 1] and no
+    `answer_unit`. When the warning is wrong (the key is no proportion), set `answer_unit:
     fraction` to say so: the warning goes.
 
 #### 5f. Style
@@ -535,10 +538,12 @@ other's target, an `expect` using what a Code item defines, an `expr` not callin
 code, missing exam-data or hand-made checks, `values` and `data_checks` misused, missing
 traps, markings, hints, and answers of numeric Questions, out-of-scope patterns. Its
 warnings (`warning:` lines) name what it can only suspect: an integer typed by hand
-(5c), a Code function named like one of another exam of the history, and, with
+(5c), a `keep_with_next` on an exercise's last block, a Code function named like one of
+another exam of the history, and, with
 `--course`, a prompt, intro or text item mostly made of a past paper's wording (runs of
 six words), a Code function named like one a past paper asks for, and a library
-function the course's docs never name (5f). Fix everything it prints, warnings
+function the course's docs never name, in a Code item's reference code, solution, hint
+or marking (5f). Fix everything it prints, warnings
 included, until it says `selfcheck OK` with no warning. `forge verify` runs the same rules and reports each
 problem as an error starting with `selfcheck:`, so an exam that skips this step cannot
 verify.
@@ -638,8 +643,10 @@ left for review. It writes `sit.json` and prints `sit.log`: a table, then for ea
 also kept as `sit-<k>.json`, `sit-<k>.log` and `sit-<k>.reply.txt` (k = 1, 2...; a sit
 of an older forge, which numbered no run, is kept as `sit-0.*`): a reviewer sees how the
 first sit's mismatches were resolved. It takes a few minutes: give
-the Bash call its longest timeout (600000 ms). It refuses a stale verify, as render does.
-On `no JSON object of answers`, the reply is in `sit.reply.txt`: sit once more.
+the Bash call its longest timeout (600000 ms). It refuses a stale verify, as render does,
+and checks every input before it writes anything: a refused sit leaves the folder as it
+was. On `no JSON object of answers in the solver's reply`, the reply is kept as
+`sit-<k>.reply.txt` and the last sit stays the last one: sit once more.
 `--reply FILE` scores a saved reply again without calling claude; such a sit does not
 count as sat in the history. An exam written before marking schemes and hints (no item has `marking`,
 `hint` or `answer`) verifies with one warning but cannot be sat: give every item all
@@ -662,12 +669,15 @@ what remains in `sit.notes` and go on.
 **The sit stays valid through edits the solver could not see.** `sit.json` records a
 fingerprint of what the solver read (the paper as text, layout commands stripped, its
 figures, the reference card) and of what it was scored on (the answer keys' values, the
-checks, a Code item's function signatures). An edit to a solution, a marking, a hint, a
-`ref`, a `trap`, a `data_checks`, the body of a Code item's reference code, an `answer`
-rewritten with the same value, or the layout (`\newpage`, `\vspace`, `keep_with_next`,
-`space`, `width`, a macro of your own whose arguments are lengths) keeps it; a changed
-number, wording, key value or check does not, and needs a new sit. A `sit.json` from
-before fingerprints is kept as long as the verified exam is unchanged. When the paper changed after the sit (a reworded
+checks, and for a Code item its function signatures and every name its reference code
+binds at the top level, which the checks read). An edit to a solution, a marking, a
+hint, a `ref`, a `trap`, a `data_checks`, the inside of a Code item's functions, an
+`answer` rewritten with the same value, or the layout (`\newpage`, `\vspace`,
+`keep_with_next`, `space`, `width`, a macro of your own whose arguments are lengths)
+keeps it; a changed number, wording, key value, check, signature or top-level name does
+not, and needs a new sit. Whatever forge wrote it, a sit stays valid while the sources
+verify hashes (the exam's and the course's) are the ones it was sat on; when they
+changed, its fingerprint decides, if this forge's scheme wrote it. When the paper changed after the sit (a reworded
 prompt, a given added), verify, render and read the changed pages again; after an edit
 to the correction only, verify and render. Otherwise nothing is re-rendered.
 

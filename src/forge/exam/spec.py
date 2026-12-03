@@ -41,11 +41,25 @@ class NamedAnswer(_Strict):
     expr: str
 
 
+# Typographic forms of a prime and a minus, read as ' and -.
+_SAME_SIGN = str.maketrans({"\u2019": "'", "\u2032": "'", "\u2212": "-", "\u2010": "-", "\u2011": "-",
+                            "\u2013": "-"})
+_SENTENCE_MARKS = frozenset(".,;:!?()\"'«»“”„‘`")
+
+
 def same_label(label: str) -> str:
-    """A label as compared: case, accents, punctuation and spacing ignored (the solver may
-    vary them: « ecart-type corrige » is « Écart type corrigé »)."""
+    """A label as compared: case, accents, spacing and sentence punctuation (``. , ; : ! ? ( )``
+    and quotes) ignored, as the solver may vary them (« ecart-type corrige. » is « Écart-type
+    corrigé »). Every other sign counts: ``T`` and ``T'`` (a quote right after a letter is a
+    prime), ``n-1`` and ``n+1``, ``x`` and ``-x``, ``s_1`` and ``s1`` are different labels."""
     text = "".join(c for c in unicodedata.normalize("NFKD", label) if not unicodedata.combining(c))
-    return "".join(c for c in text.casefold() if c.isalnum())
+    text = text.translate(_SAME_SIGN).casefold()
+    kept = []
+    for i, c in enumerate(text):
+        prime = c == "'" and i > 0 and (text[i - 1].isalpha() or text[i - 1] == "'")
+        if prime or not (c.isspace() or c in _SENTENCE_MARKS):
+            kept.append(c)
+    return "".join(kept)
 
 
 class Question(_Strict):
@@ -83,11 +97,17 @@ class Question(_Strict):
             raise ValueError("give answer or answers, not both (answers: one per value asked)")
         if len(self.answers) == 1:
             raise ValueError("answers lists the values of a question asking for several; one value: use answer")
-        labels = [same_label(a.label) for a in self.answers]
-        if any(not label for label in labels):
-            raise ValueError("every answers entry needs a label: the value's name, as the prompt words it")
-        if len(set(labels)) != len(labels):
-            raise ValueError("answers labels must differ (case, accents, punctuation and spacing aside)")
+        seen: dict[str, str] = {}
+        for a in self.answers:
+            label = same_label(a.label)
+            if not label:
+                raise ValueError("every answers entry needs a label: the value's name, as the prompt words it")
+            if label in seen:
+                raise ValueError(
+                    f"answers labels must differ (case, accents, spacing and sentence punctuation aside): "
+                    f"`{seen[label]}` and `{a.label}` are one label"
+                )
+            seen[label] = a.label
         return self
 
     def keys(self) -> list[tuple[str | None, str]]:

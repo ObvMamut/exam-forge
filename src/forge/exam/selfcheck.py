@@ -190,6 +190,21 @@ def integer_warnings(spec: ExamSpec) -> list[str]:
     return warnings
 
 
+def kept_with_nothing_warnings(spec: ExamSpec) -> list[str]:
+    """An exercise whose last block is a text or a figure with ``keep_with_next``: a chain
+    never crosses into the next exercise, so render drops the flag there."""
+    warnings = []
+    for i, ex in enumerate(spec.exercises, start=1):
+        last = ex.body[-1] if ex.body else None
+        if not isinstance(last, Text | Figure) or not last.keep_with_next:
+            continue
+        where = (f"Exercise {i} text (body item {len(ex.body)})" if isinstance(last, Text)
+                 else f"Exercise {i} figure {last.path}")
+        warnings.append(f"{where}: keep_with_next on the exercise's last item keeps it with nothing (the next "
+                        "exercise is never held to it): remove the flag, or move the item before the one it goes with")
+    return warnings
+
+
 def _v_key(node: ast.AST) -> str | None:
     """``x`` for ``v.x`` or ``v["x"]``, else None."""
     if isinstance(node, ast.Attribute) and _is_v(node.value):
@@ -541,41 +556,35 @@ def code_functions(spec: ExamSpec) -> set[str]:
     return names
 
 
-_PERCENT = re.compile(r"%|\b(?:pourcentages?|pour\s+cent|percent|percentages?)\b")
 _PROPORTION = re.compile(r"%|\b(?:pourcentages?|pour\s+cent|taux|proportions?|percent|percentages?|rates?)\b")
-
-
-def mentions_percent(text: str | None) -> bool:
-    """Whether ``text`` (templates aside) speaks of a percentage: « % », « pourcentage »,
-    « pour cent », "percent" or "percentage", as words ("percentile" is not one)."""
-    return bool(_PERCENT.search(_SKIPPED.sub(" ", text or "").casefold()))
-
-
 _GIVEN_PERCENT = re.compile(r"\d[\d.,]*\s*(?:\\,|~|\\ )?\s*\\?%")  # 95 %, 12,5\,\%: a datum
 
 
 def asks_for_proportion(text: str | None) -> bool:
     """Whether the last sentence of ``text`` (templates aside) asks for a rate, a proportion
-    or a percentage (« en % », « taux », « proportion », « pourcentage »...); a number
-    followed by « % » is a datum, not what is asked."""
+    or a percentage (« en % », « taux », « proportion », « pourcentage »..., as words:
+    "percentile" is not one); a number followed by « % » is a datum, not what is asked.
+    The sit reads a key in [0, 1] in both forms then, and verify warns without ``answer_unit``."""
     plain = _SKIPPED.sub(" ", text or "").casefold().strip()
     sentences = [s for s in re.split(r"(?<=[.!?])\s+", plain) if s.strip()]
     return bool(sentences) and bool(_PROPORTION.search(_GIVEN_PERCENT.sub(" ", sentences[-1])))
 
 
 def percent_warnings(spec: ExamSpec, keys: dict[str, dict[str | None, float | None]]) -> list[str]:
-    """Questions whose prompt speaks of a percentage, with a key in [0, 1] and no ``answer_unit``.
+    """Questions whose prompt asks for a proportion (``asks_for_proportion``, the rule the sit
+    scores by), with a key in [0, 1] and no ``answer_unit``.
 
     ``keys`` are the verified values of the answer keys (``verify.evaluate_answers``): only
     ``forge verify`` knows them, so it is the one that reports this.
     """
     warnings = []
     for n, it in item_numbers(spec):
-        if not isinstance(it, Question) or "answer_unit" in it.model_fields_set or not mentions_percent(it.prompt):
+        if not isinstance(it, Question) or "answer_unit" in it.model_fields_set or not asks_for_proportion(it.prompt):
             continue
         if any(value is not None and 0 <= value <= 1 for value in keys.get(n, {}).values()):
             warnings.append(
-                f"Question {n}: its prompt speaks of a percentage and its answer is in [0, 1]: say in the "
+                f"Question {n}: its prompt asks for a rate, a proportion or a percentage and its answer is in "
+                "[0, 1]: say in the "
                 "prompt which form is expected (0.125 or 12.5 %) and set answer_unit (fraction, percent "
                 "or either)"
             )
@@ -761,7 +770,8 @@ def selfcheck(exam_dir: Path, course_dir: Path | None = None) -> list[str]:
 
 def selfcheck_warnings(exam_dir: Path, course_dir: Path | None = None) -> list[str]:
     """What selfcheck lists for confirmation without failing: typed integers
-    (``integer_warnings``), Code function names of other exams of the history next to
+    (``integer_warnings``), a ``keep_with_next`` that keeps with nothing
+    (``kept_with_nothing_warnings``), Code function names of other exams of the history next to
     ``exam_dir``, and with ``course_dir`` what ``forge.exam.material`` finds against the
     course's docs (reused wording, past function names, untaught library functions)."""
     import yaml
@@ -773,7 +783,7 @@ def selfcheck_warnings(exam_dir: Path, course_dir: Path | None = None) -> list[s
         spec = load_spec(exam_dir / "spec.yaml")
     except (OSError, ValueError, yaml.YAMLError):
         return []  # selfcheck reports it
-    warnings = integer_warnings(spec)
+    warnings = integer_warnings(spec) + kept_with_nothing_warnings(spec)
     try:
         warnings += history_function_warnings(spec, exam_dir, exam_dir.resolve().parent / "history.json")
     except (OSError, ValueError) as exc:  # a broken history: say so, the rest still runs

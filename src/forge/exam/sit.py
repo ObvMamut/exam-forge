@@ -22,13 +22,16 @@ anything else is left for review.
 
 Each run is kept: ``sit-<k>.reply.txt``, ``sit-<k>.json``, ``sit-<k>.log``; ``sit.json``,
 ``sit.log`` and ``sit.reply.txt`` are the last run's. A sit from before runs were
-numbered (a ``sit.json`` without ``run``) is kept as ``sit-0.*``. ``sit.json`` records
-who answered (``claude``, or ``reply`` for a file given with ``--reply``) and, for a ``claude`` run,
-its ``fingerprint``: the files the solver read plus the answer keys and checks it was
-scored on. ``forge history add`` counts the exam as sat when the
-verified exam still has that fingerprint, so an edit the solver could not see (a
-solution, a marking line, a hint, a ref, a trap, a page break) keeps the sit. An exam
-that ``selfcheck.predates_marking`` cannot be sat.
+numbered (a ``sit.json`` without ``run``) is kept as ``sit-0.*``. Every input is checked
+before any file is written (the reply, the verified exam, the course): a refused sit
+changes nothing, and the last sit's files are replaced only once the new run is written.
+``sit.json`` records who answered (``claude``, or ``reply`` for a file given with
+``--reply``), the verify ``hashes`` and, for a ``claude`` run, its ``fingerprint`` (of
+scheme ``FINGERPRINT_VERSION``): the files the solver read plus the answer keys and
+checks it was scored on. ``forge history add`` counts the exam as sat when the verified
+exam still has those hashes (nothing changed at all) or that fingerprint (only edits the
+solver could not see: a solution, a marking line, a hint, a ref, a trap, a page break).
+An exam that ``selfcheck.predates_marking`` cannot be sat.
 """
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ import ast
 import hashlib
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -59,6 +63,9 @@ Source = Literal["claude", "reply"]  # who answered: the solver, or a file given
 SIT_JSON = "sit.json"
 SIT_LOG = "sit.log"
 REPLY_NAME = "sit.reply.txt"  # the solver's raw reply, for reading and re-scoring
+# What ``fingerprint`` hashes; a record of another scheme (none: the first one) is
+# judged by its verify hashes alone.
+FINGERPRINT_VERSION = 2
 REL, ABS = 0.02, 0.006  # a value matches the answer within either
 SIT_TIMEOUT = 540.0  # seconds: under the 10 minutes a Claude Code Bash call may last
 SOLVER_TOOLS = ("Read", "Glob")
@@ -582,6 +589,18 @@ def sit_log(
     return "\n".join(lines) + "\n"
 
 
+def _replace(path: Path, text: str) -> None:
+    """Write ``text`` to ``path`` through a temporary file renamed over it."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
 def write_results(
     exam_dir: Path,
     spec: ExamSpec,
@@ -591,26 +610,35 @@ def write_results(
     source: Source,
     run: int = 1,
     print_: str | None = None,
+    reply: str = "",
 ) -> str:
-    """Write ``sit.json`` and ``sit.log``, and their copies ``sit-<run>.json`` and ``sit-<run>.log``; the log.
+    """Write the run (``sit-<run>.reply.txt``, ``sit-<run>.json``, ``sit-<run>.log``), then
+    keep an unnumbered last sit as run 0, then replace ``sit.reply.txt``, ``sit.json`` and
+    ``sit.log`` with the run's; the log.
 
     ``source`` says who answered: ``claude`` (the solver) or ``reply`` (a file given with
     ``--reply``); ``print_`` is the ``fingerprint`` of a ``claude`` run. Only a ``claude``
-    sit with the verified exam's fingerprint counts as sat in the history.
+    sit counts as sat in the history (``sit_matches``).
     """
+    exam_dir = Path(exam_dir)
     data = {
         "source": source,
         "run": run,
         "fingerprint": print_,
+        "fingerprint_version": FINGERPRINT_VERSION,
         "hashes": hashes,
         "counts": {k: sum(1 for s in scores if s.status == k) for k in ("match", "mismatch", "review")},
         "items": [asdict(s) for s in scores],
     }
     text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
     log = sit_log(exam_dir, spec, values, hashes, scores, run)
-    for json_name, log_name in ((SIT_JSON, SIT_LOG), (f"sit-{run}.json", f"sit-{run}.log")):
-        (exam_dir / json_name).write_text(text, encoding="utf-8")
-        (exam_dir / log_name).write_text(log, encoding="utf-8")
+    files = ((REPLY_NAME, f"sit-{run}.reply.txt", reply), (SIT_JSON, f"sit-{run}.json", text),
+             (SIT_LOG, f"sit-{run}.log", log))
+    for _, kept, content in files:
+        (exam_dir / kept).write_text(content, encoding="utf-8")
+    keep_unnumbered_run(exam_dir)
+    for live, _, content in files:
+        _replace(exam_dir / live, content)
     return log
 
 
@@ -640,10 +668,12 @@ def next_run(exam_dir: Path) -> int:
 
 
 def sit_matches(exam_dir: Path, course_dir: Path) -> bool:
-    """True when ``exam_dir`` holds the ``sit.json`` of a ``claude`` sit whose fingerprint is
-    the verified exam's now (``verified_build``, then the solver's folder rebuilt); false
-    when it is missing, unreadable, from ``--reply`` or of other content. A sit written
-    before sits had a fingerprint is bound to the verify hashes it was scored against."""
+    """True when ``exam_dir`` holds the ``sit.json`` of a ``claude`` sit of the verified exam:
+    its verify hashes are the exam's now (the exam and the course are byte for byte the
+    ones it sat), or its fingerprint, of the current ``FINGERPRINT_VERSION``, is the exam's
+    now (``verified_build``, then the solver's folder rebuilt). False when it is missing,
+    unreadable, from ``--reply`` or of other content; a record of another fingerprint
+    scheme (or of none) is judged by its hashes alone."""
     from forge.exam.render import check_verified, verified_build
 
     try:
@@ -652,9 +682,9 @@ def sit_matches(exam_dir: Path, course_dir: Path) -> bool:
         return False
     if not (isinstance(data, dict) and data.get("source") == "claude"):
         return False
-    if "fingerprint" not in data:
-        return data.get("hashes") == check_verified(exam_dir, course_dir)["hashes"]
-    if not data["fingerprint"]:
+    if data.get("hashes") == check_verified(exam_dir, course_dir)["hashes"]:
+        return True
+    if data.get("fingerprint_version") != FINGERPRINT_VERSION or not data.get("fingerprint"):
         return False
     _, course, values = verified_build(exam_dir, course_dir)
     spec = load_spec(Path(exam_dir) / "spec.yaml")
@@ -668,28 +698,17 @@ def run_sit(exam_dir: Path, course_dir: Path, reply: Path | None = None) -> int:
     """``forge exam sit``: 0 when the reply was scored, 1 otherwise (the error on stderr)."""
     import yaml
 
-    from forge.exam.render import RenderError, verified_build
+    from forge.exam.render import RenderError, check_verified, verified_build
 
     exam_dir = Path(exam_dir)
     if not exam_dir.is_dir():
         print(f"error: {exam_dir} is not a directory", file=sys.stderr)
         return 1
-    saved = exam_dir / REPLY_NAME
-    unreadable: Exception | None = None
     try:
-        # Read before the last sit's files go: --reply may name one of them (sit.reply.txt,
-        # to score it again).
+        # Every input before any file changes (and before build() runs): a refused sit
+        # leaves the folder as it was.
         given = None if reply is None else Path(reply).read_text(encoding="utf-8")
-    except (OSError, ValueError) as exc:
-        given, unreadable = None, exc
-    keep_unnumbered_run(exam_dir)
-    for name in (SIT_JSON, SIT_LOG, REPLY_NAME):  # a failed sit must not leave an old result behind
-        (exam_dir / name).unlink(missing_ok=True)
-    if unreadable is not None:
-        print(f"error: {unreadable}", file=sys.stderr)
-        return 1
-    try:
-        state, course, values = verified_build(exam_dir, course_dir)
+        check_verified(exam_dir, course_dir)  # verified, unchanged since, with this course
         spec = load_spec(exam_dir / "spec.yaml")
         if predates_marking(spec):
             raise SitError(
@@ -697,22 +716,28 @@ def run_sit(exam_dir: Path, course_dir: Path, reply: Path | None = None) -> int:
                 "a hint or an answer to score against; add them to every item, run forge verify, "
                 "then sit it"
             )
-        if given is None:
-            text, digest = ask_solver(exam_dir, course, spec, values)
-            print_: str | None = fingerprint(digest, spec, values)
-        else:
+        numbers = [n for n, _ in item_numbers(spec)]
+        answers = None if given is None else parse_reply(given, numbers)
+        if given is not None and answers is None:
+            raise SitError(f"no JSON object of answers in {reply}")
+        state, course, values = verified_build(exam_dir, course_dir)
+        if given is not None:
             text, print_ = given, None
+        else:
+            text, digest = ask_solver(exam_dir, course, spec, values)
+            print_ = fingerprint(digest, spec, values)
+            answers = parse_reply(text, numbers)
     except (OSError, ValueError, yaml.YAMLError, BuildError, RenderError, SitError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     run = next_run(exam_dir)
-    for name in (REPLY_NAME, f"sit-{run}.reply.txt"):
-        (exam_dir / name).write_text(text, encoding="utf-8")
-    answers = parse_reply(text, [n for n, _ in item_numbers(spec)])
-    if answers is None:
-        print(f"error: no JSON object of answers in the solver's reply (saved in {saved})", file=sys.stderr)
+    if answers is None:  # the solver's reply is kept; the last sit stays the last one
+        kept = exam_dir / f"sit-{run}.reply.txt"
+        kept.write_text(text, encoding="utf-8")
+        print(f"error: no JSON object of answers in the solver's reply (saved in {kept})", file=sys.stderr)
         return 1
     source: Source = "claude" if given is None else "reply"
-    log = write_results(exam_dir, spec, values, state["hashes"], score(spec, values, answers), source, run, print_)
+    scores = score(spec, values, answers)
+    log = write_results(exam_dir, spec, values, state["hashes"], scores, source, run, print_, text)
     print(log, end="")
     return 0

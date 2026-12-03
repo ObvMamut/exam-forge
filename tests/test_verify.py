@@ -1149,27 +1149,41 @@ def test_a_named_answer_that_fails_names_its_label(exam, course):
     assert report.errors == ["Question 1.1: answer écart-type corrigé `nope` raised NameError: name 'nope' is not defined"]
 
 
-def percent_prompt(spec, unit=None, answer="ecart_type / 10"):
+SHARE = r" Donner aussi la part des trajets de plus de 20 minutes, en \%."
+
+
+def percent_prompt(spec, unit=None, answer="ecart_type / 10", says=SHARE):
     q = body(spec, 0, 1)
-    q["prompt"] += r" Donner aussi la part des trajets de plus de 20 minutes, en \%."
+    q["prompt"] += says
     q["answer"] = answer
     if unit:
         q["answer_unit"] = unit
 
 
 @pytest.mark.parametrize(
-    ("unit", "answer", "warned"),
-    [(None, "ecart_type / 10", True), ("fraction", "ecart_type / 10", False), (None, "ecart_type", False)],
-    ids=["key-in-0-1", "explicit-unit", "key-above-1"],
+    ("unit", "answer", "says", "warned"),
+    [
+        (None, "ecart_type / 10", SHARE, True),
+        ("fraction", "ecart_type / 10", SHARE, False),
+        (None, "ecart_type", SHARE, False),
+        (None, "ecart_type / 10", r" Au niveau 95\,\%, donner la probabilité qu'un trajet dure plus de 20 minutes.",
+         False),
+        (None, "ecart_type / 10", " Les retards sont donnés en pourcentage. Donner la probabilité d'un retard.",
+         False),
+    ],
+    ids=["key-in-0-1", "explicit-unit", "key-above-1", "percent-datum", "percent-before-the-question"],
 )
-def test_percentage_prompt_with_a_key_in_0_1_needs_an_answer_unit(exam, course, unit, answer, warned):
-    edit_spec(exam, lambda spec: percent_prompt(spec, unit, answer))
+def test_percentage_prompt_with_a_key_in_0_1_needs_an_answer_unit(exam, course, unit, answer, says, warned):
+    # The warning follows the sit's rule (asks_for_proportion): a « 95 % » given as a datum,
+    # or a percentage spoken of before the question, asks for no proportion.
+    edit_spec(exam, lambda spec: percent_prompt(spec, unit, answer, says))
     report = verify_exam(exam, course)
     assert report.ok, report.errors
     found = [w for w in report.warnings if "answer_unit" in w]
     assert found == ([
-        "selfcheck: Question 1.1: its prompt speaks of a percentage and its answer is in [0, 1]: say in the "
-        "prompt which form is expected (0.125 or 12.5 %) and set answer_unit (fraction, percent or either)"
+        "selfcheck: Question 1.1: its prompt asks for a rate, a proportion or a percentage and its answer is in "
+        "[0, 1]: say in the prompt which form is expected (0.125 or 12.5 %) and set answer_unit (fraction, "
+        "percent or either)"
     ] if warned else [])
 
 
