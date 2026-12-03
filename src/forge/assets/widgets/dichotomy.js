@@ -137,33 +137,45 @@
     for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step) out.push(+v.toPrecision(12));
     return out;
   }
-  const fmt = v => (Number.isFinite(v) ? String(+v.toPrecision(5)) : "-");
+  const fmtNum = v => (Number.isFinite(v) ? String(+v.toPrecision(5)) : "-");
 
+  // Every word and symbol the widget prints; `labels` renames any of them ({name}: a value,
+  // or another label).
   const STRINGS = {
     en: {
       aria: "Bisection method", step: "Step", play: "Play", pause: "Pause", reset: "Reset", width: "width",
-      endpoint: "endpoint is a root", rootFound: "f(m) = 0: root found", rootIn: ": root in ", approx: "m ≈ root",
+      a: "a", b: "b", m: "m", f: "f", n: "n",
+      endpoint: "endpoint is a root", rootFound: "{f}({m}) = 0: root found",
+      rootIn: "{f}({a})·{f}({m}) {cmp} 0: root in {range}", approx: "{m} ≈ root",
     },
     fr: {
       aria: "Méthode de dichotomie", step: "Pas suivant", play: "Lecture", pause: "Pause", reset: "Réinitialiser", width: "largeur",
-      endpoint: "une borne est une racine", rootFound: "f(m) = 0 : racine trouvée", rootIn: " : racine dans ", approx: "m ≈ racine",
+      a: "a", b: "b", m: "m", f: "f", n: "n",
+      endpoint: "une borne est une racine", rootFound: "{f}({m}) = 0\u202f: racine trouvée",
+      rootIn: "{f}({a})·{f}({m}) {cmp} 0\u202f: racine dans {range}", approx: "{m} ≈ racine",
     },
   };
-  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const strings = (lang) => ForgeWidgets.words(STRINGS, lang);
+  const LABEL_KEYS = Object.keys(STRINGS.en);
+  const fill = ForgeWidgets.fill;
 
   // ---------- widget ----------
   function mount(el, params, ctl) {
     ctl = ctl || {};
-    const T = strings(params.lang);
-    const L = Object.assign({ step: T.step, play: T.play, pause: T.pause, reset: T.reset, width: T.width }, params.labels || {});
+    const L = Object.assign({}, strings(params.lang), params.labels || {});
+    const say = (key, vars) => fill(L[key], Object.assign({}, L, vars || {}));
+    const dec = ForgeWidgets.decimal(params.decimal);
+    const fmt = v => dec(fmtNum(v));
+    const span = (lo, hi) => `[${ForgeWidgets.join([lo, hi], params.decimal)}]`; // [1,5 ; 2] but [a, b]
     const f = compileExpr(params.f, ["x"]);
     const n = params.steps;
     const trace = bisectRun(f, params.a, params.b, n);
 
     const wrap = html("div", "font:inherit;color:" + C.fg, el);
+    const tw = (t, px) => ForgeWidgets.textWidth(t, px, wrap);
     const rows = n + 1, rowH = Math.min(14, 120 / rows);
-    const W = 640, ml = 40, mr = 14, mt = 10, plotH = 240, stripTop = mt + plotH + 34, H = stripTop + rows * rowH + 10;
-    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": T.aria }, wrap);
+    const W = 640, mt = 10, plotH = 240, stripTop = mt + plotH + 34, H = stripTop + rows * rowH + 10;
+    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": L.aria }, wrap);
     root.setAttribute("style", "width:100%;height:auto;max-height:60vh;display:block");
 
     const w0 = params.b - params.a, xa = params.a - 0.15 * w0, xb = params.b + 0.15 * w0;
@@ -171,14 +183,19 @@
     for (let i = 0; i <= 200; i++) { const y = f(xa + (xb - xa) * i / 200); if (Number.isFinite(y)) ys.push(y); }
     let ya = Math.min(...ys), yb = Math.max(...ys);
     const yp = (yb - ya) * 0.08 || 1; ya -= yp; yb += yp;
+    const xt = niceTicks(xa, xb, 6), yt = niceTicks(ya, yb, 5);
+    const stripLabel = span(L.a, L.b);
+    // margins from the labels: the y ticks and the strip's name on the left, half the outer x ticks
+    const ml = Math.max(30, ...yt.map(t => tw(fmt(t), 11) + 10), tw(stripLabel, 11) + 10, tw(fmt(xt[0]), 11) / 2 + 4);
+    const mr = Math.max(14, tw(fmt(xt[xt.length - 1]), 11) / 2 + 4);
     const sx = v => ml + (v - xa) / (xb - xa) * (W - ml - mr);
     const sy = v => mt + (yb - v) / (yb - ya) * plotH;
 
-    for (const t of niceTicks(xa, xb, 6)) {
+    for (const t of xt) {
       svg("line", { x1: sx(t), x2: sx(t), y1: mt, y2: mt + plotH, stroke: C.grid, "stroke-width": 1 }, root);
       svg("text", { x: sx(t), y: mt + plotH + 14, "text-anchor": "middle", fill: C.muted, "font-size": 11 }, root, fmt(t));
     }
-    for (const t of niceTicks(ya, yb, 5)) {
+    for (const t of yt) {
       svg("line", { x1: ml, x2: W - mr, y1: sy(t), y2: sy(t), stroke: C.grid, "stroke-width": 1 }, root);
       svg("text", { x: ml - 6, y: sy(t) + 4, "text-anchor": "end", fill: C.muted, "font-size": 11 }, root, fmt(t));
     }
@@ -193,7 +210,7 @@
 
     // current bracket, midpoint, and the history strip
     const live = svg("g", {}, root);
-    svg("text", { x: ml - 6, y: stripTop - 8, "text-anchor": "end", fill: C.muted, "font-size": 11 }, root, "[a, b]");
+    svg("text", { x: ml - 6, y: stripTop - 8, "text-anchor": "end", fill: C.muted, "font-size": 11 }, root, stripLabel);
     const strip = svg("g", {}, root);
 
     // state
@@ -210,8 +227,8 @@
       // midpoint: ring in the surface colour so it stays legible over the curve
       svg("line", { x1: sx(cur.m), x2: sx(cur.m), y1: base, y2: sy(fm), stroke: C.fg, "stroke-width": 1, "stroke-dasharray": "3 3" }, live);
       const dot = svg("circle", { cx: sx(cur.m), cy: sy(fm), r: 5, fill: C.fg, stroke: C.bg, "stroke-width": 2 }, live);
-      svg("title", {}, dot, `m = ${fmt(cur.m)}, f(m) = ${fmt(fm)}`);
-      svg("text", { x: sx(cur.m), y: sy(fm) + (fm >= 0 ? -10 : 18), "text-anchor": "middle", fill: C.fg, "font-size": 12 }, live, "m");
+      svg("title", {}, dot, `${L.m} = ${fmt(cur.m)}, ${L.f}(${L.m}) = ${fmt(fm)}`);
+      svg("text", { x: sx(cur.m), y: sy(fm) + (fm >= 0 ? -10 : 18), "text-anchor": "middle", fill: C.fg, "font-size": 12 }, live, L.m);
       // strip: one bar per halving, the current one highlighted
       for (let i = 0; i <= k; i++) {
         const t = trace[i];
@@ -223,10 +240,12 @@
       let why = "";
       if (k < n) {
         const left = f(cur.a) * fm < 0;
-        why = f(cur.a) === 0 || f(cur.b) === 0 ? T.endpoint : fm === 0 ? T.rootFound : `f(a)·f(m) ${left ? "< 0" : "> 0"}${T.rootIn}${left ? "[a, m]" : "[m, b]"}`;
-      } else why = T.approx;
-      readout.textContent = [`n = ${k}`, `[${fmt(cur.a)}, ${fmt(cur.b)}]`, `${L.width} = ${fmt(cur.b - cur.a)}`,
-        `m = ${fmt(cur.m)}`, `f(m) = ${fmt(fm)}`, why].join("  |  ");
+        why = f(cur.a) === 0 || f(cur.b) === 0 ? L.endpoint : fm === 0 ? say("rootFound")
+          : say("rootIn", { cmp: left ? "<" : ">", range: left ? span(L.a, L.m) : span(L.m, L.b) });
+      } else why = say("approx");
+      ForgeWidgets.keepInside(root);
+      readout.textContent = [`${L.n} = ${k}`, span(fmt(cur.a), fmt(cur.b)), `${L.width} = ${fmt(cur.b - cur.a)}`,
+        `${L.m} = ${fmt(cur.m)}`, `${L.f}(${L.m}) = ${fmt(fm)}`, why].join("  |  ");
       playBtn.textContent = playing ? L.pause : L.play;
     }
 
@@ -260,7 +279,7 @@
   function validate(params) {
     const bad = msg => { throw new Error(`${NAME}: ${msg}`); };
     if (!params) bad("params missing");
-    if (params.lang !== undefined && params.lang !== "en" && params.lang !== "fr") bad('lang must be "en" or "fr"');
+    ForgeWidgets.checkWords("dichotomy", params, LABEL_KEYS);
     const f = compileExpr(params.f, ["x"]);
     const { a, b } = params;
     if (!Number.isFinite(a) || !Number.isFinite(b) || !(a < b)) bad("a and b must be numbers with a < b");
@@ -271,9 +290,10 @@
   }
 
   ForgeWidgets.register(NAME, {
-    defaults: { lang: "en", f: "x^3 - x - 2", a: 1, b: 2, steps: 6, labels: null },
+    defaults: { lang: "en", decimal: ".", f: "x^3 - x - 2", a: 1, b: 2, steps: 6, labels: null },
     validate,
     mount,
+    labelKeys: LABEL_KEYS,
     math: { compileExpr, bisectStep, bisectRun, strings },
   });
 })();

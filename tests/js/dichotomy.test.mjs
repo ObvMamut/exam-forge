@@ -4,10 +4,8 @@ import assert from "node:assert/strict";
 // arrays built inside the vm context have another realm's prototypes: compare via JSON
 const plain = v => JSON.parse(JSON.stringify(v));
 const same = (a, b) => assert.deepEqual(plain(a), plain(b));
-import vm from "node:vm";
-import path from "node:path";
-import { readFileSync } from "node:fs";
 import { WIDGETS_DIR, loadWidget, loadMeta } from "./load-widget.mjs";
+import { host as widgetHost, loadWidget as loadFrom } from "../../src/forge/assets/widget_host.mjs";
 
 const w = loadWidget("dichotomy");
 const m = w.math;
@@ -98,12 +96,8 @@ function fakeDocument() {
   return { createElement: node, createElementNS: (ns, tag) => node(tag) };
 }
 function mountedText(lang, extra = {}) {
-  const registry = {};
-  const context = vm.createContext({
-    ForgeWidgets: { register(n, def) { registry[n] = def; } }, Math, console, document: fakeDocument(),
-  });
-  vm.runInContext(readFileSync(path.join(WIDGETS_DIR, "dichotomy.js"), "utf8"), context);
-  const d = registry.dichotomy;
+  const context = widgetHost({ document: fakeDocument() });
+  const d = loadFrom(WIDGETS_DIR, "dichotomy", context);
   const params = { ...d.defaults, lang, ...extra };
   const host = context.document.createElement("div");
   d.mount(host, params, { onStep() {}, onPlay() {}, reducedMotion: false }).destroy();

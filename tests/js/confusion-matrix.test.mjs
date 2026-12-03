@@ -56,8 +56,19 @@ test("UI strings follow lang (fr: taux d'erreur, matrice de confusion)", () => {
   assert.equal(fr.aria, "Matrice de confusion");
   assert.equal(fr.errorRate, "taux d'erreur");
   assert.equal(fr.reset, "Réinitialiser");
-  assert.deepEqual([...fr.labels], ["Positif", "Négatif"]);
+  assert.deepEqual([fr.pos, fr.neg], ["Positif", "Négatif"]);
+  assert.equal(fr.rowTitle, "Classe réelle"); // the rows are the true class, and say so
+  assert.equal(en.rowTitle, "True class");
+  assert.equal(en.colTitle, "Predicted class");
   assert.equal(en.errorRate, "error rate");
   assert.equal(w.math.strings("de"), en);
   assert.throws(() => w.validate({ ...w.defaults, lang: "xx" }), /lang/);
+});
+
+test("labels: the class names as a pair, or any label by key", () => {
+  w.validate({ ...w.defaults, labels: ["Spam", "Ham"] });
+  w.validate({ ...w.defaults, labels: { pos: "Spam", rowTitle: "Truth", TP: "VP" } });
+  assert.throws(() => w.validate({ ...w.defaults, labels: ["Spam"] }), /labels/);
+  assert.throws(() => w.validate({ ...w.defaults, labels: { row: "x" } }), /unknown labels key\(s\) row; valid keys: pos, neg, rowTitle/);
+  assert.throws(() => w.validate({ ...w.defaults, decimal: ";" }), /decimal/);
 });

@@ -94,66 +94,80 @@
     for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step) out.push(+v.toPrecision(12));
     return out;
   }
-  const fmt = v => (Number.isFinite(v) ? String(+v.toPrecision(5)) : "-");
+  const fmtNum = v => (Number.isFinite(v) ? String(+v.toPrecision(5)) : "-");
 
+  // Every word and symbol the widget prints; `labels` renames any of them. {name} is a
+  // value ({pv}, {qv}) or another label (a symbol inside a sentence).
   const STRINGS = {
     en: {
-      aria: "Density, distribution function and quantile", play: "Play", pause: "Pause", dist: "Distribution", p: "p",
+      aria: "Density, distribution function and quantile", play: "Play", pause: "Pause", dist: "Distribution",
       normal: "Normal", exponential: "Exponential", uniform: "Uniform",
-      pdfTitle: "density f(x)", cdfTitle: "distribution function F(x)",
-      readout: (p, q) => `P(X ≤ q) = F(q) = p = ${p}  |  q = F⁻¹(p) = ${q}  (area under f up to q = height of F at q)`,
+      P: "P", X: "X", x: "x", f: "f", F: "F", p: "p", q: "q",
+      pdfTitle: "density {f}({x})", cdfTitle: "distribution function {F}({x})",
+      qMark: "{q} = {qv}", pMark: "{p} = {pv}", dot: "{q} = {qv}, {F}({q}) = {pv}",
+      readout: "{P}({X} ≤ {q}) = {F}({q}) = {p} = {pv}  |  {q} = {F}⁻¹({p}) = {qv}  (area under {f} up to {q} = height of {F} at {q})",
     },
     fr: {
-      aria: "Densité, fonction de répartition et quantile", play: "Lecture", pause: "Pause", dist: "Loi", p: "p",
+      aria: "Densité, fonction de répartition et quantile", play: "Lecture", pause: "Pause", dist: "Loi",
       normal: "Normale", exponential: "Exponentielle", uniform: "Uniforme",
-      pdfTitle: "densité f(x)", cdfTitle: "fonction de répartition F(x)",
-      readout: (p, q) => `P(X ≤ q) = F(q) = p = ${p}  |  q = F⁻¹(p) = ${q}  (aire sous f jusqu'à q = hauteur de F en q)`,
+      P: "P", X: "X", x: "x", f: "f", F: "F", p: "p", q: "q",
+      pdfTitle: "densité {f}({x})", cdfTitle: "fonction de répartition {F}({x})",
+      qMark: "{q} = {qv}", pMark: "{p} = {pv}", dot: "{q} = {qv}, {F}({q}) = {pv}",
+      readout: "{P}({X} ≤ {q}) = {F}({q}) = {p} = {pv}  |  {q} = {F}⁻¹({p}) = {qv}  (aire sous {f} jusqu'à {q} = hauteur de {F} en {q})",
     },
   };
-  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const strings = (lang) => ForgeWidgets.words(STRINGS, lang);
+  const LABEL_KEYS = Object.keys(STRINGS.en);
+  const fill = ForgeWidgets.fill;
 
   // ---------- widget ----------
   function mount(el, params, ctl) {
     ctl = ctl || {};
-    const T = strings(params.lang);
-    const L = Object.assign({ play: T.play, pause: T.pause, dist: T.dist, p: T.p,
-      normal: T.normal, exponential: T.exponential, uniform: T.uniform }, params.labels || {});
+    const L = Object.assign({}, strings(params.lang), params.labels || {});
+    const dec = ForgeWidgets.decimal(params.decimal);
+    const fmt = v => dec(fmtNum(v));
+    const say = (key, vars) => fill(L[key], Object.assign({}, L, vars || {}));
     const P = { mu: params.mu, sigma: params.sigma, lambda: params.lambda, a: params.a, b: params.b };
     let dist = params.dist, p = params.p, timer = null, playing = false;
 
     const wrap = html("div", "font:inherit;color:" + C.fg, el);
-    const W = 640, H = 410, ml = 46, mr = 16, pw = W - ml - mr;
+    const W = 640, H = 410;
     const top = { y0: 28, y1: 172 }, bot = { y0: 236, y1: 382 };
-    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": T.aria }, wrap);
+    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": L.aria }, wrap);
     root.setAttribute("style", "width:100%;height:auto;max-height:60vh;display:block");
     const layer = svg("g", {}, root);
+    const tw = (t, px) => ForgeWidgets.textWidth(t, px, wrap);
 
     function render() {
       layer.textContent = "";
       const [lo, hi] = plotRange(dist, P);
       const q = quantile(dist, P, p);
-      const sx = v => ml + (v - lo) / (hi - lo) * pw;
       const pts = pdfPoints(dist, P, lo, hi, 240);
       const ymax = Math.max(...pts.map(t => t[1])) * 1.15;
+      const xt = niceTicks(lo, hi, 7), yt = niceTicks(0, ymax, 3);
+      // margins from the tick labels: the widest on the left, half the outer ones on each side
+      const ml = Math.max(30, ...yt.concat([0, 0.5, 1]).map(t => tw(fmt(t), 11) + 10), tw(fmt(xt[0]), 11) / 2 + 4);
+      const mr = Math.max(16, tw(fmt(xt[xt.length - 1]), 11) / 2 + 4);
+      const pw = W - ml - mr;
+      const sx = v => ml + (v - lo) / (hi - lo) * pw;
       const syTop = v => top.y1 - v / ymax * (top.y1 - top.y0);
       const syBot = v => bot.y1 - v * (bot.y1 - bot.y0);
 
       // grids and axes
-      const xt = niceTicks(lo, hi, 7);
       for (const panel of [top, bot]) for (const t of xt) {
         svg("line", { x1: sx(t), x2: sx(t), y1: panel.y0, y2: panel.y1, stroke: C.grid, "stroke-width": 1 }, layer);
         svg("text", { x: sx(t), y: panel.y1 + 15, "text-anchor": "middle", fill: C.muted, "font-size": 11 }, layer, fmt(t));
       }
-      for (const t of niceTicks(0, ymax, 3)) {
+      for (const t of yt) {
         svg("line", { x1: ml, x2: W - mr, y1: syTop(t), y2: syTop(t), stroke: C.grid, "stroke-width": 1 }, layer);
         svg("text", { x: ml - 6, y: syTop(t) + 4, "text-anchor": "end", fill: C.muted, "font-size": 11 }, layer, fmt(t));
       }
       for (const t of [0, 0.5, 1]) {
         svg("line", { x1: ml, x2: W - mr, y1: syBot(t), y2: syBot(t), stroke: C.grid, "stroke-width": 1 }, layer);
-        svg("text", { x: ml - 6, y: syBot(t) + 4, "text-anchor": "end", fill: C.muted, "font-size": 11 }, layer, String(t));
+        svg("text", { x: ml - 6, y: syBot(t) + 4, "text-anchor": "end", fill: C.muted, "font-size": 11 }, layer, fmt(t));
       }
-      svg("text", { x: ml, y: top.y0 - 8, fill: C.muted, "font-size": 12 }, layer, T.pdfTitle);
-      svg("text", { x: ml, y: bot.y0 - 8, fill: C.muted, "font-size": 12 }, layer, T.cdfTitle);
+      svg("text", { x: ml, y: top.y0 - 8, fill: C.muted, "font-size": 12 }, layer, say("pdfTitle"));
+      svg("text", { x: ml, y: bot.y0 - 8, fill: C.muted, "font-size": 12 }, layer, say("cdfTitle"));
 
       // pdf: shaded area up to q (= p), then the curve
       const under = pts.filter(t => t[0] < q);
@@ -177,17 +191,20 @@
       }, layer);
 
       // the link: one vertical through both panels at q, and the height p on the cdf
+      const vals = { qv: fmt(q), pv: fmt(p) };
       if (Number.isFinite(q) && q >= lo && q <= hi) {
         svg("line", { x1: sx(q), x2: sx(q), y1: top.y0, y2: bot.y1, stroke: C.fg, "stroke-width": 1, "stroke-dasharray": "4 3" }, layer);
         svg("line", { x1: ml, x2: sx(q), y1: syBot(p), y2: syBot(p), stroke: C.fg, "stroke-width": 1, "stroke-dasharray": "4 3" }, layer);
         const dot = svg("circle", { cx: sx(q), cy: syBot(p), r: 5, fill: C.s[0], stroke: C.bg, "stroke-width": 2 }, layer);
-        svg("title", {}, dot, `q = ${fmt(q)}, F(q) = ${fmt(p)}`);
-        const right = sx(q) < ml + pw * 0.75;
-        svg("text", { x: sx(q) + (right ? 8 : -8), y: top.y0 + 14, "text-anchor": right ? "start" : "end", fill: C.fg, "font-size": 12 }, layer, `q = ${fmt(q)}`);
-        svg("text", { x: ml + 6, y: syBot(p) + (p > 0.85 ? 16 : -6), fill: C.fg, "font-size": 12 }, layer, `p = ${fmt(p)}`);
+        svg("title", {}, dot, say("dot", vals));
+        const qText = say("qMark", vals);
+        const right = sx(q) + 8 + tw(qText, 12) <= W - 2;
+        svg("text", { x: sx(q) + (right ? 8 : -8), y: top.y0 + 14, "text-anchor": right ? "start" : "end", fill: C.fg, "font-size": 12 }, layer, qText);
+        svg("text", { x: ml + 6, y: syBot(p) + (p > 0.85 ? 16 : -6), fill: C.fg, "font-size": 12 }, layer, say("pMark", vals));
       }
-      readout.textContent = T.readout(fmt(p), fmt(q));
-      slider.value = p; pVal.textContent = p.toFixed(3);
+      ForgeWidgets.keepInside(root);
+      readout.textContent = say("readout", vals);
+      slider.value = p; pVal.textContent = dec(p.toFixed(3));
       playBtn.textContent = playing ? L.pause : L.play;
     }
 
@@ -231,7 +248,7 @@
 
   function validate(params) {
     const bad = msg => { throw new Error(`${NAME}: ${msg}`); };
-    if (params && params.lang !== undefined && params.lang !== "en" && params.lang !== "fr") bad('lang must be "en" or "fr"');
+    ForgeWidgets.checkWords("pdf-cdf-quantile", params || {}, LABEL_KEYS);
     if (!params || !DISTS.includes(params.dist)) bad(`dist must be one of ${DISTS.join(", ")}`);
     if (!(Number.isFinite(params.mu))) bad("mu must be a number");
     if (!(Number.isFinite(params.sigma) && params.sigma > 0)) bad("sigma must be a number > 0");
@@ -241,9 +258,10 @@
   }
 
   ForgeWidgets.register(NAME, {
-    defaults: { lang: "en", dist: "normal", mu: 0, sigma: 1, lambda: 1, a: 0, b: 1, p: 0.975, labels: null },
+    defaults: { lang: "en", decimal: ".", dist: "normal", mu: 0, sigma: 1, lambda: 1, a: 0, b: 1, p: 0.975, labels: null },
     validate,
     mount,
+    labelKeys: LABEL_KEYS,
     math: { erf, pdf, cdf, quantile, plotRange, pdfPoints, strings },
   });
 })();

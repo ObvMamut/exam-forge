@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { loadWidget } from "./load-widget.mjs";
 
-const { math, validate, defaults } = loadWidget("contingency-simpson");
+const w = loadWidget("contingency-simpson");
+const { math, validate, defaults } = w;
 // values from the vm context have a foreign Array prototype: compare as plain JSON
 const eq = (a, b) => assert.deepStrictEqual(JSON.parse(JSON.stringify(a)), b);
 const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
@@ -68,4 +69,27 @@ test("validate rejects bad params", () => {
     () => validate({ ...defaults, strata: [{ label: "x", a: { success: 5, total: 3 }, b: { success: 1, total: 2 } }] }),
     /contingency-simpson/,
   );
+});
+
+test("pooled sentence: the winner's rate first, whichever group wins, in every language", () => {
+  const pct = (r) => (r * 100).toFixed(1) + " %";
+  for (const lang of ["en", "fr"]) {
+    const L = { ...w.math.strings(lang), a: "GA", b: "GB" };
+    const bWins = w.math.pooledHead(L, 0.252, 0.402, pct);
+    const aWins = w.math.pooledHead(L, 0.402, 0.252, pct);
+    for (const [line, winner] of [[bWins, "GB"], [aWins, "GA"]]) {
+      assert.ok(line.includes(winner), line);
+      assert.ok(line.indexOf("40.2 %") < line.indexOf("25.2 %"), `${lang}: winner's rate first: ${line}`);
+    }
+    assert.equal(w.math.pooledHead(L, 0.3, 0.3, pct), L.cap2tie);
+  }
+  assert.equal(w.math.pooledHead({ ...w.math.strings("fr"), a: "GA", b: "GB" }, 0.252, 0.402, pct),
+    "Une fois regroupés\u202f: GB fait mieux (40.2 % contre 25.2 %).");
+});
+
+test("labels: { a, b } still names the groups; an unknown key names the valid ones", () => {
+  w.validate({ ...w.defaults, labels: { a: "Old", b: "New" } });
+  w.validate({ ...w.defaults, labels: { pooled: "All", yLabel: "Rate" } });
+  assert.throws(() => w.validate({ ...w.defaults, labels: { c: "x" } }), /unknown labels key\(s\) c; valid keys: a, b, yLabel/);
+  assert.throws(() => w.validate({ ...w.defaults, labels: { a: 3 } }), /labels\.a must be a string/);
 });

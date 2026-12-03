@@ -60,7 +60,7 @@
     if (parent) parent.appendChild(n);
     return n;
   }
-  const fmt = (v) => String(+Number(v).toPrecision(4));
+  const fmtNum = (v) => String(+Number(v).toPrecision(4));
   // Bar with 4px rounded data end (top), square at the baseline.
   function barPath(x, y, w, h, r) {
     r = Math.max(0, Math.min(r, w / 2, h));
@@ -79,42 +79,58 @@
     return () => { dead = true; cancelAnimationFrame(raf); };
   }
 
+  // Every word and symbol the widget prints; `labels` renames any of them ({name}: a value,
+  // or another label).
   const STRINGS = {
     en: {
-      xLabel: "x", yLabel: "Count", density: "Density", bins: "Bins: ", replay: "Replay", table: "Table",
-      head: ["Bin", "Count", "Density"], count: "count", aria: (n) => `Histogram of ${n} values`,
+      xLabel: "x", yLabel: "Count", density: "Density", densityLower: "density", bins: "Bins: ", replay: "Replay", table: "Table",
+      sturges: "Sturges", headBin: "Bin", headCount: "Count", headDensity: "Density", count: "count",
+      aria: "Histogram of {n} values",
     },
     fr: {
-      xLabel: "x", yLabel: "Effectif", density: "Densité", bins: "Classes : ", replay: "Rejouer", table: "Tableau",
-      head: ["Classe", "Effectif", "Densité"], count: "effectif", aria: (n) => `Histogramme de ${n} valeurs`,
+      xLabel: "x", yLabel: "Effectif", density: "Densité", densityLower: "densité", bins: "Classes\u202f: ", replay: "Rejouer", table: "Tableau",
+      sturges: "Sturges", headBin: "Classe", headCount: "Effectif", headDensity: "Densité", count: "effectif",
+      aria: "Histogramme de {n} valeurs",
     },
   };
-  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const strings = (lang) => ForgeWidgets.words(STRINGS, lang);
+  const LABEL_KEYS = Object.keys(STRINGS.en);
+  const fill = ForgeWidgets.fill;
 
   const defaults = {
     lang: "en",
+    decimal: ".",
     data: [2.1, 2.8, 3.0, 3.2, 3.4, 3.5, 3.7, 3.9, 4.0, 4.1, 4.2, 4.4, 4.5, 4.6, 4.8, 5.0, 5.1, 5.3,
       5.5, 5.8, 6.0, 6.3, 6.9, 7.4, 8.8, 4.3, 3.8, 5.2, 4.9, 4.0],
     bins: 6,
   };
 
   function validate(p) {
-    if (p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") throw new Error("histogram: lang must be \"en\" or \"fr\"");
-    if (!Array.isArray(p.data) || p.data.length === 0) throw new Error("histogram: data must be a non-empty array");
-    if (!p.data.every((x) => typeof x === "number" && Number.isFinite(x))) throw new Error("histogram: data must contain only finite numbers");
+    const fail = (m) => { throw new Error(`histogram: ${m}`); };
+    ForgeWidgets.checkWords("histogram", p, LABEL_KEYS);
+    if (!Array.isArray(p.data) || p.data.length === 0) fail("data must be a non-empty array");
+    if (!p.data.every((x) => typeof x === "number" && Number.isFinite(x))) fail("data must contain only finite numbers");
     if (p.bins !== undefined && !(Number.isInteger(p.bins) && p.bins >= 1 && p.bins <= 100)) {
-      throw new Error("histogram: bins must be an integer between 1 and 100");
+      fail("bins must be an integer between 1 and 100");
     }
   }
 
   function mount(el, params, ctl) {
     const p = { ...defaults, ...params };
-    const S = strings(p.lang);
-    const xLabel = p.xLabel !== undefined ? p.xLabel : S.xLabel;
-    const yLabel = p.yLabel !== undefined ? p.yLabel : S.yLabel;
+    // xLabel and yLabel are the older names of labels.xLabel and labels.yLabel
+    const legacy = {};
+    for (const k of ["xLabel", "yLabel"]) if (p[k] !== undefined) legacy[k] = p[k];
+    const S = Object.assign({}, strings(p.lang), legacy, p.labels || {});
+    const say = (key, vars) => fill(S[key], Object.assign({}, S, vars || {}));
+    const dec = ForgeWidgets.decimal(p.decimal);
+    const fmt = (v) => dec(fmtNum(v));
+    const binText = (h, i) => `[${ForgeWidgets.join([fmt(h.edges[i]), fmt(h.edges[i + 1])], p.decimal)}${i === h.counts.length - 1 ? "]" : "["}`;
+    const xLabel = S.xLabel;
+    const yLabel = S.yLabel;
     const data = p.data;
     const W = 640, H = 340, M = { l: 52, r: 16, t: 16, b: 46 };
-    const pw = W - M.l - M.r, ph = H - M.t - M.b;
+    const tw = (t, px) => ForgeWidgets.textWidth(t, px, el);
+    const ph = H - M.t - M.b;
     const maxBins = Math.min(40, Math.max(2, data.length));
     let bins = Math.min(p.bins, maxBins);
     let useDensity = false;
@@ -126,7 +142,7 @@
     const root = html("div", { class: "fw-histogram" }, el);
     const s = svg("svg", {
       viewBox: `0 0 ${W} ${H}`, role: "img",
-      "aria-label": S.aria(data.length),
+      "aria-label": say("aria", { n: data.length }),
       style: "width:100%;max-height:60vh;display:block;font:inherit",
     }, root);
     const readout = html("div", { style: "min-height:1.4em;margin:.25em 0;color:" + C.muted + ";font-size:.9em" }, root);
@@ -135,7 +151,7 @@
     const labTxt = html("span", { text: S.bins }, lab);
     const slider = html("input", { type: "range", min: "1", max: String(maxBins), step: "1", value: String(bins) }, lab);
     const binsOut = html("span", { text: String(bins), style: "display:inline-block;min-width:2ch;margin-left:.4em" }, lab);
-    const sturgesBtn = html("button", { type: "button", text: "Sturges" }, controls);
+    const sturgesBtn = html("button", { type: "button", text: S.sturges }, controls);
     const densLab = html("label", {}, controls);
     const densBox = html("input", { type: "checkbox" }, densLab);
     html("span", { text: " " + S.density }, densLab);
@@ -148,11 +164,11 @@
       tableHost.textContent = "";
       const t = html("table", { style: "border-collapse:collapse" }, tableHost);
       const head = html("tr", {}, t);
-      for (const c of S.head) html("th", { text: c, style: "padding:0 .6em;text-align:right" }, head);
+      for (const c of [S.headBin, S.headCount, S.headDensity]) html("th", { text: c, style: "padding:0 .6em;text-align:right" }, head);
       h.counts.forEach((c, i) => {
         const r = html("tr", {}, t);
         const last = i === h.counts.length - 1;
-        const vals = [`[${fmt(h.edges[i])}, ${fmt(h.edges[i + 1])}${last ? "]" : "["}`, c, fmt(h.density[i])];
+        const vals = [binText(h, i), c, fmt(h.density[i])];
         vals.forEach((v) => html("td", { text: String(v), style: "padding:0 .6em;text-align:right" }, r));
       });
     }
@@ -169,6 +185,10 @@
       const yTicks = niceTicks(0, Math.max(...vals), 5);
       const yMax = yTicks[yTicks.length - 1] || 1;
       const xTicks = niceTicks(h.min, h.max, 6).filter((v) => v >= h.min - 1e-9 && v <= h.max + 1e-9);
+      // margins from the labels: the y ticks then the rotated axis name; half the outer x ticks
+      M.l = Math.max(40, ...yTicks.map((t) => tw(fmt(t), 11) + 8 + 24), xTicks.length ? tw(fmt(xTicks[0]), 11) / 2 + 4 : 0);
+      M.r = Math.max(16, xTicks.length ? tw(fmt(xTicks[xTicks.length - 1]), 11) / 2 + 4 : 0);
+      const pw = W - M.l - M.r;
       const X = (v) => M.l + ((v - h.min) / (h.max - h.min)) * pw;
       const Y = (v) => M.t + ph - (v / yMax) * ph;
       s.textContent = "";
@@ -195,7 +215,7 @@
         const hh = (Y(0) - Y(v)) * eased;
         if (hh <= 0.01) return;
         const g = svg("g", { "data-bin": i }, s);
-        svg("title", { text: `[${fmt(h.edges[i])}, ${fmt(h.edges[i + 1])}${i === n - 1 ? "]" : "["} : ${h.counts[i]}` }, g);
+        svg("title", { text: `${binText(h, i)} : ${h.counts[i]}` }, g);
         svg("path", { d: barPath(x0, Y(0) - hh, x1 - x0, hh, 4),
           style: `fill:${C.s1};opacity:${hover === -1 || hover === i ? 1 : 0.55}` }, g);
         if (i === peak && progress >= 1) {
@@ -205,9 +225,10 @@
         const hit = svg("rect", { x: x0 - 1, y: M.t, width: x1 - x0 + 2, height: ph, style: "fill:transparent" }, g);
         // Hover only restyles the existing bars. Re-rendering here would replace the hit
         // rect under a still pointer, which fires mouseenter again: an endless render loop.
-        hit.addEventListener("mouseenter", () => { hover = i; readout.textContent = `[${fmt(h.edges[i])}, ${fmt(h.edges[i + 1])}${i === n - 1 ? "]" : "["} : ${S.count} ${h.counts[i]}, ${S.density.toLowerCase()} ${fmt(h.density[i])}`; dimOthers(); });
+        hit.addEventListener("mouseenter", () => { hover = i; readout.textContent = `${binText(h, i)} : ${S.count} ${h.counts[i]}, ${S.densityLower} ${fmt(h.density[i])}`; dimOthers(); });
         hit.addEventListener("mouseleave", () => { hover = -1; readout.textContent = ""; dimOthers(); });
       });
+      ForgeWidgets.keepInside(s);
       renderTable(h);
     }
 
@@ -241,6 +262,9 @@
 
   ForgeWidgets.register("histogram", {
     defaults, validate, mount,
+    labelKeys: LABEL_KEYS,
+    // older names of labels keys, still accepted
+    wordParams: ["xLabel", "yLabel"],
     math: { histogram, sturges, niceTicks, strings },
   });
 })();

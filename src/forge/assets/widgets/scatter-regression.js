@@ -85,48 +85,68 @@
   const fmtNum = (v, d, na) => (Number.isFinite(v) ? v.toFixed(d === undefined ? 2 : d).replace("-", "−") : na);
   const tickFmt = (v) => String(+Number(v).toPrecision(4));
 
+  // Every word and symbol the widget prints; `labels` renames any of them ({name}: a value,
+  // or another label). In eq, {a} and {b} are the slope and intercept values.
   const STRINGS = {
     en: {
       points: "Points (draggable)", line: "Least-squares line", squares: "Squared residuals", aria: "Scatter plot and regression line",
-      na: "n/a", undef: "x constant: slope undefined", replay: "Replay the fit", resetPts: "Reset the points",
-      point: (i, x, y) => `Point ${i}: x = ${x}, y = ${y}`,
+      na: "n/a", undef: "{x} constant: slope undefined", replay: "Replay the fit", resetPts: "Reset the points",
+      point: "Point {i}: {x} = {xv}, {y} = {yv}", x: "x", y: "y", xLabel: "{x}", yLabel: "{y}",
+      yhat: "ŷ", slope: "a", intercept: "b", eq: "{yhat} = {a} {x} {sign} {b}", lineTip: "{slope} = {a}, {intercept} = {b}",
+      R2: "R²", SSE: "SSE", SST: "SST", r2: "{R2} = 1 − {SSE}/{SST} = {v}", sse: "{SSE} = {v}", sst: "{SST} = {v}",
     },
     fr: {
       points: "Points (déplaçables)", line: "Droite des moindres carrés", squares: "Carrés des résidus", aria: "Nuage de points et droite de régression",
-      na: "n/d", undef: "x constant : pente indéfinie", replay: "Rejouer l'ajustement", resetPts: "Réinitialiser les points",
-      point: (i, x, y) => `Point ${i} : x = ${x}, y = ${y}`,
+      na: "n/d", undef: "{x} constant\u202f: pente indéfinie", replay: "Rejouer l'ajustement", resetPts: "Réinitialiser les points",
+      point: "Point {i}\u202f: {x} = {xv}, {y} = {yv}", x: "x", y: "y", xLabel: "{x}", yLabel: "{y}",
+      yhat: "ŷ", slope: "a", intercept: "b", eq: "{yhat} = {a} {x} {sign} {b}", lineTip: "{slope} = {a}, {intercept} = {b}",
+      R2: "R²", SSE: "SSE", SST: "SST", r2: "{R2} = 1 − {SSE}/{SST} = {v}", sse: "{SSE} = {v}", sst: "{SST} = {v}",
     },
   };
-  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const strings = (lang) => ForgeWidgets.words(STRINGS, lang);
+  const LABEL_KEYS = Object.keys(STRINGS.en);
+  const fill = ForgeWidgets.fill;
 
   const defaults = {
     lang: "en",
+    decimal: ".",
     points: [[1, 2.1], [2, 3.4], [3, 3.1], [4, 5.2], [5, 4.8], [6, 6.9], [7, 6.4], [8, 8.3]],
-    xLabel: "x",
-    yLabel: "y",
     showResiduals: true,
   };
 
   function validate(p) {
-    if (p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") throw new Error("scatter-regression: lang must be \"en\" or \"fr\"");
-    if (!Array.isArray(p.points) || p.points.length < 2) throw new Error("scatter-regression: points must be an array of at least 2 [x, y] pairs");
+    const fail = (m) => { throw new Error(`scatter-regression: ${m}`); };
+    ForgeWidgets.checkWords("scatter-regression", p, LABEL_KEYS);
+    for (const k of ["xLabel", "yLabel"]) if (p[k] !== undefined && typeof p[k] !== "string") fail(`${k} must be a string`);
+    if (!Array.isArray(p.points) || p.points.length < 2) fail("points must be an array of at least 2 [x, y] pairs");
     for (const q of p.points) {
       if (!Array.isArray(q) || q.length !== 2 || !q.every((v) => typeof v === "number" && Number.isFinite(v))) {
-        throw new Error("scatter-regression: every point must be a [x, y] pair of finite numbers");
+        fail("every point must be a [x, y] pair of finite numbers");
       }
     }
-    if (new Set(p.points.map((q) => q[0])).size < 2) throw new Error("scatter-regression: the x values must not all be equal");
+    if (new Set(p.points.map((q) => q[0])).size < 2) fail("the x values must not all be equal");
   }
 
   function mount(el, params, ctl) {
     const p = { ...defaults, ...params };
-    const T = strings(p.lang);
-    const fmt = (v, d) => fmtNum(v, d, T.na);
+    // xLabel and yLabel are the older names of labels.xLabel and labels.yLabel
+    const legacy = {};
+    for (const k of ["xLabel", "yLabel"]) if (p[k] !== undefined) legacy[k] = p[k];
+    const T = Object.assign({}, strings(p.lang), legacy, p.labels || {});
+    const say = (key, vars) => fill(T[key], Object.assign({}, T, vars || {}));
+    const dec = ForgeWidgets.decimal(p.decimal);
+    const fmt = (v, d) => (Number.isFinite(v) ? dec(fmtNum(v, d, T.na)) : T.na);
+    const tick = (v) => dec(tickFmt(v));
+    const tw = (t, px) => ForgeWidgets.textWidth(t, px, el);
     const initial = p.points.map((q) => [q[0], q[1]]);
     const pts = initial.map((q) => q.slice());
     const [xlo, xhi] = niceDomain(initial.map((q) => q[0]));
     const [ylo, yhi] = niceDomain(initial.map((q) => q[1]));
     const W = 640, H = 380, M = { l: 52, r: 16, t: 14, b: 44 };
+    const xTicks = niceTicks(xlo, xhi, 6), yTicks = niceTicks(ylo, yhi, 5);
+    // margins from the labels: the y ticks then the rotated axis name; half the outer x ticks
+    M.l = Math.max(40, ...yTicks.map((t) => tw(tick(t), 11) + 8 + 24), tw(tick(xTicks[0]), 11) / 2 + 4);
+    M.r = Math.max(16, tw(tick(xTicks[xTicks.length - 1]), 11) / 2 + 4);
     const pw = W - M.l - M.r, ph = H - M.t - M.b;
     const X = (v) => M.l + ((v - xlo) / (xhi - xlo)) * pw;
     const Y = (v) => M.t + ph - ((v - ylo) / (yhi - ylo)) * ph;
@@ -156,20 +176,21 @@
     const resetBtn = html("button", { type: "button", text: T.resetPts }, controls);
 
     // axes
-    niceTicks(ylo, yhi, 5).forEach((t) => {
+    yTicks.forEach((t) => {
       svg("line", { x1: M.l, x2: W - M.r, y1: Y(t), y2: Y(t), style: `stroke:${C.grid};stroke-width:1` }, s);
-      svg("text", { x: M.l - 8, y: Y(t) + 4, "text-anchor": "end", text: tickFmt(t), style: `fill:${C.muted};font-size:11px` }, s);
+      svg("text", { x: M.l - 8, y: Y(t) + 4, "text-anchor": "end", text: tick(t), style: `fill:${C.muted};font-size:11px` }, s);
     });
-    niceTicks(xlo, xhi, 6).forEach((t) => {
+    xTicks.forEach((t) => {
       svg("line", { x1: X(t), x2: X(t), y1: M.t, y2: M.t + ph, style: `stroke:${C.grid};stroke-width:1` }, s);
-      svg("text", { x: X(t), y: M.t + ph + 16, "text-anchor": "middle", text: tickFmt(t), style: `fill:${C.muted};font-size:11px` }, s);
+      svg("text", { x: X(t), y: M.t + ph + 16, "text-anchor": "middle", text: tick(t), style: `fill:${C.muted};font-size:11px` }, s);
     });
-    svg("text", { x: M.l + pw / 2, y: H - 6, "text-anchor": "middle", text: p.xLabel, style: `fill:${C.fg};font-size:12px` }, s);
-    svg("text", { x: 12, y: M.t + ph / 2, "text-anchor": "middle", transform: `rotate(-90 12 ${M.t + ph / 2})`, text: p.yLabel, style: `fill:${C.fg};font-size:12px` }, s);
+    svg("text", { x: M.l + pw / 2, y: H - 6, "text-anchor": "middle", text: say("xLabel"), style: `fill:${C.fg};font-size:12px` }, s);
+    svg("text", { x: 12, y: M.t + ph / 2, "text-anchor": "middle", transform: `rotate(-90 12 ${M.t + ph / 2})`, text: say("yLabel"), style: `fill:${C.fg};font-size:12px` }, s);
 
     // dynamic layers (persistent elements, attributes updated in place)
     const sqG = svg("g", {}, s), segG = svg("g", {}, s);
     const line = svg("line", { style: `stroke:${C.s2};stroke-width:2;stroke-linecap:round` }, s);
+    const lineTip = svg("title", {}, line);
     const ptG = svg("g", {}, s);
     const squares = pts.map(() => svg("rect", { style: `fill:${C.s4};fill-opacity:.18;stroke:${C.s4};stroke-width:1` }, sqG));
     const segs = pts.map(() => svg("line", { style: `stroke:${C.s4};stroke-width:1.5` }, segG));
@@ -184,7 +205,7 @@
         line.style.display = "none";
         squares.forEach((r) => { r.style.display = "none"; });
         segs.forEach((r) => { r.style.display = "none"; });
-        eqOut.textContent = T.undef;
+        eqOut.textContent = say("undef");
         r2Out.textContent = ""; sseOut.textContent = ""; sstOut.textContent = "";
       } else {
         line.style.display = "";
@@ -204,18 +225,20 @@
           sg.style.display = "";
           sg.setAttribute("x1", px); sg.setAttribute("x2", px); sg.setAttribute("y1", Y(y)); sg.setAttribute("y2", Y(yl));
         });
-        eqOut.textContent = `ŷ = ${fmt(a)} x ${b < 0 ? "−" : "+"} ${fmt(Math.abs(b))}`;
+        eqOut.textContent = say("eq", { a: fmt(a), sign: b < 0 ? "−" : "+", b: fmt(Math.abs(b)) });
+        lineTip.textContent = say("lineTip", { a: fmt(a), b: fmt(b) });
+        // R² of the line shown, 1 − SSE/SST: the coefficient of determination once the fit has landed
         const r2 = fit.sst === 0 ? (err < 1e-12 ? 1 : 0) : 1 - err / fit.sst;
-        r2Out.textContent = `R² = ${fmt(r2, 3)}`;
-        sseOut.textContent = `SSE = ${fmt(err)}`;
-        sstOut.textContent = `SST = ${fmt(fit.sst)}`;
+        r2Out.textContent = say("r2", { v: fmt(r2, 3) });
+        sseOut.textContent = say("sse", { v: fmt(err) });
+        sstOut.textContent = say("sst", { v: fmt(fit.sst) });
       }
       dots.forEach((c, i) => {
         c.setAttribute("cx", X(pts[i][0])); c.setAttribute("cy", Y(pts[i][1]));
-        c.setAttribute("aria-label", T.point(i + 1, tickFmt(pts[i][0]), tickFmt(pts[i][1])));
+        c.setAttribute("aria-label", say("point", { i: i + 1, xv: tick(pts[i][0]), yv: tick(pts[i][1]) }));
         c.setAttribute("aria-valuemin", String(ylo)); c.setAttribute("aria-valuemax", String(yhi));
         c.setAttribute("aria-valuenow", String(+pts[i][1].toFixed(4)));
-        c.setAttribute("aria-valuetext", `x ${tickFmt(pts[i][0])}, y ${tickFmt(pts[i][1])}`);
+        c.setAttribute("aria-valuetext", `${T.x} ${tick(pts[i][0])}, ${T.y} ${tick(pts[i][1])}`);
       });
     }
 
@@ -278,6 +301,9 @@
 
   ForgeWidgets.register("scatter-regression", {
     defaults, validate, mount,
+    labelKeys: LABEL_KEYS,
+    // older names of labels keys, still accepted
+    wordParams: ["xLabel", "yLabel"],
     math: { linearFit, sse, niceDomain, niceTicks, strings },
   });
 })();

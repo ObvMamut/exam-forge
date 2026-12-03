@@ -53,6 +53,43 @@ for (const name of names) {
       assert.equal(w.math.strings(undefined), en);
       assert.equal(w.math.strings("constructor"), en);
     });
+    await t.test("French strings: a narrow no-break space before ; : ! ? and », after «", () => {
+      const NNBSP = "\u202f";
+      for (const [k, v] of Object.entries(w.math.strings("fr"))) {
+        if (typeof v !== "string") continue;
+        for (let i = 0; i < v.length; i++) {
+          const ch = v[i], prev = v[i - 1], next = v[i + 1];
+          if (";:!?»".includes(ch)) {
+            const infix = prev !== undefined && !/\s/.test(prev) && next !== undefined && !/\s/.test(next) && ch !== "»";
+            if (infix || "({[".includes(prev)) continue; // a:b, 12:30, (?)
+            assert.equal(prev, NNBSP, `fr.${k}: ${JSON.stringify(v)} needs a narrow no-break space before "${ch}"`);
+          }
+          if (ch === "«") assert.equal(next, NNBSP, `fr.${k}: ${JSON.stringify(v)} needs a narrow no-break space after "«"`);
+        }
+      }
+    });
+    await t.test('decimal: defaults to ".", validate accepts "." and "," and rejects anything else', () => {
+      assert.equal(w.defaults.decimal, ".");
+      assert.ok(!meta.required.includes("decimal"), "decimal must not be required");
+      assert.doesNotThrow(() => w.validate({ ...w.defaults, decimal: "," }));
+      for (const bad of [";", "", "comma", 0]) {
+        assert.throws(() => w.validate({ ...w.defaults, decimal: bad }), /decimal/, `decimal ${JSON.stringify(bad)}`);
+      }
+    });
+    await t.test("labels: every key is a string of the en table; an unknown key names the valid ones", () => {
+      const keys = [...w.labelKeys];
+      assert.ok(keys.length > 0, "labelKeys must list the label keys");
+      const en = w.math.strings("en"), fr = w.math.strings("fr");
+      for (const k of keys) {
+        assert.equal(typeof en[k], "string", `labels.${k} has no en default`);
+        assert.equal(typeof fr[k], "string", `labels.${k} has no fr default`);
+      }
+      const all = Object.fromEntries(keys.map((k) => [k, `<${k}>`]));
+      assert.doesNotThrow(() => w.validate({ ...w.defaults, labels: all }));
+      assert.throws(() => w.validate({ ...w.defaults, labels: { noSuchKey: "x" } }),
+        (err) => /noSuchKey/.test(err.message) && err.message.includes("valid keys: " + keys.join(", ")));
+      assert.throws(() => w.validate({ ...w.defaults, labels: { [keys[0]]: 3 } }), /must be a string/);
+    });
     await t.test("mount is a function", () => {
       assert.equal(typeof w.mount, "function");
     });

@@ -310,6 +310,21 @@ def test_gallery_lecture_json_rebuilds_with_lecture_build(tmp_path):
     assert main(["lecture", "build", str(out)]) == 0
 
 
+def test_a_gallery_from_an_older_forge_says_how_to_rewrite_it(tmp_path):
+    """Before forge wrote the defaults into the gallery, its params were {}."""
+    out = tmp_path / "gallery"
+    assert main(["lecture", "gallery", str(out), "--lang", "fr"]) == 0
+    data = json.loads((out / "lecture.json").read_text(encoding="utf-8"))
+    for step in data["steps"]:
+        if step["type"] == "viz":
+            step["params"] = {}
+    (out / "lecture.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(LectureError, match=r"missing required params: groups \(a gallery from an older forge: run forge lecture gallery again\)"):
+        build_lecture(out)
+    assert main(["lecture", "gallery", str(out), "--lang", "fr"]) == 0
+    assert main(["lecture", "build", str(out)]) == 0
+
+
 def test_gallery_does_not_weaken_normal_required_check(tmp_path):
     main(["lecture", "gallery", str(tmp_path / "gallery")])
     data = minimal()

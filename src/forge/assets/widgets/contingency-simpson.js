@@ -75,41 +75,55 @@
     raf = requestAnimationFrame(frame);
     return () => { dead = true; cancelAnimationFrame(raf); };
   }
-  const pct = (r, d) => (r * 100).toFixed(d === undefined ? 0 : d) + " %";
+  const pctNum = (r, d) => (r * 100).toFixed(d === undefined ? 0 : d) + "\u00a0%"; // never broken from its number
 
   const STEPS = 2;
+  // Every word and symbol the widget prints; `labels` renames any of them ({name}: a value,
+  // or another label). a and b name the two groups.
   const STRINGS = {
     en: {
-      labels: { a: "Treatment A", b: "Treatment B" }, yLabel: "Success rate", defaultStrata: ["Small stones", "Large stones"],
-      colon: ": ", semi: "; ", stratum: "Stratum", stratumLower: "stratum", pooled: "Pooled", tie: "tie",
+      a: "Treatment A", b: "Treatment B", yLabel: "Success rate", defaultStratum1: "Small stones", defaultStratum2: "Large stones",
+      colon: ": ", semi: "; ", stratum: "Stratum {i}", stratumLower: "stratum {i}", pooled: "Pooled", tie: "tie",
       aria: "Success rate by subgroup, then pooled", next: "Next step", reset: "Start over",
       table: "Counts table", ratio: "(successes/total)",
       cap0: "Success rate in each subgroup.",
-      cap1: (w, l) => `Within every subgroup, ${w} does better than ${l}.`,
+      cap1: "Within every subgroup, {winner} does better than {loser}.",
       cap1none: "No single winner within the subgroups.",
-      cap2win: (w, x, y) => `Pooled: ${w} does better (${x} vs ${y}).`,
+      cap2win: "Pooled: {winner} does better ({winnerRate} vs {loserRate}).",
       cap2tie: "Pooled: tie.",
       simpson: "Simpson's paradox!",
       cap2tail: "The pooled rate is a weighted average, weighted by subgroup size.",
     },
     fr: {
-      labels: { a: "Traitement A", b: "Traitement B" }, yLabel: "Taux de succès", defaultStrata: ["Petits calculs", "Gros calculs"],
-      colon: " : ", semi: " ; ", stratum: "Strate", stratumLower: "strate", pooled: "Regroupés", tie: "égalité",
+      a: "Traitement A", b: "Traitement B", yLabel: "Taux de succès", defaultStratum1: "Petits calculs", defaultStratum2: "Gros calculs",
+      colon: "\u202f: ", semi: "\u202f; ", stratum: "Strate {i}", stratumLower: "strate {i}", pooled: "Regroupés", tie: "égalité",
       aria: "Taux de succès par sous-groupe puis regroupés", next: "Étape suivante", reset: "Recommencer",
       table: "Tableau des effectifs", ratio: "(succès/total)",
       cap0: "Taux de succès dans chaque sous-groupe.",
-      cap1: (w, l) => `Dans chaque sous-groupe, ${w} fait mieux que ${l}.`,
+      cap1: "Dans chaque sous-groupe, {winner} fait mieux que {loser}.",
       cap1none: "Pas de gagnant unique dans les sous-groupes.",
-      cap2win: (w, x, y) => `Une fois regroupés : ${w} fait mieux (${x} contre ${y}).`,
-      cap2tie: "Une fois regroupés : égalité.",
-      simpson: "Renversement de Simpson !",
+      cap2win: "Une fois regroupés\u202f: {winner} fait mieux ({winnerRate} contre {loserRate}).",
+      cap2tie: "Une fois regroupés\u202f: égalité.",
+      simpson: "Renversement de Simpson\u202f!",
       cap2tail: "Le taux regroupé est une moyenne pondérée par la taille des sous-groupes.",
     },
   };
-  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const strings = (lang) => ForgeWidgets.words(STRINGS, lang);
+  const LABEL_KEYS = Object.keys(STRINGS.en);
+  const fill = ForgeWidgets.fill;
+
+  // The pooled sentence: the winner's rate first, whichever group wins. L: the labels
+  // (strings(lang) and overrides), fmt: a rate in [0, 1] as printed.
+  function pooledHead(L, rateA, rateB, fmt) {
+    const w = winnerOf(rateA, rateB);
+    if (!w) return L.cap2tie;
+    const [win, lose] = w === "a" ? [rateA, rateB] : [rateB, rateA];
+    return fill(L.cap2win, Object.assign({}, L, { winner: L[w], winnerRate: fmt(win), loserRate: fmt(lose) }));
+  }
 
   const defaults = {
     lang: "en",
+    decimal: ".",
     // Kidney-stone treatment study (Charig et al., 1986): success = stone removed.
     strata: [
       { a: { success: 81, total: 87 }, b: { success: 234, total: 270 } },
@@ -118,31 +132,36 @@
   };
 
   function validate(p) {
-    if (p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") throw new Error("contingency-simpson: lang must be \"en\" or \"fr\"");
-    if (!Array.isArray(p.strata) || p.strata.length < 2) throw new Error("contingency-simpson: strata must be an array of at least 2 strata");
+    const fail = (m) => { throw new Error(`contingency-simpson: ${m}`); };
+    ForgeWidgets.checkWords("contingency-simpson", p, LABEL_KEYS); // labels.a, labels.b name the groups
+    if (!Array.isArray(p.strata) || p.strata.length < 2) fail("strata must be an array of at least 2 strata");
     p.strata.forEach((s, i) => {
       for (const k of ["a", "b"]) {
         const c = s && s[k];
         const ok = c && Number.isFinite(c.success) && Number.isFinite(c.total) && c.total > 0 && c.success >= 0 && c.success <= c.total;
-        if (!ok) throw new Error(`contingency-simpson: strata[${i}].${k} needs 0 <= success <= total and total > 0`);
+        if (!ok) fail(`strata[${i}].${k} needs 0 <= success <= total and total > 0`);
       }
     });
-    if (p.labels !== undefined && !(p.labels && typeof p.labels.a === "string" && typeof p.labels.b === "string")) {
-      throw new Error("contingency-simpson: labels must be { a: string, b: string }");
-    }
   }
 
   function mount(el, params, ctl) {
     const p = { ...defaults, ...params };
-    const S = strings(p.lang);
-    const names = p.labels !== undefined ? p.labels : S.labels;
-    const yLabel = p.yLabel !== undefined ? p.yLabel : S.yLabel;
+    // yLabel is the older name of labels.yLabel
+    const L = Object.assign({}, strings(p.lang), p.yLabel !== undefined ? { yLabel: p.yLabel } : {}, p.labels || {});
+    const say = (key, vars) => fill(L[key], Object.assign({}, L, vars || {}));
+    const dec = ForgeWidgets.decimal(p.decimal);
+    const pct = (r, d) => dec(pctNum(r, d));
+    const names = { a: L.a, b: L.b };
+    const yLabel = L.yLabel;
     // the built-in kidney-stone strata carry translated names; lecture strata use their own label
     const stratumName = (st, i, lower) => (st.label !== undefined ? st.label
-      : p.strata === defaults.strata ? S.defaultStrata[i] : `${lower ? S.stratumLower : S.stratum} ${i + 1}`);
+      : p.strata === defaults.strata ? L["defaultStratum" + (i + 1)] : say(lower ? "stratumLower" : "stratum", { i: i + 1 }));
     const res = analyse(p.strata);
     const N = p.strata.length;
     const W = 640, H = 340, M = { l: 52, r: 12, t: 60, b: 40 };
+    const tw = (t, px, weight) => ForgeWidgets.textWidth(t, px, el, weight);
+    // left margin from the y labels: the widest tick, then the rotated axis name
+    M.l = Math.max(40, tw(pct(1), 11) + 28);
     const ph = H - M.t - M.b;
     const slot = (W - M.l - M.r) / (N + 1);
     const Y = (r) => M.t + ph - r * ph;
@@ -159,12 +178,12 @@
       html("span", { style: `display:inline-block;width:10px;height:10px;border-radius:2px;background:${col};margin-right:.4em` }, it);
       html("span", { text: names[k] }, it);
     });
-    const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": S.aria,
+    const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": L.aria,
       style: "width:100%;max-height:60vh;display:block;font:inherit" }, root);
     const caption = html("div", { style: `min-height:3em;margin:.3em 0;color:${C.fg};font-size:.95em`, "aria-live": "polite" }, root);
     const controls = html("div", { style: "display:flex;gap:.6em;font-size:.9em" }, root);
-    const nextBtn = html("button", { type: "button", text: S.next }, controls);
-    const resetBtn = html("button", { type: "button", text: S.reset }, controls);
+    const nextBtn = html("button", { type: "button", text: L.next }, controls);
+    const resetBtn = html("button", { type: "button", text: L.reset }, controls);
 
     // y axis
     [0, 0.25, 0.5, 0.75, 1].forEach((t) => {
@@ -179,7 +198,9 @@
       const x0 = M.l + slot * i, bw = 24, gap = 40; // wide gap keeps the count labels apart
       const cx = x0 + slot / 2;
       const g = svg("g", {}, s);
-      svg("text", { x: cx, y: M.t - 34, "text-anchor": "middle", text: title, style: `fill:${C.fg};font-size:12px;font-weight:600` }, g);
+      // a title wider than its slot gets a smaller font, down to 9 px
+      const size = Math.max(9, Math.min(12, 12 * (slot - 6) / Math.max(1, tw(title, 12, 600))));
+      svg("text", { x: cx, y: M.t - 34, "text-anchor": "middle", text: title, style: `fill:${C.fg};font-size:${size.toFixed(1)}px;font-weight:600` }, g);
       [["a", C.s1, cx - bw - gap / 2, rates[0]], ["b", C.s2, cx + gap / 2, rates[1]]].forEach(([k, col, bx, r], j) => {
         const path = svg("path", { d: "", style: `fill:${col}` }, g);
         svg("title", { text: `${names[k]} : ${cells[k].success}/${cells[k].total} = ${pct(r, 1)}` }, path);
@@ -188,7 +209,7 @@
         bars.push({ group, path, val, x: bx, w: bw, rate: r });
       });
       const badge = svg("text", { x: cx, y: M.t - 16, "text-anchor": "middle",
-        text: winner ? `\u2713 ${names[winner]}` : S.tie,
+        text: winner ? `\u2713 ${names[winner]}` : L.tie,
         style: `fill:${C.fg};font-size:11px;font-weight:600` }, g); // text ink; the bars carry identity
       badge.style.transition = trans;
       fades.push({ node: badge, from });
@@ -196,7 +217,7 @@
     }
     p.strata.forEach((st, i) => panel(i, stratumName(st, i), st, [res.strata[i].rateA, res.strata[i].rateB], res.strata[i].winner, "strata", 1));
     const sep = svg("line", { x1: M.l + slot * N, x2: M.l + slot * N, y1: M.t - 40, y2: Y(0) + 24, style: `stroke:${C.grid};stroke-width:1` }, s);
-    const pooledG = panel(N, S.pooled, res.pooled, [res.pooled.rateA, res.pooled.rateB], res.pooledWinner, "pooled", 2);
+    const pooledG = panel(N, L.pooled, res.pooled, [res.pooled.rateA, res.pooled.rateB], res.pooledWinner, "pooled", 2);
     pooledG.style.transition = trans;
     fades.push({ node: pooledG, from: 2 });
     sep.style.transition = trans;
@@ -217,32 +238,30 @@
     }
 
     // counts table (the table view)
-    const details = html("details", { open: "", style: "margin-top:.4em;font-size:.9em" }, root);
-    html("summary", { text: S.table }, details);
+    const details = html("details", { style: "margin-top:.4em;font-size:.9em" }, root);
+    html("summary", { text: L.table }, details);
     const tbl = html("table", { style: "border-collapse:collapse" }, details);
     const hr = html("tr", {}, tbl);
-    ["", `${names.a} ${S.ratio}`, `${names.b} ${S.ratio}`].forEach((c) => html("th", { text: c, style: "padding:0 .6em;text-align:right" }, hr));
+    ["", `${names.a} ${L.ratio}`, `${names.b} ${L.ratio}`].forEach((c) => html("th", { text: c, style: "padding:0 .6em;text-align:right" }, hr));
     const cellText = (c) => `${c.success}/${c.total} (${pct(rate(c), 1)})`;
     p.strata.forEach((st, i) => {
       const r = html("tr", {}, tbl);
       [stratumName(st, i), cellText(st.a), cellText(st.b)].forEach((c) => html("td", { text: c, style: "padding:0 .6em;text-align:right" }, r));
     });
     const poolRow = html("tr", { style: "font-weight:600" }, tbl);
-    [S.pooled, cellText(res.pooled.a), cellText(res.pooled.b)].forEach((c) => html("td", { text: c, style: "padding:0 .6em;text-align:right" }, poolRow));
+    [L.pooled, cellText(res.pooled.a), cellText(res.pooled.b)].forEach((c) => html("td", { text: c, style: "padding:0 .6em;text-align:right" }, poolRow));
 
     function captionFor() {
-      if (stage === 0) return S.cap0;
+      if (stage === 0) return L.cap0;
       if (stage === 1) {
         return res.uniformWinner
-          ? S.cap1(names[res.uniformWinner], names[res.uniformWinner === "a" ? "b" : "a"])
-          : S.cap1none;
+          ? say("cap1", { winner: names[res.uniformWinner], loser: names[res.uniformWinner === "a" ? "b" : "a"] })
+          : L.cap1none;
       }
-      const share = (k) => res.weights[k].map((w, i) => `${pct(w)} ${stratumName(p.strata[i], i, true)}`).join(", ");
-      const head = res.pooledWinner
-        ? S.cap2win(names[res.pooledWinner], pct(res.pooled.rateA, 1), pct(res.pooled.rateB, 1))
-        : S.cap2tie;
-      const colon = S.colon, semi = S.semi;
-      return `${head}${res.reversal ? ` ${S.simpson} ` : " "}${S.cap2tail} ${names.a}${colon}${share("a")}${semi}${names.b}${colon}${share("b")}.`;
+      const share = (k) => ForgeWidgets.join(res.weights[k].map((w, i) => `${pct(w)} ${stratumName(p.strata[i], i, true)}`), p.decimal);
+      const head = pooledHead(L, res.pooled.rateA, res.pooled.rateB, (r) => pct(r, 1));
+      const colon = L.colon, semi = L.semi;
+      return `${head}${res.reversal ? ` ${L.simpson} ` : " "}${L.cap2tail} ${names.a}${colon}${share("a")}${semi}${names.b}${colon}${share("b")}.`;
     }
 
     function apply(animate) {
@@ -273,11 +292,15 @@
     apply(false);
     setGrow("strata", 0);
     grow("strata");
+    ForgeWidgets.keepInside(s);
     return { stepsCount: ctl.reducedMotion ? 0 : STEPS, destroy() { stop(); clearTweens(); el.textContent = ""; } };
   }
 
   ForgeWidgets.register("contingency-simpson", {
     defaults, validate, mount,
-    math: { rate, pool, analyse, strings },
+    labelKeys: LABEL_KEYS,
+    // older names of labels keys, still accepted
+    wordParams: ["yLabel"],
+    math: { rate, pool, analyse, pooledHead, strings },
   });
 })();

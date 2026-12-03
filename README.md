@@ -470,6 +470,7 @@ The skills call these commands. You can also run them yourself.
 | `forge run exam [args]` | run the exam skill headless with `claude -p` |
 | `forge lecture build <dir>` | build `index.html` from `lecture.json` |
 | `forge lecture gallery <outdir> [--lang en\|fr]` | a page showing every widget with its defaults (default: English) |
+| `forge lecture check <dir> [--course DIR] [--people FILE] [--shots DIR] [--size WxH]` | the checks of a built lecture, one line each: `widgets` (each viz step's params, an unknown one included), `sources` (no person of the course named), `refs` (every slide reference is a page the course pack keeps), `links` (nothing loaded from the network), `page` (steps through the page in headless Chromium at 1280×900 and 1024×700, or each `--size` given: blocks too wide, widget text crossing its drawing's edge or under 10 px, steps over two screens tall); `--shots` keeps a screenshot of every state, one folder per size |
 | `forge video tts\|render\|assemble\|frames\|build <dir>` | the video pipeline, step by step or all at once |
 | `forge video check <dir>` | which scenes move and which are static slides, with play counts and the total duration |
 | `forge video kit [module\|block]` | the animation kit's blocks: constructors, trackers, methods, docstrings |
@@ -558,14 +559,45 @@ sit.
 Everything else is free and runs on your machine: the checks, XeLaTeX, the lecture
 build, manim, piper and faster-whisper.
 
+## Change notes
+
+**Lecture widgets and player (v2).** Defaults a lecture may notice:
+
+- `confusion-matrix`: the axis titles are "True class" and "Predicted class" ("Actual" and
+  "Predicted" before), in French "Classe réelle" and "Classe prédite" ("Réel" and "Prédit"
+  before). In French the cells are VP, FP, FN and VN, the French convention (TP and TN
+  before); the `labels` keys `TP`, `FP`, `FN` and `TN` rename them.
+- `contingency-simpson`: the pooled sentence gives the winner's rate first.
+- `scatter-regression`: the R² readout shows R² = 1 − SSE/SST.
+- French widget text has a narrow no-break space before ; : ! ? and », after «, and
+  before % in `kmeans-stepper` (24,3 % in French, 24.3% in English as before). A percent
+  sign never leaves its number for the next line.
+- Every widget takes `labels` (its words, by key), `lang` and `decimal`. With
+  `decimal: ","` a number's decimal point is a comma, and a list of numbers is separated
+  by " ; " ([1,5 ; 2]); a list of anything else keeps its comma ([a, b]).
+- `forge lecture check` reports a widget param no widget key matches as an error, with the
+  valid keys.
+- A viz step whose widget and caption do not fit the screen keeps its drawing at 0.75 of
+  its size or more, and its text at 10 px or more. From 1100 px of width it puts the
+  widget's controls beside the drawing. What still does not fit scrolls.
+- Under 1100 px of width (a 1024 px laptop) a step's kind (Definition, Example…) goes
+  above it instead of in a left column, so the step gets the width it has at 1280 px.
+- A step taller than the screen: → (↓, Space, the next button, a swipe) scrolls it first,
+  ← scrolls back up before leaving it, and a fade with ↓ at the bottom edge and « · ↓ »
+  after the step counter show that more is below.
+
 ## Development
 
 ```bash
-uv run pytest                        # the slow video tests are skipped by default
+uv run pytest                        # skips the slow, network and browser tests
 uv run pytest -m slow                # needs manim, dvisvgm, ffmpeg and forge setup-video
 uv run pytest -m network             # checks the reference voices' hashes against their URLs
+uv run pytest -m browser             # whole lectures in headless Chromium (minutes); needs node and Chromium
 node --test tests/js/*.test.mjs      # widget tests
 ```
+
+The default run keeps two quick browser tests: one widget (the histogram's defaults) and
+one page (`forge lecture check` on a short lecture). They skip without node or Chromium.
 
 On Node 25, `node --test tests/js/` fails: pass the files, as above.
 

@@ -81,31 +81,45 @@
     if (parent) parent.appendChild(e);
     return e;
   };
-  const fmt = (x, d = 4) => String(Math.round(x * 10 ** d) / 10 ** d);
+  const fmtNum = (x, d = 4) => String(Math.round(x * 10 ** d) / 10 ** d);
   let uid = 0;
+  const FN_KEY = { "quarter-circle": "fnQuarter", square: "fnSquare", sine: "fnSine", exp: "fnExp" };
 
+  // Every word and symbol the widget prints; `labels` renames any of them ({name}: a value,
+  // or another label).
   const STRINGS = {
     en: {
       aria: "Monte-Carlo darts and running estimate", fnAria: "Function g", estAria: "Estimator",
-      hit: "darts: share under the curve", mean: "mean of g(Uᵢ)", play: "Play", pause: "Pause", reset: "Reset",
-      under: "under the curve", above: "above", nAxis: "n (log scale)", title: "estimate θ̂ and ±1.96·σ̂/√n",
-      running: "θ̂ (running)", throwSome: (n) => `n = ${n}: throw some darts.`,
+      hit: "darts: share under the curve", mean: "mean of {g}({U}ᵢ)", play: "Play", pause: "Pause", reset: "Reset",
+      under: "under the curve", above: "above", nAxis: "{n} (log scale)", title: "estimate {thetaHat} and {band}",
+      running: "{thetaHat} (running)", throwSome: "{n} = {v}: throw some darts.",
       interval: "interval", contains: "contains", misses: "misses",
+      g: "g", u: "u", U: "U", n: "n", theta: "θ", thetaHat: "θ̂", sigmaHat: "σ̂",
+      fnQuarter: "√(1−{u}²)", fnSquare: "{u}²", fnSine: "sin(π{u})", fnExp: "e^(−{u})",
+      gDef: "{g}({u}) = {expr}", integral: "{theta} = ∫₀¹ {g}({u}) d{u}", band: "±{z}·{sigmaHat}/√{n}", thetaIs: "{theta} = {v}",
+      readout: "{n} = {nv} · {thetaHat} = {m} · {sigmaHat} = {s} · {interval} {range} · {verdict} {theta} = {t}",
     },
     fr: {
       aria: "Fléchettes de Monte-Carlo et estimation en cours", fnAria: "Fonction g", estAria: "Estimateur",
-      hit: "fléchettes : proportion sous la courbe", mean: "moyenne des g(Uᵢ)", play: "Lecture", pause: "Pause", reset: "Réinitialiser",
-      under: "sous la courbe", above: "au-dessus", nAxis: "n (échelle log)", title: "estimation θ̂ et ±1.96·σ̂/√n",
-      running: "θ̂ (en cours)", throwSome: (n) => `n = ${n} : lancez des fléchettes.`,
+      hit: "fléchettes\u202f: proportion sous la courbe", mean: "moyenne des {g}({U}ᵢ)", play: "Lecture", pause: "Pause", reset: "Réinitialiser",
+      under: "sous la courbe", above: "au-dessus", nAxis: "{n} (échelle log)", title: "estimation {thetaHat} et {band}",
+      running: "{thetaHat} (en cours)", throwSome: "{n} = {v}\u202f: lancez des fléchettes.",
       interval: "intervalle", contains: "contient", misses: "ne contient pas",
+      g: "g", u: "u", U: "U", n: "n", theta: "θ", thetaHat: "θ̂", sigmaHat: "σ̂",
+      fnQuarter: "√(1−{u}²)", fnSquare: "{u}²", fnSine: "sin(π{u})", fnExp: "e^(−{u})",
+      gDef: "{g}({u}) = {expr}", integral: "{theta} = ∫₀¹ {g}({u}) d{u}", band: "±{z}·{sigmaHat}/√{n}", thetaIs: "{theta} = {v}",
+      readout: "{n} = {nv} · {thetaHat} = {m} · {sigmaHat} = {s} · {interval} {range} · {verdict} {theta} = {t}",
     },
   };
-  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const strings = (lang) => ForgeWidgets.words(STRINGS, lang);
+  const LABEL_KEYS = Object.keys(STRINGS.en);
+  const fill = ForgeWidgets.fill;
 
   ForgeWidgets.register("monte-carlo", {
-    defaults: { lang: "en", fn: "quarter-circle", n: 30, nMax: 2000, seed: 3, estimator: "hit" },
+    defaults: { lang: "en", decimal: ".", fn: "quarter-circle", n: 30, nMax: 2000, seed: 3, estimator: "hit" },
+    labelKeys: LABEL_KEYS,
     validate(p) {
-      if (p && p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") fail('lang must be "en" or "fr"');
+      ForgeWidgets.checkWords("monte-carlo", p || {}, LABEL_KEYS);
       if (!p || !FUNCTIONS[p.fn]) fail("fn must be one of " + Object.keys(FUNCTIONS).join(", "));
       const nMax = p.nMax === undefined ? 2000 : p.nMax;
       if (!Number.isInteger(nMax) || nMax < 10 || nMax > 20000) fail("nMax must be an integer in [10, 20000]");
@@ -114,7 +128,16 @@
       if (p.estimator !== undefined && p.estimator !== "hit" && p.estimator !== "mean") fail('estimator must be "hit" or "mean"');
     },
     mount(el, params, ctl) {
-      const T = strings(params.lang);
+      const T = Object.assign({}, strings(params.lang), params.labels || {});
+      const dec = ForgeWidgets.decimal(params.decimal);
+      const fmt = (x, d) => dec(fmtNum(x, d));
+      // labels filled twice: a label may name another ({band} holds {sigmaHat})
+      const say = (key, vars) => {
+        const all = Object.assign({}, T, { z: dec("1.96") }, vars || {});
+        return fill(fill(T[key], all), all);
+      };
+      const tw = (t, px) => ForgeWidgets.textWidth(t, px, el);
+      const gOf = (name) => say("gDef", { expr: say(FN_KEY[name]) });
       const W = 820, Ht = 420, nMax = params.nMax;
       const SQ = { x: 44, y: 34, s: 330 };
       const R = { x: 470, y: 34, w: 330, h: 300 };
@@ -130,11 +153,11 @@
       const sqG = S("g", {}, svg), dartG = S("g", {}, svg), rG = S("g", {}, svg);
       const ctrls = H("div", { style: "display:flex;flex-wrap:wrap;gap:.5rem 1rem;align-items:center;margin-top:.5rem;font-size:.9em;color:" + C.fg }, root);
       const selFn = H("select", { "aria-label": T.fnAria }, ctrls);
-      for (const k in FUNCTIONS) H("option", { value: k }, selFn, "g(u) = " + FUNCTIONS[k].label);
+      for (const k in FUNCTIONS) H("option", { value: k }, selFn, gOf(k));
       selFn.value = fn;
       const selEst = H("select", { "aria-label": T.estAria }, ctrls);
       H("option", { value: "hit" }, selEst, T.hit);
-      H("option", { value: "mean" }, selEst, T.mean);
+      H("option", { value: "mean" }, selEst, say("mean"));
       selEst.value = estimator;
       const bPlay = H("button", { type: "button" }, ctrls, T.play);
       const bMore = H("button", { type: "button" }, ctrls, "+100");
@@ -157,14 +180,16 @@
         S("path", { d: `M${sx(0)},${sy(0)}L${pts.join("L")}L${sx(1)},${sy(0)}Z`, fill: C.accent, opacity: 0.1 }, sqG);
         S("path", { d: "M" + pts.join("L"), fill: "none", stroke: C.fg, "stroke-width": 2, "stroke-linejoin": "round" }, sqG);
         for (const t of [0, 0.5, 1]) {
-          S("text", { x: sx(t), y: SQ.y + SQ.s + 16, "text-anchor": "middle", fill: C.muted, "font-size": 12 }, sqG, String(t));
-          S("text", { x: SQ.x - 6, y: sy(t) + 4, "text-anchor": "end", fill: C.muted, "font-size": 12 }, sqG, String(t));
+          S("text", { x: sx(t), y: SQ.y + SQ.s + 16, "text-anchor": "middle", fill: C.muted, "font-size": 12 }, sqG, dec(String(t)));
+          S("text", { x: SQ.x - 6, y: sy(t) + 4, "text-anchor": "end", fill: C.muted, "font-size": 12 }, sqG, dec(String(t)));
         }
-        S("text", { x: SQ.x + SQ.s / 2, y: SQ.y - 12, "text-anchor": "middle", fill: C.fg, "font-size": 13 }, sqG, "g(u) = " + FUNCTIONS[fn].label + "   θ = ∫₀¹ g(u) du");
+        S("text", { x: SQ.x + SQ.s / 2, y: SQ.y - 12, "text-anchor": "middle", fill: C.fg, "font-size": 13 }, sqG, gOf(fn) + "   " + say("integral"));
+        const ax = SQ.x + 18 + tw(T.under, 12) + 32;
         S("circle", { cx: SQ.x + 8, cy: SQ.y + SQ.s + 40, r: 3.2, fill: C.s1 }, sqG);
         S("text", { x: SQ.x + 18, y: SQ.y + SQ.s + 44, fill: C.fg, "font-size": 12 }, sqG, T.under);
-        S("circle", { cx: SQ.x + 150, cy: SQ.y + SQ.s + 40, r: 3, fill: "none", stroke: C.s2, "stroke-width": 1.2 }, sqG);
-        S("text", { x: SQ.x + 160, y: SQ.y + SQ.s + 44, fill: C.fg, "font-size": 12 }, sqG, T.above);
+        S("circle", { cx: ax - 10, cy: SQ.y + SQ.s + 40, r: 3, fill: "none", stroke: C.s2, "stroke-width": 1.2 }, sqG);
+        S("text", { x: ax, y: SQ.y + SQ.s + 44, fill: C.fg, "font-size": 12 }, sqG, T.above);
+        ForgeWidgets.keepInside(svg);
       }
       function addDarts() {
         for (; drawn < n; drawn++) {
@@ -186,8 +211,8 @@
           S("text", { x: R.x - 6, y: yv(v) + 4, "text-anchor": "end", fill: C.muted, "font-size": 12 }, rG, fmt(v, 2));
         }
         for (let k = 1; k <= nMax; k *= 10) S("text", { x: xl(k), y: R.y + R.h + 16, "text-anchor": "middle", fill: C.muted, "font-size": 12 }, rG, String(k));
-        S("text", { x: R.x + R.w / 2, y: R.y + R.h + 34, "text-anchor": "middle", fill: C.fg, "font-size": 13 }, rG, T.nAxis);
-        S("text", { x: R.x + R.w / 2, y: R.y - 12, "text-anchor": "middle", fill: C.fg, "font-size": 13 }, rG, T.title);
+        S("text", { x: R.x + R.w / 2, y: R.y + R.h + 34, "text-anchor": "middle", fill: C.fg, "font-size": 13 }, rG, say("nAxis"));
+        S("text", { x: R.x + R.w / 2, y: R.y - 12, "text-anchor": "middle", fill: C.fg, "font-size": 13 }, rG, say("title"));
         const clip = S("g", { "clip-path": `url(#${id})` }, rG);
         if (n >= 2) {
           const up = [], dn = [], mid = [];
@@ -201,22 +226,25 @@
           S("path", { d: "M" + mid.join("L"), fill: "none", stroke: C.s1, "stroke-width": 2, "stroke-linejoin": "round" }, clip);
         }
         S("line", { x1: R.x, x2: R.x + R.w, y1: yv(theta), y2: yv(theta), stroke: C.s2, "stroke-width": 1.5, "stroke-dasharray": "5 4" }, rG);
-        S("text", { x: R.x + R.w - 4, y: yv(theta) - 6, "text-anchor": "end", fill: C.fg, "font-size": 12 }, rG, "θ = " + fmt(theta));
-        // legend
+        S("text", { x: R.x + R.w - 4, y: yv(theta) - 6, "text-anchor": "end", fill: C.fg, "font-size": 12 }, rG, say("thetaIs", { v: fmt(theta) }));
+        // legend: each entry after the previous one's text
+        const running = say("running"), band = say("band");
+        const l2 = R.x + 34 + tw(running, 12) + 22, l3 = l2 + 26 + tw(band, 12) + 22;
         S("line", { x1: R.x + 8, x2: R.x + 28, y1: R.y + R.h + 56, y2: R.y + R.h + 56, stroke: C.s1, "stroke-width": 2 }, rG);
-        S("text", { x: R.x + 34, y: R.y + R.h + 60, fill: C.fg, "font-size": 12 }, rG, T.running);
-        S("rect", { x: R.x + 130, y: R.y + R.h + 50, width: 20, height: 10, fill: C.accent, opacity: 0.25 }, rG);
-        S("text", { x: R.x + 156, y: R.y + R.h + 60, fill: C.fg, "font-size": 12 }, rG, "±1.96·σ̂/√n");
-        S("line", { x1: R.x + 240, x2: R.x + 260, y1: R.y + R.h + 56, y2: R.y + R.h + 56, stroke: C.s2, "stroke-width": 1.5, "stroke-dasharray": "5 4" }, rG);
-        S("text", { x: R.x + 266, y: R.y + R.h + 60, fill: C.fg, "font-size": 12 }, rG, "θ");
+        S("text", { x: R.x + 34, y: R.y + R.h + 60, fill: C.fg, "font-size": 12 }, rG, running);
+        S("rect", { x: l2, y: R.y + R.h + 50, width: 20, height: 10, fill: C.accent, opacity: 0.25 }, rG);
+        S("text", { x: l2 + 26, y: R.y + R.h + 60, fill: C.fg, "font-size": 12 }, rG, band);
+        S("line", { x1: l3, x2: l3 + 20, y1: R.y + R.h + 56, y2: R.y + R.h + 56, stroke: C.s2, "stroke-width": 1.5, "stroke-dasharray": "5 4" }, rG);
+        S("text", { x: l3 + 26, y: R.y + R.h + 60, fill: C.fg, "font-size": 12 }, rG, T.theta);
+        ForgeWidgets.keepInside(svg);
       }
 
       function readout() {
-        if (n < 2) { info.textContent = T.throwSome(n); return; }
+        if (n < 2) { info.textContent = say("throwSome", { v: n }); return; }
         const m = stats.mean[n - 1], s = stats.sd[n - 1], h = stats.half[n - 1];
         const inside = Math.abs(m - theta) <= h;
-        info.textContent = `n = ${n} · θ̂ = ${fmt(m)} · σ̂ = ${fmt(s)} · ${T.interval} [${fmt(m - h)}, ${fmt(m + h)}] · ` +
-          (inside ? T.contains : T.misses) + ` θ = ${fmt(theta)}`;
+        info.textContent = say("readout", { nv: n, m: fmt(m), s: fmt(s), range: `[${ForgeWidgets.join([fmt(m - h), fmt(m + h)], params.decimal)}]`,
+          verdict: inside ? T.contains : T.misses, t: fmt(theta) });
       }
       function setN(v) {
         const prevN = n;

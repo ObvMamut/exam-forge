@@ -42,5 +42,6 @@ testpaths = ["tests"]
 markers = [
     "slow: needs manim, piper, dvisvgm and ffmpeg; run with -m slow",
     "network: downloads from the internet; run with -m network",
+    "browser: steps through whole lectures in headless Chromium (minutes); run with -m browser",
 ]
-addopts = "-m 'not slow and not network'"
+addopts = "-m 'not slow and not network and not browser'"

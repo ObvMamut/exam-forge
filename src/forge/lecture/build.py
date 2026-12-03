@@ -16,6 +16,7 @@ from jinja2 import Environment, PackageLoader, StrictUndefined
 from pydantic import ValidationError
 
 from forge.lecture.katex import MathBatch, TexError, _node
+from forge.lecture.typography import plain
 from forge.lecture.spec import (
     DerivationStep,
     ExamStep,
@@ -92,8 +93,10 @@ def _check_widgets(lecture: Lecture, widgets_dir: Path | Traversable) -> dict[st
             raise LectureError(f"widget {name!r}: {name}.json is malformed ({exc})") from exc
         missing = [key for key in required if key not in step.params]
         if missing:
+            # a gallery written before forge wrote the defaults into it (params {}) is rewritten
+            hint = " (a gallery from an older forge: run forge lecture gallery again)" if lecture.slug == GALLERY_SLUG else ""
             raise LectureError(
-                f"step {index}: widget {name!r} is missing required params: {', '.join(missing)}"
+                f"step {index}: widget {name!r} is missing required params: {', '.join(missing)}{hint}"
             )
         if name not in used:
             source = widgets_dir.joinpath(f"{name}.js")
@@ -109,23 +112,27 @@ def _check_widgets(lecture: Lecture, widgets_dir: Path | Traversable) -> dict[st
 
 def _render_steps(lecture: Lecture) -> tuple[list[dict], list[str]]:
     """Turn steps into player payloads; all maths goes through one KaTeX call."""
-    batch = MathBatch()
+    batch = MathBatch(lecture.lang)
     payload: list[dict] = []
+
+    def text(value: str | None) -> str | None:  # a plain-text field
+        return None if value is None else plain(value, lecture.lang)
+
     for index, step in enumerate(lecture.steps):
         batch.origin = index
         match step:
             case TitleStep():
-                payload.append({"type": "title", "title": step.title, "subtitle": step.subtitle})
+                payload.append({"type": "title", "title": text(step.title), "subtitle": text(step.subtitle)})
             case TextStep():
                 payload.append(
-                    {"type": "text", "kind": step.kind, "title": step.title, "html": batch.md(step.md)}
+                    {"type": "text", "kind": step.kind, "title": text(step.title), "html": batch.md(step.md)}
                 )
             case FormulaStep():
                 tex = "".join(f"\\htmlClass{{fw-p{k}}}{{{part}}}" for k, part in enumerate(step.parts))
                 payload.append(
                     {
                         "type": "formula",
-                        "title": step.title,
+                        "title": text(step.title),
                         "html": batch.tex(tex, True),
                         "parts": len(step.parts),
                         "caption_html": batch.md(step.caption_md) if step.caption_md else "",
@@ -135,7 +142,7 @@ def _render_steps(lecture: Lecture) -> tuple[list[dict], list[str]]:
                 payload.append(
                     {
                         "type": "derivation",
-                        "title": step.title,
+                        "title": text(step.title),
                         "lines": [
                             {
                                 "html": batch.tex(line.tex, True),
@@ -149,7 +156,7 @@ def _render_steps(lecture: Lecture) -> tuple[list[dict], list[str]]:
                 payload.append(
                     {
                         "type": "viz",
-                        "title": step.title,
+                        "title": text(step.title),
                         "widget": step.widget,
                         "params": step.params,
                         "caption_html": batch.md(step.caption_md) if step.caption_md else "",
@@ -161,7 +168,7 @@ def _render_steps(lecture: Lecture) -> tuple[list[dict], list[str]]:
                 payload.append(
                     {
                         "type": "exam",
-                        "source": step.source,
+                        "source": text(step.source),
                         "prompt_html": batch.md(step.prompt_md),
                         "steps_html": [batch.md(md) for md in step.steps_md],
                     }
@@ -212,12 +219,14 @@ def build_lecture(lecture_dir: Path, widgets_dir: Path | None = None) -> Path:
     widget_sources = _check_widgets(lecture, widgets_dir or _assets().joinpath("widgets"))
     steps, fragments = _render_steps(lecture)
 
+    title, source_note = plain(lecture.title, lecture.lang), plain(lecture.source_note, lecture.lang)
     data = {
         "chapter": lecture.chapter,
         "slug": lecture.slug,
-        "title": lecture.title,
+        "title": title,
         "lang": lecture.lang,
-        "source_note": lecture.source_note,
+        "decimal": lecture.decimal,
+        "source_note": source_note,
         "steps": steps,
     }
     env = Environment(
@@ -225,8 +234,8 @@ def build_lecture(lecture_dir: Path, widgets_dir: Path | None = None) -> Path:
     )
     html = env.get_template("lecture.html.j2").render(
         lang=lecture.lang,
-        title=lecture.title,
-        source_note=lecture.source_note,
+        title=title,
+        source_note=source_note,
         katex_css=_katex_css(),
         lecture_css=_assets().joinpath("lecture.css").read_text(encoding="utf-8"),
         player_js=_assets().joinpath("player.js").read_text(encoding="utf-8"),
@@ -263,11 +272,14 @@ def widget_defaults(widgets_dir: Path) -> dict[str, dict]:
     return json.loads(proc.stdout)
 
 
+GALLERY_SLUG = "widget-gallery"
+
+
 def build_gallery(out_dir: Path, widgets_dir: Path | None = None, lang: str = "en") -> Path:
     """Build a lecture showing every widget with its defaults; return ``<out_dir>/index.html``.
 
-    Each step's ``params`` are the widget's defaults (but ``lang``, which the lecture
-    sets), so ``forge lecture build`` rebuilds the directory as it is.
+    Each step's ``params`` are the widget's defaults (but ``lang`` and ``decimal``, which
+    the lecture sets), so ``forge lecture build`` rebuilds the directory as it is.
     """
     out_dir = Path(out_dir)
     widgets = widgets_dir or _assets().joinpath("widgets")
@@ -283,13 +295,13 @@ def build_gallery(out_dir: Path, widgets_dir: Path | None = None, lang: str = "e
             description = json.loads(sidecar.read_text(encoding="utf-8"))["description"]
         except (ValueError, KeyError, TypeError) as exc:
             raise LectureError(f"widget {name!r}: {sidecar.name} is malformed ({exc})") from exc
-        params = {k: v for k, v in defaults.get(name, {}).items() if k != "lang" and v is not None}
+        params = {k: v for k, v in defaults.get(name, {}).items() if k not in ("lang", "decimal") and v is not None}
         steps.append(
             {"type": "viz", "title": name, "widget": name, "params": params, "caption_md": description}
         )
     lecture = {
         "chapter": 0,
-        "slug": "widget-gallery",
+        "slug": GALLERY_SLUG,
         "title": title,
         "lang": lang,
         "source_note": note,
@@ -316,7 +328,7 @@ def _cmd_lecture_build(args: argparse.Namespace) -> int:
     except (LectureError, RuntimeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    print(out)
+    print(f"built {out}")
     return 0
 
 
@@ -332,3 +344,6 @@ def register(sub: argparse._SubParsersAction) -> None:
         "--lang", choices=sorted(GALLERY_WORDS), default="en", help="page and widget language (default: en)"
     )
     gallery.set_defaults(func=_cmd_lecture_gallery)
+    from forge.lecture.check import register_check  # check imports this module
+
+    register_check(lec_sub)
