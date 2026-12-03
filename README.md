@@ -107,18 +107,34 @@ forge setup-video        # checks ffmpeg, LaTeX, dvisvgm, manim; installs piper 
 and has faster-whisper transcribe it on the CPU: a clip that does not match its sentence
 is synthesised again, and after three failed tries the command exits 1 and names the
 sentence. `forge video tts --no-qc` skips that check; the next run without it checks the
-clips it made. The check listens for the language in `lang:` of `video.yaml` (`fr`,
-`fr-FR` and `FR` are all French), or else the one in the voice name
+clips it made. A take with no sound, or too quiet to use (a peak below about −42 dBFS),
+is made again with the next seed, check or not, and after three such takes the command
+exits 1 and names the sentence. A clip is cached by
+its spoken text, the engine and its revision, the voice, seed, speed and `lang:`, so
+changing any of them, or an engine update that changes its sound, makes the clips again.
+The command ends with each scene's length and words, then two paces in words per minute:
+the spoken pace (over the sentences only) and the overall pace (pauses included), from
+which a lecture's length is budgeted. The check listens for the language in `lang:` of
+`video.yaml` (`fr`, `fr-FR` and `FR` are all French), or else the one in the voice name
 (`fr_FR-siwis-medium`: French). In French and English both texts are read into words,
 numbers, minus signs and powers the same way, so what the transcriber writes as digits
 or symbols matches the narration in words: `30 %` and `trente pour cent`, `0,45` and
-`zéro virgule quarante-cinq` (or `quatre cinq`), `σ²/n` and `sigma au carré sur n`, `10³`
-and `dix puissance trois`, `3/4` and `trois quarts`, `XIXe` and `dix-neuvième`,
-`2015-2019` and `deux mille quinze à deux mille dix-neuf`, `±` and `+/-` and
-`plus ou moins`. A clip whose numbers, minus signs and powers differ from the sentence's,
-in value or in order, fails whatever else matches. A dash is a minus by what stands
-around it: `n-1`, `n - 1`, `-1,96`, `x - μ`, `x̄ - μ`, `θ chapeau - θ` and `(a+b) - c`
-hold one, like `n moins un`; `Covid-19`, `écart-type` and the range `12-15` do not. A
+`zéro virgule quarante-cinq` (or `quatre cinq`; the digits after the comma count as
+written or said, so `1,20` is `un virgule vingt`, not `un virgule deux`), `σ²/n` and
+`sigma au carré sur n`, `10³` and `dix puissance trois`, `3/4` and `trois quarts`, `XIXe`
+and `dix-neuvième`, `2015-2019` and `deux mille quinze à deux mille dix-neuf`, `±` and
+`+/-` and `plus ou moins`. A French number the transcriber writes apart is one number
+where the grammar allows it: `20 et 1` is `vingt et un`, `4 20 10` `quatre-vingt-dix`,
+`60 10` `soixante-dix`, `1000 200` `mille deux cents`, `2000 20` `deux mille vingt`,
+`1000 et 1` `mille et un`, but `20 et 2` stays two numbers. A clip whose numbers, minus
+signs and powers differ from the sentence's, in value or in order, fails whatever else
+matches; so does one whose one-letter variables differ (`prenons n observations` heard
+`prenons l'observation`): a letter said as a letter must be heard, in order, as that
+letter, its name (`ène`, `ixe`, `i grec`) or a word that sounds like it (`cas` for `k`).
+`a`, `à`, the `y` of `il y a`, an elision (`l'`, `n'`) and a letter right after a number
+(`20 h`, `10 x`) are not variables. A dash is a minus by what stands around it: `n-1`,
+`n - 1`, `-1,96`, `x - μ`, `x̄ - μ`, `θ chapeau - θ` and `(a+b) - c` hold one, like
+`n moins un`; `Covid-19`, `écart-type` and the range `12-15` do not. A
 power is said with `au carré`, `au cube` or `puissance` and written with `²`, `³` or `^`:
 `sigma deux` does not match `σ²`, nor `sigma au carré` a bare `σ2`, nor
 `dix puissance moins trois` the `10 - 3` of `dix moins trois` (the `khi-deux` test is
@@ -126,19 +142,147 @@ the exception: `χ²`, `χ2` and `khi carré` all read `khi deux`). `un` and `un
 always the number 1, so a dropped article fails. When a clip says its sentence right
 but the transcriber writes it another way that the check rejects (a bare `σ2` for
 `sigma au carré`, `0,3` for `trente pour cent`), the error prints a `qc_accept:` entry to
-paste into `video.yaml` (the sentence and the text heard): listen to the take first, and
-never list one that says a different word or number. In other languages digits are
+paste into `video.yaml` (the sentence and the text heard; none for a silent take, which
+no entry clears): listen to the take first, and never list one that says a different
+word or number. A `pronunciation:` entry that
+spells letters (`k-nn: ka-ène-ène`, `i.i.d.: i, i, dé`) lets the transcript write them
+glued, spaced or dotted (`KNN`, `K N N`, `k.n.n.`). In other languages digits are
 compared as digits: write such a number in digits in the narration and give its spoken
 form in `pronunciation:`.
 
-`/exam-forge:video` picks the voice once per course, from the course's language:
-`fr_FR-siwis-medium` for French, `en_US-lessac-medium` for English, and a medium
-[piper voice](https://huggingface.co/rhasspy/piper-voices) of the language otherwise. It
-runs `forge setup-video --voice <voice>`, writes the engine, voice, speed and language
-into `videos/voice.yaml`, and copies them into each video's `video.yaml`, so that every
-video of a course sounds the same; `videos/pronunciation.yaml` and the role colours of
-`videos/video_style.yaml` are shared the same way. `forge setup-video` alone fetches the
-French voice.
+`/exam-forge:video` settles the voice once per course with you: the engine and voice
+(see [Voice engines](#voice-engines)), its `speed` (chosen by ear on the `forge video
+voice-test` page; 1.0 for an engine without pace control), and the language. It runs
+`forge setup-video --engine <engine> --voice <voice>` and writes them into
+`videos/voice.yaml`. On the course's first video, before planning it, it voices four
+representative scenes in a throwaway project and records the `overall pace` line that
+`forge video tts` prints (sentence pauses included) as `# overall pace: N words per
+minute`. Word budgets follow from that pace (15 to 20 minutes: 15×N to 20×N words): the
+narration is trimmed or extended to fit, and `speed` is never changed afterwards. Each
+video's `video.yaml` copies the voice, so that every video of a course sounds the same;
+`videos/pronunciation.yaml` (the engine's reading traps, added when the check shows a
+misread term) and the role colours and decimal separator of `videos/video_style.yaml`
+are shared the same way. A video's scenes can live in several files (`file:` per scene),
+sharing one `common.py`, so that several authors write a long video's parts at once.
+`forge setup-video` alone fetches piper's French voice. The skill has been proven end to
+end with `piper` and `fr_FR-siwis-medium` at `speed: 0.8` (152 words per minute overall).
+
+## Voice engines
+
+`forge setup-video --engine <engine> [--voice <voice>]` installs one of these engines in its
+own environment, fetches its voice and loads the model once, so every download happens
+there and `forge video tts` runs offline. Nothing needs an account or a token.
+
+| Engine | Runs on | Pace (`speed:`) | Voice | Code licence | Weights licence |
+|---|---|---|---|---|---|
+| `piper` (default) | CPU | yes | a piper voice, e.g. `fr_FR-siwis-medium` | GPL-3.0-or-later | the voice's own: see its model card |
+| `omnivoice` | GPU (about 2.3 GB) or CPU | yes | a reference voice | Apache-2.0 | CC BY-NC: **non-commercial use only**; its audio tokenizer: Boson Higgs Audio 2 Community License |
+| `qwen3` (0.6B) | GPU (about 3.6 GB) or CPU | no: `speed: 1.0` | a reference voice | Apache-2.0 | Apache-2.0 |
+| `xtts` (XTTS-v2) | GPU (about 3.1 GB) or CPU | yes | a reference voice | MPL-2.0 | Coqui Public Model License 1.0.0: **non-commercial use only** |
+| `pocket` | CPU | no: `speed: 1.0` | its own French voice `estelle` | MIT | CC BY 4.0 |
+
+`forge setup-video --engine <engine>` prints the engine's licences before it installs
+anything, and `forge setup-video --help` lists them for every engine. Read the weights'
+licence when you choose:
+
+- **XTTS-v2:** forge does not accept the Coqui Public Model License
+  (<https://coqui.ai/cpml>) for you. Pass `--accept-licence` once, or set
+  `COQUI_TOS_AGREED=1` yourself. Your acceptance is recorded in
+  `~/.cache/exam-forge/tts/xtts/licence-accepted`. Without it, `forge setup-video` stops
+  before installing and the `xtts` worker refuses to run.
+- **OmniVoice:** its repository also holds an audio tokenizer, Higgs Audio 2, under the
+  Boson Higgs Audio 2 Community License. That licence is based on Meta's Llama 3 licence
+  and binds whoever uses the model.
+
+`setup-video` checks `--voice` before installing anything. A reference voice needs one of
+the cloning engines below, so `--voice cml-fr-296-m` alone (which means piper) stops with a
+line saying to add `--engine`.
+
+`omnivoice`, `qwen3` and `xtts` clone a short reference recording. Four are registered, all
+French speakers of the CML-TTS dataset as published in
+[kyutai/tts-voices](https://huggingface.co/kyutai/tts-voices) (CC BY 4.0): `cml-fr-296-m`,
+`cml-fr-4724-m` (male), `cml-fr-2154-f`, `cml-fr-6318-f` (female). `--voice` fetches one,
+checks its SHA-256 and writes its transcript next to it in
+`~/.cache/exam-forge/tts/voices/`; without `--voice`, all four are fetched. The repository
+holds no audio and no weights. A video in a cloned voice needs `lang:` in `video.yaml`,
+since the voice name does not say the language:
+
+```yaml
+engine: omnivoice
+voice: cml-fr-296-m
+speed: 1.1
+lang: fr
+```
+
+These voices ask for a credit line, as do the weights of OmniVoice and Pocket (CC BY-NC
+and CC BY 4.0). The Coqui licence asks that the address of its terms go with what XTTS-v2
+says. `forge video assemble` keeps these lines in a block of the video's `CREDITS.txt`,
+from `# forge: voice and engine` to `# forge: end`:
+
+- each line names its source, its licence and the licence's address;
+- the block is replaced in place, or added after your own lines;
+- when nothing asks for a credit, the block is taken out;
+- lines outside the block stay as you wrote them.
+
+Mind the weights' licence before publishing: OmniVoice and XTTS-v2 are for non-commercial
+use only.
+
+Each engine environment pins its packages (torch 2.11.0, whose PyPI wheels are built for
+CUDA 13: an NVIDIA driver recent enough for CUDA 13 is needed for the GPU). The weights
+are pinned too, to the Hugging Face revisions every measurement below was made with:
+`REVISION` in `src/forge/video/workers/omnivoice.py`, `qwen3.py` and `xtts.py`. Pocket's
+are pinned by the `pocket-tts` version.
+
+To move a pin:
+
+1. Set `REVISION` to the new commit hash, and the engine's `revision` in
+   `src/forge/video/engines.py` to name it (a test checks that the two agree). That
+   `revision` is part of every clip's cache key, so the clips are made again.
+2. Run `forge setup-video --engine <engine>` to fetch it; the `xtts` worker also makes a
+   fresh writable copy.
+3. Check the voice again before using it for a course: the takes change with the weights.
+
+The first `forge setup-video --engine ...` downloads the engine's weights from Hugging
+Face: about 3.1 GB (OmniVoice), 2.4 GB (Qwen3), 1.8 GB (XTTS-v2, plus a 1.8 GB writable
+copy that coqui-tts needs) or 0.9 GB (Pocket).
+
+Without a usable GPU, a worker says so and runs on the CPU, where a lecture takes hours.
+If the GPU runs out of memory, the worker prints the error and then the lighter engines.
+
+What a lecture costs, measured with `omnivoice`, voice `cml-fr-296-m`, `speed: 1.1` (about
+150 spoken words per minute) and the worker's default 16 decoding steps, on an RTX 3050
+Laptop GPU (4 GB):
+
+- **GPU time:** 0.28 s per second of speech when the GPU runs at its full power limit.
+  A 2,800-word lecture then takes about 6 minutes.
+- **When the laptop caps the GPU:** about 0.9 s per second of speech, so 18 to 20 minutes
+  for the same lecture. This happened here at 20 W instead of 35 W, with thermal slowdown,
+  while other jobs kept the CPU busy. `nvidia-smi -q -d POWER,PERFORMANCE` shows whether
+  the GPU is capped.
+- **Memory:** OmniVoice peaks at 2.3 GB of VRAM.
+- **Why 16 steps:** the model's own default is 32 decoding steps. Measured on eight test
+  sentences × three seeds:
+  - 16 steps halve the compute: 0.28 s per second of speech, against 0.54 at 32.
+  - The UTMOS22 naturalness predictor averages 3.81, 3.79 and 3.77 at 32, 24 and 16 steps.
+  - Paired against 32 steps, the 95 % interval of every predictor (UTMOS22, NISQA-TTS,
+    DNSMOS) contains 0. So 16 steps is not shown worse, and not shown equivalent either.
+
+  The transcript check does not rank steps or speeds: its pass counts are not monotone
+  and one sentence drives them. `NUM_STEP` in `src/forge/video/workers/omnivoice.py` sets
+  the default; the engine's `revision` names it too.
+- **The transcript check:** it then runs on the CPU. It took 45 s for a 12-sentence test
+  narration.
+
+`forge video voice-test <outdir> [--engines a,b] [--voices x,y] [--lang fr|en]` helps to
+choose by ear. Every installed engine (or those named) reads built-in test texts with each
+voice it takes (every reference voice for a cloning engine, its own voice otherwise): three
+hard sentences (indices and an estimator, numbers, a formula and a question), a one-word
+and a three-word sentence, and a five-sentence paragraph. Each sentence goes through the
+transcript check of `forge video tts`, with its retries, and the clips of each text are
+brought to one loudness. `index.html` plays them under letters, shuffled in each section,
+with no key and no external reference (it works from `file://`); `key.json` maps the
+letters to engines and voices, and `REPORT.md` gives each candidate's measurements: check
+results, retries, words per minute, GPU time and memory.
 
 ## Try it on the toy course
 
@@ -309,6 +453,7 @@ build, manim, piper and faster-whisper.
 ```bash
 uv run pytest                        # the slow video tests are skipped by default
 uv run pytest -m slow                # needs manim, dvisvgm, ffmpeg and forge setup-video
+uv run pytest -m network             # checks the reference voices' hashes against their URLs
 node --test tests/js/*.test.mjs      # widget tests
 ```
 

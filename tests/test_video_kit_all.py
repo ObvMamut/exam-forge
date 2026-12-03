@@ -388,6 +388,17 @@ def test_fmt_and_number_follow_the_course_file(tmp_path, monkeypatch):
         style.ROLES.update(saved)
 
 
+@pytest.mark.parametrize("separator", [".", ","])
+def test_number_never_groups_thousands(separator, monkeypatch):
+    """As ``fmt`` and the tick labels: no thousands separator, whatever the decimal one."""
+    monkeypatch.setattr(style, "DECIMAL", separator)
+    n = style.number(-1234567.891, 2)
+    assert _digits(n) == f"-1234567{separator}89"
+    n.set_value(98765.4321)
+    assert _digits(n) == f"98765{separator}43"
+    assert style.fmt(1234.5, 1) == ("1234.5" if separator == "." else "1234{,}5")
+
+
 # --- 8. start without what comes later -----------------------------------------------
 
 

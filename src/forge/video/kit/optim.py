@@ -7,12 +7,12 @@ from collections.abc import Callable, Sequence
 import contourpy  # matplotlib's contour engine
 import numpy as np
 from manim import (
-    UP, Animation, AnimationGroup, Arrow, Axes, Create, DashedLine, Dot, FadeIn, FadeOut, GrowArrow,
+    UP, Animation, AnimationGroup, Arrow, Axes, Create, Dot, FadeIn, FadeOut, GrowArrow,
     Line, Mobject, Succession, Transform, UpdateFromAlphaFunc, ValueTracker, VGroup, VMobject, Wait,
     always_redraw,
 )
 
-from forge.video.kit.data import _axes, _clip, _nice_range, _step
+from forge.video.kit.data import _axes, _clip, _Dashed, _nice_range, _step
 from forge.video.style import ROLES
 
 __all__ = ["Dichotomy", "GradientCurve", "GradientPath", "NewtonSteps"]
@@ -66,7 +66,7 @@ def _dashed(start: np.ndarray, end: np.ndarray, **style) -> VMobject:
     """A dashed segment; a plain invisible one when it has no length to dash."""
     if np.linalg.norm(end - start) < 1e-3:
         return Line(start, end, **style).set_stroke(opacity=0)
-    return DashedLine(start, end, **style)
+    return _Dashed(start, end, **style)
 
 
 def _box_exit(p: np.ndarray, q: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> float:

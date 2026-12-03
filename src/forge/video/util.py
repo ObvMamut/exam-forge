@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
+import urllib.request
 from pathlib import Path
 
 
@@ -44,3 +46,19 @@ def _probe(path: Path) -> float:
         check=True, capture_output=True, text=True,
     ).stdout
     return float(out.strip())
+
+
+def _download(url: str, dest: Path) -> None:
+    """Fetch ``url`` into ``dest`` through a ``.part`` file, so a broken download never
+    looks complete. A download shorter than the length the server announced is an
+    ``OSError`` (urllib itself returns a cut-off body as if it were whole)."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".part")
+    with urllib.request.urlopen(url, timeout=60) as resp, tmp.open("wb") as out:
+        shutil.copyfileobj(resp, out)
+        announced = resp.headers.get("Content-Length")
+        written = out.tell()
+    if announced is not None and written != int(announced):
+        tmp.unlink()
+        raise OSError(f"{url}: got {written} bytes of the {announced} announced")
+    tmp.replace(dest)

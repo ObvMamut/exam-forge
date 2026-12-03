@@ -6,8 +6,10 @@ import json
 import subprocess
 from pathlib import Path
 
+from forge.video.engines import engine_info
 from forge.video.spec import SceneTiming, VideoSpec, load_spec, read_timings
 from forge.video.util import _ffmpeg, _fresh, _partial, _probe, _write_if_changed
+from forge.video.voices import VOICES
 
 # EBU R128 target for spoken content online; applied in two passes.
 _LOUDNORM = "loudnorm=I=-16:TP=-1.5:LRA=11"
@@ -57,6 +59,50 @@ def _chapters(spec: VideoSpec, offsets: list[float], total: float) -> list[tuple
     starts = [(scene.chapter, offset) for scene, offset in zip(spec.scenes, offsets) if scene.chapter]
     ends = [start for _, start in starts[1:]] + [total]
     return [(title, start, end) for (title, start), end in zip(starts, ends)]
+
+
+# forge's block in CREDITS.txt: assemble replaces, adds or removes these lines only.
+CREDITS_BEGIN = "# forge: voice and engine"
+CREDITS_END = "# forge: end"
+
+
+def credits_block(spec: VideoSpec) -> str | None:
+    """forge's block of ``CREDITS.txt``: the credit lines the voice and the engine's weights
+    ask for, and the engine with its licences; None when neither asks for one."""
+    voice = VOICES.get(spec.voice)
+    engine = engine_info(spec.engine)
+    lines = [line for line in (voice.credit if voice else "", engine.credit) if line]
+    if not lines:
+        return None
+    if not engine.credit:
+        lines.append(f"Speech synthesis: {spec.engine} (code {engine.code_licence}; weights "
+                     f"{engine.weights_licence}).")
+    return "\n".join([CREDITS_BEGIN, *lines, CREDITS_END]) + "\n"
+
+
+def merge_credits(text: str | None, block: str | None) -> str | None:
+    """``CREDITS.txt`` as ``text`` with forge's block replaced by ``block``, added at the end
+    or (``block`` None) taken out; every other line stays. None: no file is needed."""
+    lines = (text or "").splitlines(keepends=True)
+    begin = next((i for i, line in enumerate(lines) if line.rstrip("\r\n") == CREDITS_BEGIN), None)
+    if begin is None:
+        if block is None:
+            return text
+        head = (text or "").rstrip("\n")
+        return f"{head}\n\n{block}" if head else block
+    end = next(
+        (i for i in range(begin + 1, len(lines)) if lines[i].rstrip("\r\n") == CREDITS_END), None,
+    )
+    if end is None:
+        raise SystemExit(f"CREDITS.txt: the line {CREDITS_BEGIN!r} has no {CREDITS_END!r} "
+                         "after it: restore that line, or delete forge's block")
+    before, after = "".join(lines[:begin]), "".join(lines[end + 1:])
+    if block is not None:
+        return before + block + after
+    if not after and before.endswith("\n\n"):
+        before = before[:-1]  # the blank line put before the block
+    rest = before + after
+    return rest if rest.strip() else None
 
 
 def _loudness(path: Path) -> dict[str, str]:
@@ -136,4 +182,11 @@ def assemble(project: Path) -> int:
     _write_if_changed(project / "lecture.srt", srt_cues(
         [(timings.scenes[s.id], offset) for s, offset in zip(spec.scenes, offsets)]
     ))
+    credits_file = project / "CREDITS.txt"
+    old = credits_file.read_text(encoding="utf-8") if credits_file.exists() else None
+    credits = merge_credits(old, credits_block(spec))
+    if credits is not None:
+        _write_if_changed(credits_file, credits)
+    elif old is not None:
+        credits_file.unlink()  # it held forge's block alone
     return 0

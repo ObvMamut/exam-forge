@@ -1,9 +1,14 @@
 """Fake TTS engine worker for the tests: the engine worker contract, no forge import.
 
-For each job it writes a 440 Hz tone lasting 0.06 s per character of the text, at
-22.05 kHz; stores ``{"text", "seed"}`` next to the WAV (``<out stem>.json``) for the
-fake transcriber; and appends one JSON line per job to ``$FAKE_ENGINE_LOG`` when set.
+For each job it writes a tone lasting 0.06 s per character of the text, at 22.05 kHz: its
+pitch is 220 Hz plus 110 Hz per character of the voice's name (up to 12), so each voice
+can be told apart, and it is 12 dB quieter for a voice whose name holds "quiet". It
+stores ``{"text", "seed"}`` next to the WAV (``<out stem>.json``) for the fake
+transcriber, and appends one JSON line per job (text, seed, voice, speed, lang) to
+``$FAKE_ENGINE_LOG`` when set.
 ``FAKE_ENGINE_FAIL=1`` makes it exit 3 before writing anything.
+``FAKE_ENGINE_SILENT`` plants silent takes, as a real worker writes them (0.5 s of zeros,
+``"empty": true``): a JSON object ``{"<text>": [<seed>, ...]}``.
 """
 
 import argparse
@@ -22,6 +27,7 @@ def main() -> int:
     parser.add_argument("--voice", required=True)
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--speed", type=float, required=True)
+    parser.add_argument("--lang")
     parser.add_argument("jobs")
     args = parser.parse_args()
     if os.environ.get("FAKE_ENGINE_FAIL") == "1":
@@ -30,11 +36,16 @@ def main() -> int:
     with open(args.jobs, encoding="utf-8") as f:
         jobs = json.load(f)
     log = os.environ.get("FAKE_ENGINE_LOG")
+    silent = json.loads(os.environ.get("FAKE_ENGINE_SILENT") or "{}")
+    amplitude = 4000 if "quiet" in args.voice else 16000
+    pitch = 220 + 110 * min(len(args.voice), 12)
     for job in jobs:
         seed = job.get("seed", args.seed)
-        n = round(0.06 * len(job["text"]) * RATE)
+        empty = seed in silent.get(job["text"], [])
+        n = round((0.5 if empty else 0.06 * len(job["text"])) * RATE)
         samples = array(
-            "h", (int(16000 * math.sin(2 * math.pi * 440 * i / RATE)) for i in range(n))
+            "h", (0 if empty else int(amplitude * math.sin(2 * math.pi * pitch * i / RATE))
+                  for i in range(n))
         )
         if sys.byteorder == "big":
             samples.byteswap()
@@ -50,9 +61,12 @@ def main() -> int:
             with open(log, "a", encoding="utf-8") as f:
                 f.write(json.dumps({
                     "text": job["text"], "seed": seed,
-                    "voice": args.voice, "speed": args.speed,
+                    "voice": args.voice, "speed": args.speed, "lang": args.lang,
                 }) + "\n")
-        print(json.dumps({"out": job["out"], "seconds": n / RATE}), flush=True)
+        result = {"out": job["out"], "seconds": n / RATE}
+        if empty:
+            result["empty"] = True
+        print(json.dumps(result), flush=True)
     return 0
 
 

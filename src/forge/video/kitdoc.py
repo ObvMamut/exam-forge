@@ -3,10 +3,10 @@
 With no name, every public block of every ``forge.video.kit`` module; with a module
 name (``regression``), that module's blocks; for each, the constructor signature, the
 first paragraph of its docstring, its public trackers, its parts (public mobject
-attributes, with their class, whether they are a coordinate system with ``c2p``, and the
-roles the code colours them with), properties and methods. With a block name
-(``FitLine``), that block's whole docstring and each method's first docstring line. The
-skill points authors here rather than copying the kit's API.
+attributes, with their other names, their class, whether they are a coordinate system
+with ``c2p``, and the roles the code colours them with), properties and methods. With a
+block name (``FitLine``), that block's whole docstring and each method's first docstring
+line. The skill points authors here rather than copying the kit's API.
 
 Importing a kit module imports manim, so this module imports them only when asked.
 """
@@ -187,7 +187,7 @@ def _locals(
 
 def _resolve(name: str, namespace: dict) -> type | None:
     """The class ``name`` stands for in ``namespace``: a class, or the class a function
-    is annotated to return."""
+    is annotated to return; a mobject, or a coordinate system (``c2p``)."""
     from manim import Mobject
 
     obj = namespace.get(name)
@@ -197,11 +197,23 @@ def _resolve(name: str, namespace: dict) -> type | None:
             head = returned.split("[")[0].split("|")[0].strip()
             returned = obj.__globals__.get(head)
         obj = returned
-    return obj if inspect.isclass(obj) and issubclass(obj, Mobject) else None
+    if inspect.isclass(obj) and (issubclass(obj, Mobject) or hasattr(obj, "c2p")):
+        return obj
+    return None
+
+
+# Mobject methods that return the mobject itself: ``_axes(...).set_stroke(opacity=0)``
+# is still the ``Axes`` that ``_axes`` builds.
+_CHAINED = {"move_to", "shift", "scale", "next_to", "to_edge", "align_to", "rotate",
+            "center", "add", "stretch_to_fit_width", "stretch_to_fit_height"}
 
 
 def _made(expr: ast.AST, namespace: dict, funcs: dict[str, ast.AST]) -> tuple[type | None, bool]:
     """The mobject class an expression builds, and whether it is redrawn every frame."""
+    if (isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute)
+            and isinstance(expr.func.value, ast.Call)
+            and (expr.func.attr.startswith("set_") or expr.func.attr in _CHAINED)):
+        return _made(expr.func.value, namespace, funcs)
     if not (isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name)):
         return None, False
     if expr.func.id == "always_redraw" and expr.args:
@@ -215,44 +227,71 @@ def _made(expr: ast.AST, namespace: dict, funcs: dict[str, ast.AST]) -> tuple[ty
     return _resolve(expr.func.id, namespace), False
 
 
-def parts(cls: type) -> list[tuple[str, str, bool, list[str]]]:
+def parts(cls: type) -> list[tuple[str, str, bool, list[str], list[str]]]:
     """The block's public mobject attributes, in the order set: name, class (the first
-    public one of its bases), whether it is a coordinate system (has ``c2p``), and the
-    roles it is coloured with when the code names them.
+    public one of its bases), whether it is a coordinate system (has ``c2p``), the roles
+    it is coloured with when the code names them, and its other names.
 
     Read from the source, like ``trackers``: ``self.curve = always_redraw(lambda:
     _graph(..., ROLES["model"]))`` is a redrawn ``VMobject`` in ``model``. An attribute
-    whose class the code does not show (``plane.plot(...)``) is left out.
+    whose class the code does not show (``plane.plot(...)``) is left out. A second name
+    for a part (``self.axes = self.plane = _Plane(...)``, or ``self.axes =
+    self.density_plane`` anywhere in the class) is listed with it, and ``axes`` is the
+    name shown.
     """
     namespace = vars(sys.modules[cls.__module__])
     skip = set(trackers(cls))
-    found: dict[str, tuple[str, str, bool, list[str]]] = {}
+    found: dict[str, list] = {}  # first name -> [name, kind, coords, roles, aliases]
+    named: dict[str, str] = {}  # every name -> its part's first name
+    renames: list[tuple[list[str], str]] = []  # self.x = self.y: ([x], y), resolved last
     tree = ast.parse(textwrap.dedent(inspect.getsource(cls)))
     for method in (n for n in tree.body[0].body if isinstance(n, ast.FunctionDef)):
         names, funcs, values = _locals(method)
-        for node in ast.walk(method):
-            if not isinstance(node, ast.Assign):
-                continue
+        assigns = [n for n in ast.walk(method) if isinstance(n, ast.Assign)]
+        for node in sorted(assigns, key=lambda n: (n.lineno, n.col_offset)):  # source order
+            targets = [t.attr for t in node.targets
+                       if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name)
+                       and t.value.id == "self" and not t.attr.startswith("_")
+                       and t.attr not in skip]
             value = node.value
+            if (targets and isinstance(value, ast.Attribute)
+                    and isinstance(value.value, ast.Name) and value.value.id == "self"):
+                renames.append((targets, value.attr))
+                continue
+            new = [t for t in targets if t not in named]
+            if not new:
+                continue
             if isinstance(value, ast.Name):  # self.plane = low, with low = _Plane(...)
                 value = values.get(value.id, value)
             made, redrawn = _made(value, namespace, funcs)
             if made is None:
                 continue
-            for target in node.targets:
-                if not (isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name)
-                        and target.value.id == "self" and not target.attr.startswith("_")
-                        and target.attr not in skip and target.attr not in found):
-                    continue
-                public = next(c for c in made.__mro__ if not c.__name__.startswith("_"))
-                kind = f"{public.__name__}, redrawn" if redrawn else public.__name__
-                found[target.attr] = (target.attr, kind, hasattr(made, "c2p"),
-                                      _roles_in(value, names, funcs))
-    return list(found.values())
+            public = next((c for c in made.__mro__ if not c.__name__.startswith("_")
+                           and c is not object), made)
+            kind = public.__name__.lstrip("_")
+            found[new[0]] = [new[0], f"{kind}, redrawn" if redrawn else kind,
+                             hasattr(made, "c2p"), _roles_in(value, names, funcs), new[1:]]
+            named.update(dict.fromkeys(new, new[0]))
+    # Second names given later, wherever they stand (a part set in an ``if`` or in a
+    # method defined further down): until none names a part not yet resolved.
+    while any(of in named and set(targets) - named.keys() for targets, of in renames):
+        for targets, of in renames:
+            if of in named:
+                for name in (t for t in targets if t not in named):
+                    named[name] = named[of]
+                    found[named[of]][4].append(name)
+    for part in found.values():  # axes is the name shown
+        if "axes" in part[4]:
+            part[4] = [part[0]] + [a for a in part[4] if a != "axes"]
+            part[0] = "axes"
+    return [tuple(p) for p in found.values()]
 
 
-def _part(name: str, kind: str, coords: bool, roles: list[str]) -> str:
-    shown = f"{name} ({kind}"
+def _part(name: str, kind: str, coords: bool, roles: list[str], aliases: list[str]) -> str:
+    shown = f"{name} ("
+    if aliases:
+        shown += f"alias{'es' if len(aliases) > 1 else ''}: {', '.join(aliases)}; "
+    shown += kind
     if coords:
         shown += ", coordinates: c2p"
     if roles:

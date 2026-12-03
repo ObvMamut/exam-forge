@@ -20,7 +20,7 @@ import pytest
 pytest.importorskip("manim")
 
 from manim import (  # noqa: E402
-    LEFT, Animation, DecimalNumber, Dot, FadeOut, VGroup, VMobject, Wait, config,
+    LEFT, Animation, AnimationGroup, DecimalNumber, Dot, FadeOut, VGroup, VMobject, Wait, config,
 )
 
 from forge.video.kit.clustering import KMeans  # noqa: E402
@@ -358,6 +358,46 @@ def test_kmeans_keeps_its_data_apart_from_its_points_and_marks_centres_clearly()
     outline, cross = marker
     assert outline.get_stroke_color().to_hex().upper() == config.background_color.to_hex().upper()
     assert outline.get_stroke_width() > cross.get_stroke_width()
+
+
+def _drawn_beside(block, animation: Animation) -> int:
+    """Play ``animation`` frame by frame in a dry-run scene holding ``block``; the most
+    mobjects outside the block that showed something in any one frame."""
+    from manim import Scene, tempconfig
+
+    most = [0]
+
+    class Watching(Scene):
+        def update_to_time(self, t):
+            super().update_to_time(t)
+            inside = {id(m) for m in block.get_family()}
+            most[0] = max(most[0], sum(id(m) not in inside for m in _visible(self)))
+
+    with tempconfig({"dry_run": True, "frame_rate": 10, "verbosity": "WARNING",
+                     "progress_bar": "none"}):
+        scene = Watching()
+        scene.add(block)
+        scene.play(animation, run_time=1)
+    return most[0]
+
+
+def test_kmeans_hidden_centres_flash_and_trail_nothing():
+    """Without the centres, ``assign()`` and ``move()`` recolour and move them unseen:
+    no line flashes out of an invisible centre, no trail follows one."""
+    rng = np.random.default_rng(0)
+    points = np.vstack([rng.normal(c, 0.6, (8, 2)) for c in ([0, 0], [4, 1], [1, 4])])
+    km = KMeans(points, 3, points[[0, 1, 2]], show_centres=False)
+    assert _drawn_beside(km, km.assign()) == 0
+    assert _drawn_beside(km, km.move()) == 0
+    assert _seen_centres(km) == 0
+    # Revealed, the next steps draw them again.
+    assert _drawn_beside(km, AnimationGroup(km.reveal_centres(), km.assign())) > 0
+    assert _drawn_beside(km, km.move()) > 0
+    assert _seen_centres(km) == pytest.approx(1.0)
+
+
+def _seen_centres(km) -> float:
+    return max(float(m.get_stroke_opacity()) for m in km.markers.family_members_with_points())
 
 
 def _plot_size(axes) -> np.ndarray:

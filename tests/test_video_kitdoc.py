@@ -125,13 +125,28 @@ def _curve(axes, colour) -> VMobject:
     return axes.plot(lambda x: x, color=colour)
 
 
+class _Scale:
+    # a coordinate system that is not a mobject
+
+    def c2p(self, x, y=0):
+        return (x, y, 0)
+
+
 class Block(VGroup):
     def __init__(self):
         super().__init__()
         fit, _ = ROLES["model"], ROLES["data"]
         self.t = ValueTracker(0.0)
-        self.axes = axes = Axes()
+        self.axes = self.plane = axes = Axes()
         self.curve = _curve(axes, fit)
+        self.upper = Axes()
+        self.top = self.upper
+        self.scale = _Scale()
+        if fit:
+            self.lower = Axes()
+        self.bottom = self.lower  # shallower than the part it names
+        self._build()
+        self.edge = self.right  # names a part set by a method defined below
 
         def marker():
             x = self.t.get_value()
@@ -141,6 +156,9 @@ class Block(VGroup):
         self.mean = 3.0
         self.fitted = axes.plot(lambda x: x)
         self._hidden = Line()
+
+    def _build(self):
+        self.right = Axes()
 """
 
 
@@ -155,12 +173,19 @@ def test_parts_with_their_class_coordinates_and_roles(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "kitdoc_block", module)
     spec.loader.exec_module(module)
     # The tracker, a number, a part whose class the code does not show and a private
-    # part are left out; a function's return annotation gives its part's class.
+    # part are left out; a function's return annotation gives its part's class. A second
+    # name for a part, in the same statement or another one anywhere in the class, is
+    # listed with it.
     assert kitdoc.parts(module.Block) == [
-        ("axes", "Axes", True, []),
-        ("curve", "VMobject", False, ["model"]),
-        ("marker", "Line, redrawn", False, ["param"]),
+        ("axes", "Axes", True, [], ["plane"]),
+        ("curve", "VMobject", False, ["model"], []),
+        ("upper", "Axes", True, [], ["top"]),
+        ("scale", "Scale", True, [], []),
+        ("lower", "Axes", True, [], ["bottom"]),
+        ("marker", "Line, redrawn", False, ["param"], []),
+        ("right", "Axes", True, [], ["edge"]),
     ]
+    assert kitdoc._part(*kitdoc.parts(module.Block)[0]) == "axes (alias: plane; Axes, coordinates: c2p)"
 
 
 @needs_manim
@@ -171,6 +196,25 @@ def test_kit_blocks_show_their_coordinate_systems_and_part_roles(capsys):
     assert "curves (VGroup; class0, class1)" in two
     assert "readout (VGroup; error)" in two
     assert "crossings" not in two.split("parts:")[1].split("methods:")[0]  # data, not a part
+    assert "axes (alias: plane; VGroup, coordinates: c2p)" in two
+    assert " plane (" not in two  # listed once, as an alias of axes
+
+
+@needs_manim
+def test_every_plotting_block_lists_its_axes_once(capsys):
+    from forge.video import kitdoc
+
+    assert main(["video", "kit", "proba"]) == 0
+    cdf = _section(capsys.readouterr().out, "CdfTrace")
+    assert "axes (alias: density_plane; VGroup, coordinates: c2p)" in " ".join(cdf.split())
+    for module in kitdoc.kit_modules():
+        for cls in kitdoc.blocks(kitdoc._import(module)):
+            names = [p[0] for p in kitdoc.parts(cls)]
+            if hasattr(cls, "axes") or any("self.axes" in line for line in
+                                            kitdoc.inspect.getsource(cls).splitlines()):
+                assert names.count("axes") == 1, cls.__name__
+            aliases = [a for p in kitdoc.parts(cls) for a in p[4]]
+            assert not set(aliases) & set(names), cls.__name__
 
 
 @needs_manim

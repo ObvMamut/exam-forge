@@ -1,7 +1,8 @@
 """Narrated video pipeline: a TTS engine worker (narration) + manim (visuals) +
 ffmpeg (assembly).
 
-A video project is a directory holding ``video.yaml`` and ``scenes.py``. Each
+A video project is a directory holding ``video.yaml`` and ``scenes.py`` (or
+several scene files, each scene naming its own as ``file``). Each
 step writes next to them and is idempotent: an output newer than its inputs is
 left alone.
 
@@ -25,6 +26,7 @@ from forge.video.frames import frames
 from forge.video.render import render, render_scene
 from forge.video.spec import VideoScene, VideoSpec, load_spec, split_sentences
 from forge.video.tts import tts
+from forge.video.voicetest import register as register_voice_test
 
 __all__ = [
     "VideoScene", "VideoSpec", "assemble", "build", "check", "frames", "load_spec",
@@ -79,3 +81,4 @@ def register(sub: argparse._SubParsersAction) -> None:
         lambda a: check(a.dir))
     add("build", "run tts, render, assemble and frames", lambda a: build(a.dir))
     kitdoc.register(steps)
+    register_voice_test(steps)
