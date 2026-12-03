@@ -101,20 +101,26 @@ sentence. `forge video tts --no-qc` skips that check; the next run without it ch
 clips it made. The check listens for the language in `lang:` of `video.yaml` (`fr`,
 `fr-FR` and `FR` are all French), or else the one in the voice name
 (`fr_FR-siwis-medium`: French). In French and English both texts are read into words,
-numbers and minus signs the same way, so what the transcriber writes as digits or symbols
-matches the narration in words: `30 %` and `trente pour cent`, `0,45` and
+numbers, minus signs and powers the same way, so what the transcriber writes as digits
+or symbols matches the narration in words: `30 %` and `trente pour cent`, `0,45` and
 `zéro virgule quarante-cinq` (or `quatre cinq`), `σ²/n` and `sigma au carré sur n`, `10³`
 and `dix puissance trois`, `3/4` and `trois quarts`, `XIXe` and `dix-neuvième`,
-`2015-2019` and `deux mille quinze à deux mille dix-neuf`. A clip whose numbers and minus
-signs differ from the sentence's, in value or in order, fails whatever else matches. A
-dash is a minus by what stands around it: `n-1`, `n - 1`, `-1,96` and `x - μ` hold one,
-like `n moins un`; `Covid-19`, `écart-type` and the range `12-15` do not. `un` and `une`
-are always the number 1, so a dropped article fails. When a clip says its sentence right
-but the transcriber writes it another way that the check rejects, the error prints a
-`qc_accept:` entry to paste into `video.yaml` (the sentence and the text heard): listen to
-the take first, and never list one that says a different word or number. In other
-languages digits are compared as digits: write such a number in digits in the narration
-and give its spoken form in `pronunciation:`.
+`2015-2019` and `deux mille quinze à deux mille dix-neuf`, `±` and `+/-` and
+`plus ou moins`. A clip whose numbers, minus signs and powers differ from the sentence's,
+in value or in order, fails whatever else matches. A dash is a minus by what stands
+around it: `n-1`, `n - 1`, `-1,96`, `x - μ`, `x̄ - μ`, `θ chapeau - θ` and `(a+b) - c`
+hold one, like `n moins un`; `Covid-19`, `écart-type` and the range `12-15` do not. A
+power is said with `au carré`, `au cube` or `puissance` and written with `²`, `³` or `^`:
+`sigma deux` does not match `σ²`, nor `sigma au carré` a bare `σ2`, nor
+`dix puissance moins trois` the `10 - 3` of `dix moins trois` (the `khi-deux` test is
+the exception: `χ²`, `χ2` and `khi carré` all read `khi deux`). `un` and `une` are
+always the number 1, so a dropped article fails. When a clip says its sentence right
+but the transcriber writes it another way that the check rejects (a bare `σ2` for
+`sigma au carré`, `0,3` for `trente pour cent`), the error prints a `qc_accept:` entry to
+paste into `video.yaml` (the sentence and the text heard): listen to the take first, and
+never list one that says a different word or number. In other languages digits are
+compared as digits: write such a number in digits in the narration and give its spoken
+form in `pronunciation:`.
 
 `/exam-forge:video` picks the voice from the course's language: `fr_FR-siwis-medium` for
 French, `en_US-lessac-medium` for English, and a medium
