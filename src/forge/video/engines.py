@@ -61,6 +61,13 @@ class EngineInfo:
     # for one with what the engine reads (an attribution, or the licence's address); "" when
     # it asks for none.
     credit: str
+    # Names what the worker makes of a text: part of every clip's cache key. It changes
+    # whenever the worker's output for the same text, voice, seed and speed would change:
+    # a weights pin (``REVISION`` in the worker) or a worker default (OmniVoice's
+    # ``NUM_STEP``) moves, another model, a pinned package that sounds different. The
+    # clips made before are then made again; a test checks that it names the worker's
+    # pins. Empty for the transcriber and for an engine from FORGE_TTS_ENGINE_PATH.
+    revision: str = ""
 
 
 # torch and torchaudio are pinned as a pair: torchaudio 2.11.1 declares torch>=2.11 but
@@ -78,6 +85,7 @@ ENGINES: dict[str, EngineInfo] = {
         code_licence="GPL-3.0-or-later",
         weights_licence="each voice under its own licence (see its MODEL_CARD)",
         credit="",
+        revision="piper-1",
     ),
     "omnivoice": EngineInfo(
         name="omnivoice",
@@ -94,6 +102,7 @@ ENGINES: dict[str, EngineInfo] = {
         credit="Speech synthesis: OmniVoice (k2-fsa), model weights from "
         "https://huggingface.co/k2-fsa/OmniVoice, CC BY-NC as stated there: non-commercial "
         "use only.",
+        revision="omnivoice-16steps-3fc979d",
     ),
     "qwen3": EngineInfo(
         name="qwen3",
@@ -105,6 +114,7 @@ ENGINES: dict[str, EngineInfo] = {
         code_licence="Apache-2.0",
         weights_licence="Apache-2.0 (Qwen/Qwen3-TTS-12Hz-0.6B-Base)",
         credit="",
+        revision="qwen3-5d83992",
     ),
     "xtts": EngineInfo(
         name="xtts",
@@ -121,6 +131,7 @@ ENGINES: dict[str, EngineInfo] = {
         # The licence asks that whoever gets the output also gets its terms or their address.
         credit="Speech synthesis: XTTS-v2 (Coqui), under the Coqui Public Model License 1.0.0, "
         "https://coqui.ai/cpml: non-commercial use only.",
+        revision="xtts-6c2b0d7",
     ),
     "pocket": EngineInfo(
         name="pocket",
@@ -134,6 +145,7 @@ ENGINES: dict[str, EngineInfo] = {
         credit="Speech synthesis: Pocket TTS by Kyutai, model weights from "
         "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning, CC BY 4.0 "
         "(https://creativecommons.org/licenses/by/4.0/).",
+        revision="pocket-1",
     ),
 }
 

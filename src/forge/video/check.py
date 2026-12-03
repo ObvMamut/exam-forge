@@ -1,4 +1,7 @@
-"""``forge video check``: which scenes move, read from ``scenes.py`` without running it.
+"""``forge video check``: which scenes move, read from their files without running them.
+
+Each scene is read from its file: ``scenes.py``, or the scene's ``file`` in
+``video.yaml``.
 
 A scene "moves" when its class uses any of: a transform (``Transform``,
 ``ReplacementTransform``, ``TransformMatchingTex``, ``FadeTransform``, ...),
@@ -161,19 +164,29 @@ def analyse(source: str, kit_names: set[str] | None = None) -> dict[str, SceneMo
 def check(project: Path) -> int:
     project = project.resolve()
     spec = load_spec(project)
-    path = project / "scenes.py"
-    if not path.exists():
-        print(f"no scenes.py in {project}: write the scenes before checking them", file=sys.stderr)
+    files = list(dict.fromkeys(s.file for s in spec.scenes)) or ["scenes.py"]
+    absent = [f for f in files if not (project / f).exists()]
+    for f in absent:
+        print(f"no {f} in {project}: write the scenes before checking them", file=sys.stderr)
+    if absent:
         return 1
-    try:
-        found = analyse(path.read_text(encoding="utf-8"))
-    except SyntaxError as e:
-        print(f"{path}:{e.lineno}: {e.msg}", file=sys.stderr)
+    by_file = {}
+    for f in files:
+        path = project / f
+        try:
+            by_file[f] = analyse(path.read_text(encoding="utf-8"))
+        except SyntaxError as e:
+            print(f"{path}:{e.lineno}: {e.msg}", file=sys.stderr)
+            return 1
+    failed = False
+    for f in files:
+        missing = [s.cls for s in spec.scenes if s.file == f and s.cls not in by_file[f]]
+        if missing:
+            print(f"{', '.join(missing)} not defined in {f}", file=sys.stderr)
+            failed = True
+    if failed:
         return 1
-    missing = [s.cls for s in spec.scenes if s.cls not in found]
-    if missing:
-        print(f"{', '.join(missing)} not defined in scenes.py", file=sys.stderr)
-        return 1
+    found = {s.cls: by_file[s.file][s.cls] for s in spec.scenes}
     durations = None
     if (project / "timings.json").exists():
         timings = read_timings(project).scenes

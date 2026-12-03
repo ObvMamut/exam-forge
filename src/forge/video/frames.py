@@ -49,11 +49,12 @@ def frame_times(timing: SceneTiming, length: float, fps: float) -> list[float]:
     return [i / fps for i in [*frames, last]]
 
 
-def contact_sheet(video: Path, times: list[float], out: Path, full: Path | None = None) -> None:
+def contact_sheet(video: Path, times: list[float], out: Path, full: Path | None = None,
+                  fps: float | None = None) -> None:
     """Tile the frames of ``video`` at ``times`` into ``out`` (PNG), ``TILE_WIDTH`` wide
     and at most ``COLUMNS`` to a row; with ``full``, also write each frame at full
-    resolution as ``full/NN.png``."""
-    fps = _frame_rate(video)
+    resolution as ``full/NN.png``. ``fps``: the video's frame rate, if already known."""
+    fps = fps or _frame_rate(video)
     columns = min(COLUMNS, len(times))
     rows = math.ceil(len(times) / columns)
     with tempfile.TemporaryDirectory() as tmp:
@@ -80,7 +81,8 @@ def contact_sheet(video: Path, times: list[float], out: Path, full: Path | None 
 
 def frames(project: Path, only: str | None = None, full: bool = False) -> int:
     """Write the contact sheet of each rendered scene (or of ``only``) that is older
-    than its render; with ``full``, its full-resolution frames too."""
+    than its render; with ``full``, its full-resolution frames too. A sheet rewritten
+    without ``full`` deletes the full-resolution frames of the earlier render."""
     project = project.resolve()
     spec = load_spec(project)
     scenes = [s for s in spec.scenes if only in (None, s.id)]
@@ -106,6 +108,12 @@ def frames(project: Path, only: str | None = None, full: bool = False) -> int:
             and not all(_fresh(full_dir / f"{i:02d}.png", video) for i in range(tiles))
         )
         if stale:
-            times = frame_times(timing, _probe(video), _frame_rate(video))
-            contact_sheet(video, times, sheet, full_dir)
+            fps = _frame_rate(video)
+            contact_sheet(video, frame_times(timing, _probe(video), fps), sheet, full_dir, fps)
+            if full_dir is None and (out_dir / scene.id).is_dir():
+                # Frames of the earlier render: they would no longer match the sheet.
+                for old in (out_dir / scene.id).glob("*.png"):
+                    old.unlink()
+                if not any((out_dir / scene.id).iterdir()):
+                    (out_dir / scene.id).rmdir()
     return 0

@@ -56,7 +56,8 @@ class KMeans(VGroup):
     ``class1``, then ``class2``.. when the course defines them), ``init`` (k x 2
     starting centres; by default k distinct points drawn with ``seed``),
     ``seed=0``, ``width=9``, ``height=6.2``, ``show_centres=True`` (False:
-    start without the centres, which still move with the steps).
+    start without the centres, which still move with the steps, unseen: no
+    line flashes from a hidden centre and no trail follows one).
 
     Attributes: ``data`` (the points, n x 2), ``axes`` (invisible, for
     ``c2p``), ``dots``, ``markers`` (the centres), ``colours`` (of the
@@ -111,6 +112,8 @@ class KMeans(VGroup):
             self._marker(c, colour) for c, colour in zip(self.centers, self.colours)
         ))
         self._centre_opacity = _opacities(self.markers)
+        # Set when the animation that shows them is made, as the steps' animations are.
+        self._centres_shown = show_centres
         if not show_centres:
             self.markers.set_opacity(0)
         self.add(self.axes, self.dots, self.markers)
@@ -146,8 +149,10 @@ class KMeans(VGroup):
         flashes, recolour = [], []
         for dot, j in zip(self.dots, labels):
             colour = self.colours[j]
-            line = Line(self.markers[j].get_center(), dot.get_center(), color=colour, stroke_width=2.5)
-            flashes.append(ShowPassingFlash(line, time_width=0.6))
+            if self._centres_shown:
+                line = Line(self.markers[j].get_center(), dot.get_center(), color=colour,
+                            stroke_width=2.5)
+                flashes.append(ShowPassingFlash(line, time_width=0.6))
             recolour.append(dot.animate.set_color(colour))
         return AnimationGroup(*flashes, *recolour, UpdateFromAlphaFunc(self.markers, show))
 
@@ -158,7 +163,7 @@ class KMeans(VGroup):
         trails, moves = [], []
         for marker, c in zip(self.markers, new):
             start, target = marker.get_center(), self.axes.c2p(*c)
-            if np.linalg.norm(target - start) > 1e-6:
+            if self._centres_shown and np.linalg.norm(target - start) > 1e-6:
                 trails.append(_trail(start, target))
             moves.append(marker.animate.move_to(target))
         self.centers = new
@@ -166,6 +171,7 @@ class KMeans(VGroup):
 
     def reveal_centres(self) -> Animation:
         """Fade the centres in where they are (nothing changes if they show)."""
+        self._centres_shown = True
         return _Appear(self.markers, self._centre_opacity)
 
     def _wss(self) -> float:

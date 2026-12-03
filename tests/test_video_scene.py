@@ -571,6 +571,106 @@ def test_force_renders_fresh_scenes(tmp_path, monkeypatch, capsys):
     assert render.render(tmp_path, force=True) == 0 and sorted(done[1:]) == ["a", "b"]
 
 
+def _two_files(project: Path, monkeypatch) -> list[str]:
+    """Scenes a and b in scenes.py, c in scenes_b.py, all rendered; render_scene stubbed
+    to record what it is asked to render, and with which file, and to touch its render."""
+    from forge.video import render
+
+    (project / "video.yaml").write_text(
+        "title: T\nquality: l\nscenes:\n"
+        "  - id: a\n    cls: A\n    narration: Un. Deux. Trois.\n"
+        "  - id: b\n    cls: B\n    narration: Un. Deux. Trois.\n"
+        "  - id: c\n    cls: C\n    narration: Un. Deux. Trois.\n    file: scenes_b.py\n"
+    )
+    write_timings(project, Timings(scenes={"a": TIMING, "b": TIMING, "c": TIMING}))
+    for scene in ("a", "b", "c"):
+        _rendered(project, scene, TIMING, quality="l")
+    (project / "scenes_b.py").write_text("# scenes\n")
+    old = 1_000_000_000
+    os.utime(project / "scenes_b.py", ns=(old, old))
+    done: list[str] = []
+
+    class Pool:  # runs in this process, so the stub below is seen
+        def __init__(self, max_workers):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def submit(self, fn, *args):
+            from concurrent.futures import Future
+
+            future = Future()
+            future.set_result(fn(*args))
+            return future
+
+    def render_scene(p, spec, scene, timing):
+        done.append(f"{scene.id}:{scene.file}")
+        os.utime(p / "render" / f"{scene.id}.mp4")  # rendered now
+        return []
+
+    monkeypatch.setattr(render, "ProcessPoolExecutor", Pool)
+    monkeypatch.setattr(render, "render_scene", render_scene)
+    return done
+
+
+def test_an_edit_to_one_scenes_file_renders_only_its_scenes(tmp_path, monkeypatch):
+    from forge.video.render import render
+
+    done = _two_files(tmp_path, monkeypatch)
+    assert render(tmp_path) == 0 and done == []
+    os.utime(tmp_path / "scenes_b.py")  # edited
+    assert render(tmp_path) == 0 and done == ["c:scenes_b.py"]
+    os.utime(tmp_path / "scenes.py")
+    assert render(tmp_path) == 0 and sorted(done[1:]) == ["a:scenes.py", "b:scenes.py"]
+
+
+def test_render_scene_runs_manim_on_the_scene_s_file(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from forge.video import render
+    from forge.video.spec import load_spec
+
+    (tmp_path / "video.yaml").write_text(
+        "title: T\nscenes:\n  - id: c\n    cls: C\n    narration: Un.\n    file: scenes_b.py\n")
+    spec = load_spec(tmp_path)
+    calls = []
+    monkeypatch.setattr(render.subprocess, "run", lambda cmd, **kw: calls.append(cmd)
+                        or SimpleNamespace(returncode=1, stdout="", stderr="stopped here"))
+    with pytest.raises(render.RenderFailed):
+        render.render_scene(tmp_path, spec, spec.scenes[0], TIMING)
+    assert calls[0][-2:] == ["scenes_b.py", "C"]
+
+
+def test_render_with_a_missing_scenes_file_says_so_in_one_line(tmp_path, monkeypatch, capsys):
+    from forge.video.render import render
+
+    done = _two_files(tmp_path, monkeypatch)
+    (tmp_path / "scenes_b.py").unlink()
+    assert render(tmp_path, force=True) == 1 and done == []
+    assert capsys.readouterr().err.splitlines() == [
+        f"no scenes_b.py in {tmp_path} (scene c): write the scenes before rendering them"]
+
+
+@pytest.mark.parametrize("name", ["sub/scenes.py", "..\\scenes.py", "/tmp/scenes.py", "..",
+                                  "scenes.txt", ""])
+def test_a_scene_file_is_a_python_file_of_the_project_folder(name):
+    from pydantic import ValidationError
+
+    from forge.video.spec import VideoSpec
+
+    scene = {"id": "a", "cls": "A", "narration": "Un.", "file": name}
+    with pytest.raises(ValidationError, match="file"):
+        VideoSpec.model_validate({"title": "T", "scenes": [scene]})
+    scene["file"] = "scenes_b.py"
+    assert VideoSpec.model_validate({"title": "T", "scenes": [scene]}).scenes[0].file == "scenes_b.py"
+    del scene["file"]
+    assert VideoSpec.model_validate({"title": "T", "scenes": [scene]}).scenes[0].file == "scenes.py"
+
+
 def test_render_without_timing_for_a_scene_names_tts(tmp_path, capsys):
     from forge.video.render import render
 
@@ -695,6 +795,30 @@ def test_frames_full_writes_each_tile_at_full_size_for_one_scene(tmp_path, capsy
     assert (project / "frames" / "a" / "00.png").stat().st_mtime_ns == before
     assert main(["video", "frames", str(project), "--scene", "c"]) == 1
     assert "no scene 'c'" in capsys.readouterr().err
+
+
+@needs_ffmpeg
+def test_frames_without_full_drops_full_frames_of_an_older_render(tmp_path, monkeypatch):
+    """A new render makes the sheet stale; rewritten without ``--full``, it takes the
+    full-size frames of the old render with it rather than leave them disagreeing."""
+    import forge.video.frames as frames_module
+
+    project = _frames_project(tmp_path)
+    assert frames_module.frames(project, "a", full=True) == 0
+    full_dir = project / "frames" / "a"
+    assert len(list(full_dir.glob("*.png"))) == 3
+    sheet = project / "frames" / "a.png"
+    video = project / "render" / "a.mp4"
+    before = sheet.stat().st_mtime_ns
+    later = sheet.stat().st_mtime + 10
+    os.utime(video, (later, later))  # rendered again
+    probes = []
+    real = frames_module._frame_rate
+    monkeypatch.setattr(frames_module, "_frame_rate", lambda v: probes.append(v) or real(v))
+    assert frames_module.frames(project, "a") == 0
+    assert sheet.stat().st_mtime_ns != before  # rewritten
+    assert not full_dir.exists() or not list(full_dir.glob("*.png"))
+    assert len(probes) == 1  # the frame rate is probed once per scene
 
 
 # --- slow: real renders ----------------------------------------------------------------

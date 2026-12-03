@@ -2,9 +2,10 @@
 
 A scene's render is ``render/<id>.mp4``; ``render/<id>.json`` holds the
 quality and the scene timing it was rendered with. A scene is rendered again
-when ``scenes.py`` or the course's ``video_style.yaml`` is newer than its
-render, or when its timing or the quality changed, so a narration edit
-re-renders only the scenes it touches; ``force`` renders regardless.
+when its file (``scenes.py``, or the scene's ``file`` in ``video.yaml``) or the
+course's ``video_style.yaml`` is newer than its render, or when its timing or
+the quality changed, so a narration edit re-renders only the scenes it touches,
+and an edit to one file only that file's scenes; ``force`` renders regardless.
 """
 
 from __future__ import annotations
@@ -67,13 +68,15 @@ class RenderRecord(BaseModel):
     timing: SceneTiming
 
 
-def is_stale(project: Path, scene_id: str, timing: SceneTiming, quality: str) -> bool:
+def is_stale(project: Path, scene_id: str, timing: SceneTiming, quality: str,
+             file: str = "scenes.py") -> bool:
+    """Whether scene ``scene_id``, defined in ``file``, needs rendering again."""
     render_dir = project / "render"
     out = render_dir / f"{scene_id}.mp4"
     dump = render_dir / f"{scene_id}.json"
     if not dump.exists():
         return True
-    if not _fresh(out, project / "scenes.py", project.resolve().parent / "video_style.yaml"):
+    if not _fresh(out, project / file, project.resolve().parent / "video_style.yaml"):
         return True
     try:
         record = RenderRecord.model_validate_json(dump.read_text(encoding="utf-8"))
@@ -96,7 +99,7 @@ def render_scene(
     proc = subprocess.run(
         [sys.executable, "-m", "manim", f"-q{spec.quality}", "--disable_caching",
          "--progress_bar", "none", "--media_dir", str(media), "-o", scene.id,
-         "scenes.py", scene.cls],
+         scene.file, scene.cls],
         cwd=project, env=env, capture_output=True, text=True,
     )
     if proc.returncode != 0:
@@ -139,9 +142,19 @@ def render(
     timed = scenes_timed(project, scenes, read_timings(project))
     if timed is None:
         return 1
-    stale = [s for s in scenes if force or is_stale(project, s.id, timed[s.id], spec.quality)]
+    stale = [s for s in scenes
+             if force or is_stale(project, s.id, timed[s.id], spec.quality, s.file)]
     if not stale:
         return 0
+    missing = {}
+    for s in stale:
+        if not (project / s.file).exists():
+            missing.setdefault(s.file, []).append(s.id)
+    for file, ids in missing.items():
+        print(f"no {file} in {project} (scene{'s' * (len(ids) > 1)} {', '.join(ids)}): "
+              f"write the scenes before rendering them", file=sys.stderr)
+    if missing:
+        return 1
     (project / "render").mkdir(exist_ok=True)
     failed: list[str] = []
     with ProcessPoolExecutor(max_workers=min(jobs or default_jobs(), len(stale))) as pool:

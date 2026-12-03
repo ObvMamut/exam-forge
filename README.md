@@ -107,18 +107,34 @@ forge setup-video        # checks ffmpeg, LaTeX, dvisvgm, manim; installs piper 
 and has faster-whisper transcribe it on the CPU: a clip that does not match its sentence
 is synthesised again, and after three failed tries the command exits 1 and names the
 sentence. `forge video tts --no-qc` skips that check; the next run without it checks the
-clips it made. The check listens for the language in `lang:` of `video.yaml` (`fr`,
-`fr-FR` and `FR` are all French), or else the one in the voice name
+clips it made. A take with no sound, or too quiet to use (a peak below about −42 dBFS),
+is made again with the next seed, check or not, and after three such takes the command
+exits 1 and names the sentence. A clip is cached by
+its spoken text, the engine and its revision, the voice, seed, speed and `lang:`, so
+changing any of them, or an engine update that changes its sound, makes the clips again.
+The command ends with each scene's length and words, then two paces in words per minute:
+the spoken pace (over the sentences only) and the overall pace (pauses included), from
+which a lecture's length is budgeted. The check listens for the language in `lang:` of
+`video.yaml` (`fr`, `fr-FR` and `FR` are all French), or else the one in the voice name
 (`fr_FR-siwis-medium`: French). In French and English both texts are read into words,
 numbers, minus signs and powers the same way, so what the transcriber writes as digits
 or symbols matches the narration in words: `30 %` and `trente pour cent`, `0,45` and
-`zéro virgule quarante-cinq` (or `quatre cinq`), `σ²/n` and `sigma au carré sur n`, `10³`
-and `dix puissance trois`, `3/4` and `trois quarts`, `XIXe` and `dix-neuvième`,
-`2015-2019` and `deux mille quinze à deux mille dix-neuf`, `±` and `+/-` and
-`plus ou moins`. A clip whose numbers, minus signs and powers differ from the sentence's,
-in value or in order, fails whatever else matches. A dash is a minus by what stands
-around it: `n-1`, `n - 1`, `-1,96`, `x - μ`, `x̄ - μ`, `θ chapeau - θ` and `(a+b) - c`
-hold one, like `n moins un`; `Covid-19`, `écart-type` and the range `12-15` do not. A
+`zéro virgule quarante-cinq` (or `quatre cinq`; the digits after the comma count as
+written or said, so `1,20` is `un virgule vingt`, not `un virgule deux`), `σ²/n` and
+`sigma au carré sur n`, `10³` and `dix puissance trois`, `3/4` and `trois quarts`, `XIXe`
+and `dix-neuvième`, `2015-2019` and `deux mille quinze à deux mille dix-neuf`, `±` and
+`+/-` and `plus ou moins`. A French number the transcriber writes apart is one number
+where the grammar allows it: `20 et 1` is `vingt et un`, `4 20 10` `quatre-vingt-dix`,
+`60 10` `soixante-dix`, `1000 200` `mille deux cents`, `2000 20` `deux mille vingt`,
+`1000 et 1` `mille et un`, but `20 et 2` stays two numbers. A clip whose numbers, minus
+signs and powers differ from the sentence's, in value or in order, fails whatever else
+matches; so does one whose one-letter variables differ (`prenons n observations` heard
+`prenons l'observation`): a letter said as a letter must be heard, in order, as that
+letter, its name (`ène`, `ixe`, `i grec`) or a word that sounds like it (`cas` for `k`).
+`a`, `à`, the `y` of `il y a`, an elision (`l'`, `n'`) and a letter right after a number
+(`20 h`, `10 x`) are not variables. A dash is a minus by what stands around it: `n-1`,
+`n - 1`, `-1,96`, `x - μ`, `x̄ - μ`, `θ chapeau - θ` and `(a+b) - c` hold one, like
+`n moins un`; `Covid-19`, `écart-type` and the range `12-15` do not. A
 power is said with `au carré`, `au cube` or `puissance` and written with `²`, `³` or `^`:
 `sigma deux` does not match `σ²`, nor `sigma au carré` a bare `σ2`, nor
 `dix puissance moins trois` the `10 - 3` of `dix moins trois` (the `khi-deux` test is
@@ -126,8 +142,11 @@ the exception: `χ²`, `χ2` and `khi carré` all read `khi deux`). `un` and `un
 always the number 1, so a dropped article fails. When a clip says its sentence right
 but the transcriber writes it another way that the check rejects (a bare `σ2` for
 `sigma au carré`, `0,3` for `trente pour cent`), the error prints a `qc_accept:` entry to
-paste into `video.yaml` (the sentence and the text heard): listen to the take first, and
-never list one that says a different word or number. In other languages digits are
+paste into `video.yaml` (the sentence and the text heard; none for a silent take, which
+no entry clears): listen to the take first, and never list one that says a different
+word or number. A `pronunciation:` entry that
+spells letters (`k-nn: ka-ène-ène`, `i.i.d.: i, i, dé`) lets the transcript write them
+glued, spaced or dotted (`KNN`, `K N N`, `k.n.n.`). In other languages digits are
 compared as digits: write such a number in digits in the narration and give its spoken
 form in `pronunciation:`.
 
@@ -211,7 +230,9 @@ are pinned by the `pocket-tts` version.
 
 To move a pin:
 
-1. Set `REVISION` to the new commit hash.
+1. Set `REVISION` to the new commit hash, and the engine's `revision` in
+   `src/forge/video/engines.py` to name it (a test checks that the two agree). That
+   `revision` is part of every clip's cache key, so the clips are made again.
 2. Run `forge setup-video --engine <engine>` to fetch it; the `xtts` worker also makes a
    fresh writable copy.
 3. Check the voice again before using it for a course: the takes change with the weights.
@@ -243,7 +264,7 @@ Laptop GPU (4 GB):
 
   The transcript check does not rank steps or speeds: its pass counts are not monotone
   and one sentence drives them. `NUM_STEP` in `src/forge/video/workers/omnivoice.py` sets
-  the default.
+  the default; the engine's `revision` names it too.
 - **The transcript check:** it then runs on the CPU. It took 45 s for a 12-sentence test
   narration.
 
