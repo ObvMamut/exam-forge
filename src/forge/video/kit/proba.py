@@ -975,8 +975,10 @@ class JointTable(VGroup):
     after another, between the rows (or columns) rather than over the numbers,
     while the table's own numbers dim; then the sums appear there (the law of
     one variable). After ``condition()`` it goes back to the joint law first, as
-    ``reset()``, since the margins sum the joint law. ``condition(axis, index)`` picks one row or
-    column, dims the rest and renormalises the picked line into a conditional
+    ``reset()``, since the margins sum the joint law: three steps (back to the
+    joint law, the copies sliding, the sums) in the beat's run time instead of
+    two, so give that beat more time. ``condition(axis, index)`` picks one row
+    or column, dims the rest and renormalises the picked line into a conditional
     law, rounded at ``decimals`` by largest remainder so that the numbers shown
     add up to 1 as shown; ``reset()`` goes back to the joint law.
 
@@ -1037,7 +1039,11 @@ class JointTable(VGroup):
         self.move_to([0, 0, 0])
 
     def marginal(self, axis: int) -> Animation:
-        """Slide the numbers into the margin sums of ``axis`` (as ``table.sum(axis)``)."""
+        """Slide the numbers into the margin sums of ``axis`` (as ``table.sum(axis)``).
+
+        After ``condition()``, the joint law comes back first: three steps in the same
+        run time instead of two, so give that beat more time.
+        """
         if axis not in (0, 1):
             raise ValueError("axis is 0 (column sums, below) or 1 (row sums, on the right)")
         k, m = self.table.shape
