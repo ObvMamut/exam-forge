@@ -75,5 +75,7 @@ class Lecture(_Model):
     slug: str
     title: str
     lang: str
+    # the decimal separator of every number a widget prints (the lecture's own text is the author's)
+    decimal: Literal[".", ","] = "."
     source_note: str
     steps: list[Step] = Field(min_length=1)

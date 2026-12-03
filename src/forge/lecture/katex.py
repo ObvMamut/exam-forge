@@ -11,6 +11,8 @@ from importlib import resources
 from markdown_it import MarkdownIt
 from mdit_py_plugins.dollarmath import dollarmath_plugin
 
+from forge.lecture.typography import typography_plugin
+
 
 class TexError(ValueError):
     """KaTeX rejected item ``index`` of a ``render_tex`` batch."""
@@ -55,7 +57,7 @@ class MathBatch:
     collected; ``resolve`` swaps the placeholders for KaTeX html.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, lang: str | None = None) -> None:
         self.items: list[tuple[str, bool]] = []
         self.origins: list[object] = []
         self.origin: object = None
@@ -63,6 +65,7 @@ class MathBatch:
         self._md = MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"])
         self._md.disable("image")
         dollarmath_plugin(self._md, allow_labels=False, renderer=self._math)
+        typography_plugin(self._md, lang)
 
     def _math(self, tex: str, opts: dict) -> str:
         return self.tex(tex, bool(opts.get("display_mode")))
@@ -86,9 +89,9 @@ class MathBatch:
         return _PLACEHOLDER.sub(lambda m: rendered[int(m.group(1))], html)
 
 
-def md_to_html(md: str) -> str:
+def md_to_html(md: str, lang: str | None = None) -> str:
     """Markdown to html; ``$..$`` and ``$$..$$`` become server-rendered KaTeX."""
-    batch = MathBatch()
+    batch = MathBatch(lang)
     html = batch.md(md)
     batch.render()
     return batch.resolve(html)

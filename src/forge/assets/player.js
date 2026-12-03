@@ -17,7 +17,7 @@
       example: "Exemple", summary: "À retenir", formula: "Formule",
       derivation: "Démonstration", viz: "Visualisation", trap: "Piège",
       exam: "Annale", solution: "Correction", prev: "Précédent", next: "Suivant",
-      playHint: "Espace : lecture / pause", of: "sur",
+      playHint: "Espace\u202f: lecture / pause", of: "sur",
     },
     en: {
       intuition: "Intuition", definition: "Definition", property: "Property",
@@ -28,6 +28,7 @@
     },
   };
 
+  var MIN_DRAWING = 180; // px: below this a widget's drawing is unreadable, the step scrolls instead
   var data = null;
   var L = LABELS.en;
   var stage, bar, posEl, prevBtn, nextBtn;
@@ -66,7 +67,7 @@
     var body = h("div", "body");
     root.appendChild(gutter);
     root.appendChild(body);
-    return { root: root, body: body };
+    return { root: root, gutter: gutter, body: body };
   }
 
   function staticView(root, max, apply) {
@@ -165,9 +166,10 @@
     var mountEl = h("div", "vizmount");
     box.appendChild(mountEl);
     f.body.appendChild(box);
-    var hint = text("div", "hint", L.playHint);
+    // the Space hint sits in the gutter, under the step's kind: the body keeps its height for the widget
+    var hint = text("span", "sub hint", L.playHint);
     hint.hidden = true;
-    f.body.appendChild(hint);
+    f.gutter.appendChild(hint);
     if (step.caption_html != null) f.body.appendChild(h("div", "prose caption", H(step.caption_html)));
 
     var handle = null;
@@ -194,6 +196,8 @@
         var wl = String((data && data.lang) || "").slice(0, 2).toLowerCase();
         params.lang = wl === "fr" ? "fr" : "en";
       }
+      // every number a widget prints uses the lecture's decimal separator
+      if (!(step.params && step.params.decimal)) params.decimal = (data && data.decimal) || ".";
       var ctl = {
         onPlay: function (fn) { playFns.push(fn); },
         onStep: function (fn) { stepFns.push(fn); },
@@ -208,7 +212,44 @@
       stepsCount = (handle && handle.stepsCount | 0) || 0;
       shownFrag = 0;
       hint.hidden = playFns.length === 0;
+      fitDrawing(true);
     }
+
+    /* The widget and its caption fit the stage without scrolling: the widget's drawing
+     * (its largest svg or canvas) scales down by what the step overflows, down to
+     * MIN_DRAWING px. `fresh` starts from the widget's own size (mount, window resize);
+     * otherwise the drawing only shrinks further (a readout that grew a line). */
+    var natural = new WeakMap();
+    function fitDrawing(fresh) {
+      var drawings = [].filter.call(mountEl.querySelectorAll("svg, canvas"), function (d) {
+        return d.parentNode && d.parentNode.tagName !== "SPAN" && !(d.parentNode.closest && d.parentNode.closest("svg"));
+      });
+      if (!drawings.length || !f.root.isConnected) return;
+      drawings.forEach(function (d) {
+        if (!natural.has(d)) natural.set(d, d.style.maxHeight);
+        if (fresh) d.style.maxHeight = natural.get(d);
+      });
+      var over = overflow();
+      if (over <= 1) return;
+      drawings.sort(function (a, b) { return b.getBoundingClientRect().height - a.getBoundingClientRect().height; });
+      for (var i = 0; i < drawings.length && over > 1; i++) {
+        var h = drawings[i].getBoundingClientRect().height;
+        var target = Math.max(MIN_DRAWING, Math.floor(h - over - 2));
+        if (target >= h) continue;
+        drawings[i].style.maxHeight = target + "px";
+        over = overflow();
+      }
+    }
+    function overflow() {
+      var top = stage.getBoundingClientRect().top - stage.scrollTop, low = 0;
+      [].forEach.call(f.body.children, function (c) {
+        var r = c.getBoundingClientRect();
+        if (r.height > 0) low = Math.max(low, r.bottom - top);
+      });
+      return low - stage.clientHeight;
+    }
+    var observer = window.ResizeObserver ? new ResizeObserver(function () { fitDrawing(false); }) : null;
+    function onResize() { fitDrawing(true); }
 
     function unmountWidget() {
       if (handle && handle.destroy) {
@@ -239,8 +280,16 @@
           }
         }
       },
-      activate: mountWidget,
-      deactivate: unmountWidget,
+      activate: function () {
+        mountWidget();
+        if (observer) observer.observe(f.body);
+        window.addEventListener("resize", onResize);
+      },
+      deactivate: function () {
+        if (observer) observer.disconnect();
+        window.removeEventListener("resize", onResize);
+        unmountWidget();
+      },
       togglePlay: function () {
         if (!playFns.length) return false;
         playing = !playing;
@@ -292,6 +341,7 @@
       var step = data.steps[index];
       var view = BUILDERS[step.type](step);
       stage.textContent = "";
+      stage.classList.toggle("stage-viz", step.type === "viz");
       var dir = direction || 0;
       if (dir && !reducedMotion) view.root.classList.add(dir > 0 ? "enter-next" : "enter-prev");
       stage.appendChild(view.root);

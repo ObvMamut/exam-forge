@@ -217,7 +217,7 @@
     }
 
     // counts table (the table view)
-    const details = html("details", { open: "", style: "margin-top:.4em;font-size:.9em" }, root);
+    const details = html("details", { style: "margin-top:.4em;font-size:.9em" }, root);
     html("summary", { text: S.table }, details);
     const tbl = html("table", { style: "border-collapse:collapse" }, details);
     const hr = html("tr", {}, tbl);
