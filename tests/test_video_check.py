@@ -240,6 +240,14 @@ def test_analyse_follows_calls_into_the_project_s_shared_modules(line, use, feat
     assert analyse(source)["A"].features <= {"kit"}  # without the modules: unseen
 
 
+def test_a_block_the_shared_module_imports_counts_in_a_scene_file_s_own_helper():
+    """The block comes through ``from common import *`` alone, into a helper of the scene file."""
+    source = ("from common import *\n"
+              "def pair():\n    return VGroup(TwoDensities(0, 1, 2, 1), Text('x'))\n"
+              "class A(Lesson):\n    def construct(self):\n        self.add(pair())\n")
+    assert analyse(source, modules={"common": _COMMON})["A"].features == {"kit"}
+
+
 def test_check_sees_the_blocks_built_by_the_shared_module(tmp_path, capsys):
     (tmp_path / "common.py").write_text(_COMMON, encoding="utf-8")
     (tmp_path / "scenes.py").write_text(
