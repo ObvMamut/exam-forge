@@ -1,0 +1,631 @@
+"""Pictures of a data set: a histogram, a box plot, grouped bars of a two-way table.
+
+The private helpers at the top (round axis ranges, chart axes, readouts, group
+colours) are shared with the regression, clustering and optim blocks.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+
+import numpy as np
+from manim import (
+    DOWN, LEFT, RIGHT, UP, Animation, AnimationGroup, Axes, Create, DashedLine, DecimalNumber,
+    Dot, FadeIn, FadeOut, LaggedStart, Line, MoveToTarget, NumberLine, Rectangle, Square, Succession,
+    Transform, VGroup, rate_functions,
+)
+from manim.utils.color import manim_colors
+
+from forge.video.style import BODY, ROLES, SMALL, tex, text
+
+__all__ = ["Boxplot", "ContingencyBars", "Histogram"]
+
+
+# --- helpers shared by the kit blocks of this package --------------------------------
+
+
+def _step(span: float, target: int) -> float:
+    """The round step (1, 2 or 5 times a power of ten) closest to ``span / target``."""
+    raw = span / target
+    power = 10.0 ** np.floor(np.log10(raw))
+    return min((m * power for m in (1, 2, 5, 10)), key=lambda s: abs(np.log(raw / s)))
+
+
+def _nice_range(lo: float, hi: float, target: int = 5) -> list[float]:
+    """``[start, stop, step]`` covering ``[lo, hi]``, with round ends and a round step."""
+    if hi - lo < 1e-12:
+        lo, hi = lo - 1, hi + 1
+    step = _step(hi - lo, target)
+    start = np.floor(lo / step + 1e-9) * step
+    stop = np.ceil(hi / step - 1e-9) * step
+    return [round(float(start), 10), round(float(stop), 10), step]
+
+
+def _places(step: float) -> int:
+    """Decimal places that write every multiple of ``step`` exactly."""
+    return next(p for p in range(10) if abs(round(step, p) - step) < 1e-9 * max(1.0, abs(step)))
+
+
+def _digits(scale: float) -> int:
+    """Decimal places that show about three significant digits of numbers near ``scale``."""
+    if not np.isfinite(scale) or scale <= 0:
+        return 2
+    return int(np.clip(2 - np.floor(np.log10(scale)), 0, 4))
+
+
+def _axes(
+    x_range: Sequence[float], y_range: Sequence[float], width: float, height: float,
+    *, numbers: bool = True,
+) -> Axes:
+    """Muted axes without tips along the left and bottom edges, numbered at ``SMALL``.
+
+    The axes stay at the edges wherever zero is, as in a statistics chart, so
+    that their numbers never sit in the middle of the picture: the axis manim
+    puts through zero is kept, invisible, for ``c2p``, and a visible copy goes
+    to the edge.
+    """
+    muted = ROLES["muted"]
+
+    def config(r: Sequence[float]) -> dict:
+        return {"decimal_number_config": {"num_decimal_places": _places(r[2]), "color": muted}}
+
+    axes = Axes(
+        x_range=x_range, y_range=y_range, x_length=width, y_length=height,
+        axis_config={"color": muted, "include_tip": False, "stroke_width": 2, "font_size": SMALL,
+                     "numbers_to_exclude": []},
+        x_axis_config=config(x_range), y_axis_config=config(y_range),
+    )
+    ox, oy = Axes._origin_shift(x_range[:2]), Axes._origin_shift(y_range[:2])
+    offsets = (
+        axes.c2p(ox, y_range[0]) - axes.c2p(ox, oy),
+        axes.c2p(x_range[0], oy) - axes.c2p(ox, oy),
+    )
+    for axis, offset in zip((axes.x_axis, axes.y_axis), offsets):
+        if np.linalg.norm(offset) > 1e-9:
+            shown = axis.copy().shift(offset)
+            axis.set_stroke(opacity=0)
+            axes.add(shown)
+        else:
+            shown = axis
+        # At the edge, zero is a tick like any other.
+        shown.remove(shown.ticks)
+        shown.exclude_origin_tick = False
+        shown.add_ticks()
+        if numbers:
+            shown.add_numbers()
+    return axes
+
+
+def _box(axes: Axes, x0: float, x1: float, y0: float, y1: float, **style) -> Rectangle:
+    """The rectangle ``[x0, x1] x [y0, y1]`` in the coordinates of ``axes``."""
+    a, b = axes.c2p(x0, y0), axes.c2p(x1, y1)
+    return Rectangle(width=abs(b[0] - a[0]), height=abs(b[1] - a[1]), **style).move_to((a + b) / 2)
+
+
+def _clip(axes: Axes, a: float, b: float) -> tuple[float, float] | None:
+    """The x interval where the line ``y = a + b x`` lies inside the axes' box; None if nowhere."""
+    lo, hi = axes.x_range[:2]
+    y0, y1 = axes.y_range[:2]
+    if abs(b) > 1e-12:
+        t0, t1 = sorted(((y0 - a) / b, (y1 - a) / b))
+        lo, hi = max(lo, t0), min(hi, t1)
+    elif not y0 <= a <= y1:
+        return None
+    return (lo, hi) if lo < hi else None
+
+
+def _line(axes: Axes, a: float, b: float, **style) -> Line:
+    """The line ``y = a + b x`` cut to the axes' box (invisible when it misses the box)."""
+    span = _clip(axes, a, b)
+    if span is None:
+        p = axes.c2p(axes.x_range[0], axes.y_range[0])
+        return Line(p, p, **style).set_stroke(opacity=0)
+    return Line(*(axes.c2p(x, a + b * x) for x in span), **style)
+
+
+def _readout(label: str, value: Callable[[], float], places: int, colour: str) -> VGroup:
+    """``label = value`` at ``BODY``, the number kept up to date by an updater.
+
+    The number takes the place of a ``0`` set in the label's own formula, so
+    it sits on the label's baseline whatever the label's depth.
+    """
+    formula = tex(label, "=", "0", font_size=BODY)
+    formula[0].set_color(colour)
+    zero = formula[-1]
+    number = DecimalNumber(value(), num_decimal_places=places, font_size=BODY, color=colour)
+    number.move_to(zero, aligned_edge=DOWN + LEFT)
+    formula.remove(zero)
+    number.add_updater(lambda m: m.set_value(value()))
+    return VGroup(formula, number)
+
+
+class _CrossFade(Animation):
+    """``group``, a part of a block, fades out while ``new`` fades in in its place.
+
+    Unlike ``FadeTransform``, ``group`` stays the same object in the block and
+    ends up holding ``new``'s parts, so the block keeps its structure.
+    """
+
+    def __init__(self, group: VGroup, new: VGroup, **kwargs):
+        self._old, self._new = list(group.submobjects), list(new.submobjects)
+        self._opacity = {
+            id(m): (m.get_fill_opacity(), m.get_stroke_opacity())
+            for part in self._old + self._new for m in part.family_members_with_points()
+        }
+        super().__init__(group, **kwargs)
+
+    def begin(self) -> None:
+        self.mobject.add(*self._new)
+        super().begin()
+
+    def interpolate_mobject(self, alpha: float) -> None:
+        a = self.rate_func(alpha)
+        for parts, weight in ((self._old, 1 - a), (self._new, a)):
+            for m in (m for part in parts for m in part.family_members_with_points()):
+                fill, stroke = self._opacity[id(m)]
+                m.set_fill(opacity=fill * weight, family=False)
+                m.set_stroke(opacity=stroke * weight, family=False)
+        if alpha >= 1:
+            self.mobject.remove(*self._old)
+
+
+def _group_colours(k: int) -> list[str]:
+    """Colours of ``k`` groups: the roles ``class0``, ``class1``, then ``class2``.. when a
+    course defines them, else manim colours picked to stay apart from the first two
+    under colour-vision deficiency."""
+    extra = [manim_colors.LIGHT_BROWN, manim_colors.TEAL_E, manim_colors.WHITE]
+    if not 1 <= k <= 2 + len(extra):
+        raise ValueError(f"between 1 and {2 + len(extra)} groups, not {k}")
+    return [ROLES["class0"], ROLES["class1"]] + [
+        ROLES.get(f"class{2 + i}", c.to_hex()) for i, c in enumerate(extra)
+    ][: k - 2]
+
+
+def _as_1d(values: Sequence[float]) -> np.ndarray:
+    v = np.asarray(values, dtype=float).ravel()
+    if v.size == 0:
+        raise ValueError("no values")
+    return v
+
+
+# --- histogram -----------------------------------------------------------------------
+
+
+class Histogram(VGroup):
+    r"""A histogram whose bars rise from the axis, optionally from the data points.
+
+    Built from ``values`` and ``bins`` (a count or the bin edges, as for
+    ``np.histogram``). The block starts as the empty axes; ``grow()`` adds the
+    bars. Bars are counts, or a density (total area 1) with ``density=True``,
+    so that ``hist.axes.plot(pdf)`` lays a density curve over them.
+
+    Arguments: ``values``, ``bins=10``, ``density=False``, ``width=9``,
+    ``height=4.5``, ``x_label`` / ``y_label`` (LaTeX text, none by default).
+
+    Attributes: ``axes``, ``bars`` (one ``Rectangle`` per bin), ``counts``,
+    ``edges``, ``heights`` (counts or densities), ``markers``.
+
+    Methods, each returning the animation:
+
+    - ``grow(lag_ratio=0.1)``: the bars rise from zero, left to right; points
+      dropped by ``from_points`` fade out as the bars cover them.
+    - ``dots(seed=0)``: one ``Dot`` per value, scattered above the axes at its
+      own x (a mobject to add, not an animation).
+    - ``from_points(dots)``: the dots (one per value, in the order of
+      ``values``) fall into their bins and pile up to the bin's height.
+    - ``mark("mean" | "median", label=None)``: a dashed vertical line at the
+      statistic, labelled ``$\bar x$`` / ``$\tilde x$`` by default (``""``: no label).
+
+    Usage, inside a ``Lesson``::
+
+        hist = Histogram(values, bins=8); dots = hist.dots()
+        self.add(hist, dots); self.beat(1, hist.from_points(dots))
+        self.beat(2, hist.grow()); self.beat(3, hist.mark("mean"))
+    """
+
+    def __init__(
+        self, values: Sequence[float], bins: int | Sequence[float] = 10, *,
+        density: bool = False, width: float = 9.0, height: float = 4.5,
+        x_label: str | None = None, y_label: str | None = None,
+    ):
+        super().__init__()
+        self.values = _as_1d(values)
+        self.counts, self.edges = np.histogram(self.values, bins)
+        self.density = density
+        self.heights = (
+            np.histogram(self.values, self.edges, density=True)[0] if density
+            else self.counts.astype(float)
+        )
+        self.axes = _axes(
+            _nice_range(self.edges[0], self.edges[-1], 6),
+            _nice_range(0, max(self.heights.max(), 1e-9) * 1.05, 4),
+            width, height,
+        )
+        self.add(self.axes)
+        for label, side in ((x_label, "x"), (y_label, "y")):
+            if label:
+                self.add(_axis_label(self.axes, label, side))
+        self._style = {
+            "fill_color": ROLES["data"], "fill_opacity": 0.55,
+            "stroke_color": ROLES["data"], "stroke_width": 2,
+        }
+        self.bars = VGroup(*self._bars())
+        self.markers = VGroup()
+        self._fallen: VGroup | None = None
+
+    def _bars(self) -> list[Rectangle]:
+        bars = []
+        for lo, hi, h in zip(self.edges[:-1], self.edges[1:], self.heights):
+            bar = _box(self.axes, lo, hi, 0, h, **self._style)
+            if h == 0:  # an empty bin shows nothing, not a line along the axis
+                bar.set_stroke(opacity=0)
+            bars.append(bar)
+        return bars
+
+    def _bin_of(self) -> np.ndarray:
+        """Bin index of each value as ``np.histogram`` counts it; -1 outside the edges."""
+        i = np.searchsorted(self.edges, self.values, side="right") - 1
+        i[self.values == self.edges[-1]] = len(self.counts) - 1
+        i[(self.values < self.edges[0]) | (self.values > self.edges[-1])] = -1
+        return i
+
+    def dots(self, seed: int = 0) -> VGroup:
+        """One dot per value, at its x, at a random height in the upper part of the axes."""
+        rng = np.random.default_rng(seed)
+        top = self.axes.y_range[1]
+        lo, hi = self.axes.x_range[:2]
+        return VGroup(*(
+            Dot(self.axes.c2p(np.clip(v, lo, hi), y), radius=0.06, color=ROLES["data"])
+            for v, y in zip(self.values, rng.uniform(0.55 * top, 0.95 * top, self.values.size))
+        ))
+
+    def from_points(self, dots: VGroup) -> Animation:
+        if len(dots) != self.values.size:
+            raise ValueError(f"{len(dots)} dots for {self.values.size} values")
+        bins = self._bin_of()
+        unit_y = self.axes.c2p(0, 1)[1] - self.axes.c2p(0, 0)[1]
+        n_in = max(int((bins >= 0).sum()), 1)
+        filled = np.zeros(len(self.counts), dtype=int)
+        moves = []
+        for dot, b in zip(dots, bins):
+            if b < 0:  # outside the bins: fades where it is (removed with the others by grow)
+                moves.append(dot.animate.set_opacity(0))
+                continue
+            lo, hi = self.edges[b], self.edges[b + 1]
+            per_dot = 1 / (n_in * (hi - lo)) if self.density else 1.0
+            cell_h = per_dot * unit_y
+            cell_w = self.axes.c2p(hi, 0)[0] - self.axes.c2p(lo, 0)[0]
+            # One column while the dots stay visible; else as many columns as
+            # make the cells square, so that the dots stay big enough to see.
+            cols = 1 if 0.8 * min(cell_w, cell_h) >= 0.6 * dot.width else max(
+                1, round(np.sqrt(cell_w / cell_h)))
+            k = filled[b]
+            filled[b] += 1
+            row, col = divmod(k, cols)
+            target = self.axes.c2p(lo, 0) + np.array([
+                (col + 0.5) * cell_w / cols, (row + 0.5) * cols * cell_h, 0,
+            ])
+            size = min(dot.width, 0.8 * min(cell_w / cols, cols * cell_h))
+            dot.generate_target()
+            dot.target.set(width=size).move_to(target)
+            moves.append(MoveToTarget(dot, rate_func=rate_functions.ease_in_quad))
+        self._fallen = dots
+        return LaggedStart(*moves, lag_ratio=3 / max(len(moves), 1))
+
+    def grow(self, lag_ratio: float = 0.1) -> Animation:
+        rises = []
+        for bar, full in zip(self.bars, self._bars()):
+            # Flat and outline-free until its turn comes in the lag.
+            bar.become(full).stretch(0, 1, about_edge=DOWN).set_stroke(opacity=0)
+            rises.append(Transform(bar, full))
+        if self.bars not in self.submobjects:
+            self.insert(1, self.bars)  # above the axes, under the markers
+        rise = LaggedStart(*rises, lag_ratio=lag_ratio)
+        if self._fallen is None:
+            return rise
+        fallen, self._fallen = self._fallen, None
+        return AnimationGroup(rise, FadeOut(fallen))
+
+    def mark(self, which: str = "mean", label: str | None = None) -> Animation:
+        stats = {
+            "mean": (np.mean, "highlight", r"$\bar x$"),
+            "median": (np.median, "param", r"$\tilde x$"),
+        }
+        if which not in stats:
+            raise ValueError(f"mark 'mean' or 'median', not {which!r}")
+        stat, role, default = stats[which]
+        colour = ROLES[role]
+        x = float(stat(self.values))
+        top = self.axes.y_range[1]
+        line = DashedLine(self.axes.c2p(x, 0), self.axes.c2p(x, top), color=colour, stroke_width=4)
+        marker = VGroup(line)
+        intro = [Create(line)]
+        label = default if label is None else label
+        if label:
+            tag = text(label, BODY, color=colour).next_to(line, UP, buff=0.12)
+            for other in self.markers:
+                if len(other) > 1 and _overlap(tag, other[1], 0.15):
+                    # Too close: the two labels go to either side of their lines' tops.
+                    away = RIGHT if line.get_x() >= other[0].get_x() else LEFT
+                    tag.next_to(line.get_end(), away, buff=0.1)
+                    intro.append(other[1].animate.next_to(other[0].get_end(), -away, buff=0.1))
+            marker.add(tag)
+            intro.append(FadeIn(tag, shift=0.2 * DOWN))
+        if self.markers not in self.submobjects:
+            self.add(self.markers)
+        self.markers.add(marker)
+        return AnimationGroup(*intro)
+
+
+def _overlap(a, b, margin: float = 0.0) -> bool:
+    """Whether the boxes of ``a`` and ``b`` come closer than ``margin``."""
+    return (
+        a.get_left()[0] < b.get_right()[0] + margin and b.get_left()[0] < a.get_right()[0] + margin
+        and a.get_bottom()[1] < b.get_top()[1] + margin and b.get_bottom()[1] < a.get_top()[1] + margin
+    )
+
+
+def _axis_label(axes: Axes, label: str, side: str) -> VGroup:
+    """An axis title: under the x numbers at the right end, or over the y axis."""
+    tag = text(label, SMALL, color=ROLES["muted"])
+    if side == "x":
+        return tag.next_to(axes, DOWN, buff=0.15).align_to(axes, RIGHT)
+    return tag.next_to(axes, UP, buff=0.2).align_to(axes, LEFT)
+
+
+# --- box plot ------------------------------------------------------------------------
+
+
+class Boxplot(VGroup):
+    r"""A horizontal box plot over a number line, built from the data points.
+
+    The box runs from the first to the third quartile with the median inside;
+    the whiskers reach the minimum and the maximum. The quartiles follow the
+    definition ``method``: a ``np.quantile`` method name (default
+    ``"linear"``, numpy's; ``"inverted_cdf"`` is the "first value whose
+    cumulative frequency reaches q") or a function ``f(values, q) -> float``.
+
+    Arguments: ``values``, ``method="linear"``, ``width=9``, ``box_height=0.9``,
+    ``label`` (LaTeX text under the line, none by default).
+
+    Attributes: ``five`` (min, Q1, median, Q3, max), ``line`` (the
+    ``NumberLine``), ``box``, ``median``, ``whiskers``, ``summary`` (the three).
+    The block starts as the bare number line.
+
+    Methods, each returning the animation:
+
+    - ``draw()``: the box, whiskers and median open out from the median.
+    - ``dots(seed=0)``: one ``Dot`` per value, scattered above the box at its
+      own x (a mobject to add, not an animation).
+    - ``from_points(dots)``: the dots drop onto one line in sorted order, then
+      the box is drawn around them as they fade into it.
+
+    Usage, inside a ``Lesson``::
+
+        box = Boxplot(values, method="inverted_cdf"); dots = box.dots()
+        self.add(box, dots)
+        self.beat(1, box.from_points(dots))
+    """
+
+    def __init__(
+        self, values: Sequence[float], *, method: str | Callable[[np.ndarray, float], float] = "linear",
+        width: float = 9.0, box_height: float = 0.9, label: str | None = None,
+    ):
+        super().__init__()
+        self.values = _as_1d(values)
+        if isinstance(method, str):
+            def q(p: float) -> float:
+                return float(np.quantile(self.values, p, method=method))
+        else:
+            def q(p: float) -> float:
+                return float(method(self.values, p))
+        self.five = (float(self.values.min()), q(0.25), q(0.5), q(0.75), float(self.values.max()))
+        x_range = _nice_range(self.five[0], self.five[-1], 6)
+        muted = ROLES["muted"]
+        self.line = NumberLine(
+            x_range, length=width, color=muted, include_tip=False, stroke_width=2,
+            font_size=SMALL, include_numbers=True,
+            decimal_number_config={"num_decimal_places": _places(x_range[2]), "color": muted},
+        )
+        self.add(self.line)
+        if label:
+            self.add(text(label, SMALL, color=muted).next_to(self.line, DOWN, buff=0.15)
+                     .align_to(self.line, RIGHT))
+        self._box_height = box_height
+        self._unit = self.line.get_unit_size()
+        self.summary = self._shapes()
+        self.whiskers, self.box, self.median = self.summary
+
+    def _shapes(self) -> VGroup:
+        """Whiskers, box and median over the line where it is now."""
+        scale = self.line.get_unit_size() / self._unit
+        h = self._box_height * scale
+        y = self.line.get_top()[1] + 0.4 * scale + h / 2
+        lo, q1, med, q3, hi = (self.line.n2p(v)[0] for v in self.five)
+        colour = ROLES["data"]
+        whiskers = VGroup(
+            Line([lo, y, 0], [q1, y, 0]), Line([q3, y, 0], [hi, y, 0]),
+            Line([lo, y - h / 3, 0], [lo, y + h / 3, 0]), Line([hi, y - h / 3, 0], [hi, y + h / 3, 0]),
+        ).set_stroke(colour, width=3)
+        box = Rectangle(
+            width=q3 - q1, height=h, color=colour, stroke_width=3, fill_color=colour, fill_opacity=0.2,
+        ).move_to([(q1 + q3) / 2, y, 0])
+        median = Line([med, y - h / 2, 0], [med, y + h / 2, 0], color=ROLES["param"], stroke_width=5)
+        return VGroup(whiskers, box, median)
+
+    def dots(self, seed: int = 0) -> VGroup:
+        """One dot per value, at its x, scattered in a band above the box."""
+        rng = np.random.default_rng(seed)
+        base = self._shapes()[1].get_top()[1] + 0.3
+        return VGroup(*(
+            Dot([self.line.n2p(v)[0], base + h, 0], radius=0.06, color=ROLES["data"])
+            for v, h in zip(self.values, rng.uniform(0, 1.2, self.values.size))
+        ))
+
+    def draw(self) -> Animation:
+        full = self._shapes()
+        if self.summary not in self.submobjects:
+            # Hidden and folded onto the median, then opened out to the quartiles.
+            self.summary.become(full).stretch(0, 0, about_point=self.median.get_center()).set_opacity(0)
+            self.add(self.summary)
+        return Transform(self.summary, full)
+
+    def from_points(self, dots: VGroup) -> Animation:
+        if len(dots) != self.values.size:
+            raise ValueError(f"{len(dots)} dots for {self.values.size} values")
+        reveal = self.draw()
+        y = self.median.get_center()[1]
+        order = np.argsort(self.values, kind="stable")
+        drop = LaggedStart(*(
+            dots[i].animate.move_to([self.line.n2p(self.values[i])[0], y, 0]) for i in order
+        ), lag_ratio=2 / len(order))
+        return Succession(drop, AnimationGroup(reveal, FadeOut(dots)))
+
+
+# --- grouped bars of a two-way table ------------------------------------------------
+
+
+class ContingencyBars(VGroup):
+    r"""Grouped bars of a two-way count table, as counts or as proportions within groups.
+
+    ``table[i][j]`` counts the individuals in row category ``i`` and column
+    category ``j``. Bars are grouped by row, one bar per column category,
+    coloured by column (``class0``, ``class1``, ...); a legend names the
+    colours. ``to_proportions()`` turns each bar into its share of its group
+    (``table[i][j] / table[i].sum()``, the conditional frequencies), and
+    ``swap_grouping()`` regroups the same cells by column, coloured by row:
+    the picture behind conditional frequencies and Simpson's paradox.
+
+    Arguments: ``table`` (R x C counts, up to 5 categories per variable),
+    ``row_labels`` / ``col_labels`` (LaTeX text; ``$A_1$``.. / ``$B_1$``.. by
+    default), ``width=9``, ``height=4.5``.
+
+    Attributes: ``axes`` (x and y both from 0 to 1: y is the fraction of the
+    axis height), ``bars`` (``bars[i][j]`` is the cell ``(i, j)`` whatever the
+    grouping), ``shown`` (the R x C values the bars show now), ``y_max`` (the
+    count at the top of the axis in counts mode).
+
+    Methods, each returning the animation: ``to_proportions()``,
+    ``to_counts()``, ``swap_grouping()``.
+
+    Usage, inside a ``Lesson``::
+
+        bars = ContingencyBars([[30, 10], [5, 25]], ["$a$", "$b$"], ["$x$", "$y$"])
+        self.add(bars); self.beat(1, bars.to_proportions())
+        self.beat(2, bars.swap_grouping())
+    """
+
+    def __init__(
+        self, table: Sequence[Sequence[float]], row_labels: Sequence[str] | None = None,
+        col_labels: Sequence[str] | None = None, *, width: float = 9.0, height: float = 4.5,
+    ):
+        super().__init__()
+        self.table = np.asarray(table, dtype=float)
+        if self.table.ndim != 2 or (self.table < 0).any() or self.table.sum() <= 0:
+            raise ValueError("a two-way table of non-negative counts")
+        n_rows, n_cols = self.table.shape
+        self._labels = (
+            list(row_labels) if row_labels is not None else [f"$A_{{{i + 1}}}$" for i in range(n_rows)],
+            list(col_labels) if col_labels is not None else [f"$B_{{{j + 1}}}$" for j in range(n_cols)],
+        )
+        if (len(self._labels[0]), len(self._labels[1])) != self.table.shape:
+            raise ValueError(f"labels for a {n_rows} x {n_cols} table")
+        _group_colours(max(n_rows, n_cols))  # up to five categories
+        self._count_range = _nice_range(0, self.table.max(), 4)
+        self.y_max = self._count_range[1]
+        self._proportions = False
+        self._by_rows = True
+        muted = ROLES["muted"]
+        self.axes = Axes(
+            x_range=[0, 1, 1], y_range=[0, 1, 1], x_length=width - 0.9, y_length=height - 1.3,
+            axis_config={
+                "color": muted, "include_tip": False, "stroke_width": 2, "include_ticks": False,
+            },
+        )
+        self.y_ticks = self._ticks()
+        cells = self._targets()
+        self.bars = VGroup(*(VGroup(*cells[i * n_cols:(i + 1) * n_cols]) for i in range(n_rows)))
+        self.group_labels, self.legend = self._labelling()
+        self.add(self.axes, self.y_ticks, self.bars, self.group_labels, self.legend)
+
+    @property
+    def shown(self) -> np.ndarray:
+        if not self._proportions:
+            return self.table.copy()
+        totals = self.table.sum(axis=1 if self._by_rows else 0, keepdims=True)
+        return np.divide(self.table, totals, out=np.zeros_like(self.table), where=totals > 0)
+
+    def _cells(self) -> list[Rectangle]:
+        return [bar for row in self.bars for bar in row]
+
+    def _targets(self) -> list[Rectangle]:
+        """Where each cell's bar goes for the current mode and grouping, row-major."""
+        n_rows, n_cols = self.table.shape
+        groups, inner = (n_rows, n_cols) if self._by_rows else (n_cols, n_rows)
+        colours = _group_colours(inner)
+        heights = self.shown / (1 if self._proportions else self.y_max)
+        slot = 0.8 / groups / inner
+        targets = []
+        for i in range(n_rows):
+            for j in range(n_cols):
+                g, k = (i, j) if self._by_rows else (j, i)
+                x0 = (g + 0.1) / groups + k * slot
+                targets.append(_box(
+                    self.axes, x0 + 0.06 * slot, x0 + 0.94 * slot, 0, heights[i, j],
+                    fill_color=colours[k], fill_opacity=0.7, stroke_color=colours[k], stroke_width=2,
+                ))
+        return targets
+
+    def _ticks(self) -> VGroup:
+        """Tick marks and numbers of the y axis for the current mode."""
+        if self._proportions:
+            values, top, places = np.arange(0, 1.001, 0.25), 1.0, 2
+        else:
+            start, stop, step = self._count_range
+            values, top, places = np.arange(start, stop + step / 2, step), stop, _places(step)
+        muted = ROLES["muted"]
+        ticks = VGroup()
+        for v in values:
+            p = self.axes.c2p(0, v / top)
+            mark = Line(p, p + 0.12 * LEFT, color=muted, stroke_width=2)
+            number = DecimalNumber(v, num_decimal_places=places, font_size=SMALL, color=muted)
+            ticks.add(VGroup(mark, number.next_to(mark, LEFT, buff=0.1)))
+        return ticks
+
+    def _labelling(self) -> tuple[VGroup, VGroup]:
+        """Group names under the groups, and the legend of the bar colours over the plot."""
+        outer, inner = self._labels if self._by_rows else self._labels[::-1]
+        muted = ROLES["muted"]
+        names = VGroup(*(
+            text(s, SMALL, color=muted)
+            .next_to(self.axes.c2p((g + 0.5) / len(outer), 0), DOWN, buff=0.2)
+            for g, s in enumerate(outer)
+        ))
+        legend = VGroup(*(
+            VGroup(Square(0.22, color=c, fill_opacity=0.7, stroke_width=2), text(s, SMALL))
+            .arrange(RIGHT, buff=0.12)
+            for c, s in zip(_group_colours(len(inner)), inner)
+        )).arrange(RIGHT, buff=0.4)
+        legend.next_to(self.axes, UP, buff=0.25).align_to(self.axes, RIGHT)
+        return names, legend
+
+    def _morph(self) -> Animation:
+        anims = [Transform(bar, t) for bar, t in zip(self._cells(), self._targets())]
+        return AnimationGroup(*anims)
+
+    def to_proportions(self) -> Animation:
+        return self._set_mode(True)
+
+    def to_counts(self) -> Animation:
+        return self._set_mode(False)
+
+    def _set_mode(self, proportions: bool) -> Animation:
+        self._proportions = proportions
+        return AnimationGroup(self._morph(), _CrossFade(self.y_ticks, self._ticks()))
+
+    def swap_grouping(self) -> Animation:
+        self._by_rows = not self._by_rows
+        names, legend = self._labelling()
+        return AnimationGroup(
+            self._morph(), _CrossFade(self.group_labels, names), _CrossFade(self.legend, legend),
+        )
