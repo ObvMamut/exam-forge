@@ -26,10 +26,15 @@ _KYUTAI = (
 _CC_BY = "CC BY 4.0 (CML-TTS dataset)"
 
 
-def _credit(speaker: int) -> str:
+def _credit(speaker: int, cleaned: bool) -> str:
+    """The attribution CC BY 4.0 asks for: the source, the licence with its address, and
+    the change made to the recording (Kyutai's ``_enhanced`` files are cleaned copies)."""
     return (
-        f"Reference voice: CML-TTS dataset (Oliveira et al., 2023), French speaker "
-        f"{speaker}, CC BY 4.0, via kyutai/tts-voices."
+        f"Reference voice: French speaker {speaker} of the CML-TTS dataset (Oliveira et al., "
+        f"2023, https://www.openslr.org/146/), "
+        + ("cleaned by Kyutai and " if cleaned else "")
+        + "published in https://huggingface.co/kyutai/tts-voices, CC BY 4.0 "
+        "(https://creativecommons.org/licenses/by/4.0/)."
     )
 
 
@@ -52,7 +57,7 @@ VOICES: dict[str, VoiceInfo] = {
             transcript="Seigneur, lui répondit le sultan, je vous suis fort obligé de la "
             "bonne opinion que vous avez de moi.",
             licence=_CC_BY,
-            credit=_credit(296),
+            credit=_credit(296, cleaned=True),
             sha256="ba89d56c2e8ad9e8f17767510e173b0c4bc98ecd3372d7676f477dc336cf88f7",
         ),
         VoiceInfo(
@@ -61,7 +66,7 @@ VOICES: dict[str, VoiceInfo] = {
             transcript="L'affection jalouse d'une femme, cette affection ombrageuse, "
             "inquiète et charnelle, ne tolère point l'attachement vigoureux et franc.",
             licence=_CC_BY,
-            credit=_credit(2154),
+            credit=_credit(2154, cleaned=False),
             sha256="93117dc5e0e6fba48e48ceeaafec44b846b546b816d466a04858970bbd87922d",
         ),
         VoiceInfo(
@@ -70,7 +75,7 @@ VOICES: dict[str, VoiceInfo] = {
             transcript="D'où vient donc que son influence agit différemment sur ces deux "
             "hommes-ci ?",
             licence=_CC_BY,
-            credit=_credit(4724),
+            credit=_credit(4724, cleaned=True),
             sha256="04aac864a85570998a590393ec45ceaf6bac7ae5877d1c949abeee85e6c5f328",
         ),
         VoiceInfo(
@@ -79,7 +84,7 @@ VOICES: dict[str, VoiceInfo] = {
             transcript="En disant ces mots, il saisit son pistolet, ajuste l'esprit, la "
             "balle part, frappe sa poitrine et roule à ses pieds.",
             licence=_CC_BY,
-            credit=_credit(6318),
+            credit=_credit(6318, cleaned=False),
             sha256="8439707dfa4136507851ba527bc97dbf15be3fcaa6999b0b7e395bb71d109d6c",
         ),
     )

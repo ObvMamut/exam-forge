@@ -13,33 +13,35 @@ where ``qwen-tts`` is installed, and so never imports ``forge``.
 The 0.6B model runs on the GPU in bf16 when there is one (about 3.5 GB at most, nearly
 all of a 4 GB card), else on the CPU in fp32. The 1.7B model is not offered: it does not
 fit in 4 GB, and on the CPU it needs over five seconds per second of speech.
-Weights: Qwen/Qwen3-TTS-12Hz-0.6B-Base, Apache-2.0.
+Weights: Qwen/Qwen3-TTS-12Hz-0.6B-Base at the revision ``REVISION``, Apache-2.0.
 """
 
 import argparse
+import importlib.util
 import json
 import os
-import random
 import sys
 import time
 
 REPO = "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
+REVISION = "5d83992436eae1d760afd27aff78a71d676296fc"  # the weights every measurement used
 LANGUAGES = {
     "zh": "chinese", "en": "english", "de": "german", "it": "italian", "pt": "portuguese",
     "es": "spanish", "ja": "japanese", "ko": "korean", "fr": "french", "ru": "russian",
 }
-SILENT = 1e-3  # peak below -60 dBFS: nothing was said
+LIGHTER = "omnivoice (about 2.3 GB of GPU memory), or piper or pocket on the CPU"
 
 
-def _seed(seed: int) -> None:
-    import numpy as np
-    import torch
+def load_common():
+    """The helpers the workers share, from ``_common.py`` next to this file."""
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "_common.py")
+    spec = importlib.util.spec_from_file_location("forge_worker_common", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
-    random.seed(seed)
-    np.random.seed(seed)
-    torch.manual_seed(seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
+
+common = load_common()
 
 
 def main() -> int:
@@ -71,19 +73,17 @@ def main() -> int:
     with open(args.jobs, encoding="utf-8") as f:
         jobs = json.load(f)
 
-    import numpy as np
-    import soundfile as sf
     import torch
     from huggingface_hub import snapshot_download
     from qwen_tts import Qwen3TTSModel
 
-    device = args.device or ("cuda:0" if torch.cuda.is_available() else "cpu")
+    device = common.device("qwen3", args.device)
     gpu = device.startswith("cuda")
     start = time.perf_counter()
     # Loaded from the local snapshot: given the repository name, transformers 4.57 asks
     # the hub about the tokenizer even when it is offline, and fails.
     model = Qwen3TTSModel.from_pretrained(
-        snapshot_download(REPO), device_map=device,
+        snapshot_download(REPO, revision=REVISION), device_map=device,
         dtype=torch.bfloat16 if gpu else torch.float32, attn_implementation="sdpa",
     )
     prompt = model.create_voice_clone_prompt(
@@ -94,7 +94,7 @@ def main() -> int:
         torch.cuda.reset_peak_memory_stats()
     for job in jobs:
         seed = int(job.get("seed", args.seed))
-        _seed(seed)
+        common.seed(seed)
         start = time.perf_counter()
         wavs, rate = model.generate_voice_clone(
             text=job["text"], language=language, voice_clone_prompt=prompt,
@@ -102,19 +102,10 @@ def main() -> int:
         if gpu:
             torch.cuda.synchronize()
         compute_s = time.perf_counter() - start
-        y = np.asarray(wavs[0], dtype=np.float32).reshape(-1)
-        empty = y.size == 0 or not np.isfinite(y).all() or float(np.abs(y).max()) < SILENT
-        if empty:
-            print(f"qwen3: empty take for {job['out']} (seed {seed})", file=sys.stderr)
-            y = np.zeros(rate // 2, dtype=np.float32)
-        sf.write(job["out"], np.clip(y, -1, 1), rate, subtype="PCM_16")
-        print(json.dumps({
-            "out": job["out"], "seconds": round(y.size / rate, 3), "compute_s": round(compute_s, 3),
-            "load_s": round(load_s, 1), "seed": seed, "empty": empty,
-            "peak_vram_mb": round(torch.cuda.max_memory_allocated() / 2**20) if gpu else 0,
-        }), file=results, flush=True)
+        common.write_take("qwen3", results, job, seed, wavs[0], rate, compute_s, load_s,
+                          common.peak_vram_mb(gpu))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(common.run(main, "qwen3", LIGHTER))

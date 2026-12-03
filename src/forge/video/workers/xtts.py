@@ -9,53 +9,67 @@ where ``coqui-tts`` is installed, and so never imports ``forge``.
 - An empty or silent take is written as half a second of silence and reported with
   ``"empty": true``: the transcript check fails it and the next seed is tried.
 
-The weights come from the Hugging Face cache (coqui/XTTS-v2). coqui-tts rewrites an old
-checkpoint in place on first load, and cache files are read-only links, so the worker
-loads from a copy in ``ckpt/`` next to its venv, made on first use (1.8 GB).
-The model runs on the GPU in fp32 when there is one (about 3 GB at most), else on the CPU.
-Weights: Coqui Public Model License 1.0.0, non-commercial use only; this worker accepts
-it for you (COQUI_TOS_AGREED).
+The weights come from the Hugging Face cache (coqui/XTTS-v2 at the revision
+``REVISION``). coqui-tts rewrites an old checkpoint in place on first load, and cache files
+are read-only links, so the worker loads from a copy in ``ckpt/`` next to its venv, made on
+first use and again when ``REVISION`` moves (1.8 GB). The model runs on the GPU in fp32
+when there is one (about 3 GB at most), else on the CPU.
+
+Weights: Coqui Public Model License 1.0.0 (https://coqui.ai/cpml), non-commercial use
+only. The worker runs only once the user has accepted it: ``forge setup-video --engine
+xtts --accept-licence`` records that in ``licence-accepted`` next to the venv, or the user
+sets ``COQUI_TOS_AGREED=1`` themselves; otherwise it exits 2.
 """
 
 import argparse
+import importlib.util
 import json
 import os
-import random
 import shutil
 import sys
 import time
 
-os.environ.setdefault("COQUI_TOS_AGREED", "1")
-
 REPO = "coqui/XTTS-v2"
+REVISION = "6c2b0d75eae4b7047358e3b6bd9325f857d43f77"  # the weights every measurement used
 FILES = ("config.json", "model.pth", "vocab.json", "speakers_xtts.pth", "LICENSE.txt")
 LANGUAGES = {"zh": "zh-cn"}  # XTTS's own codes, where they are not the plain ones
-SILENT = 1e-3  # peak below -60 dBFS: nothing was said
+LIGHTER = "omnivoice (about 2.3 GB of GPU memory), or piper or pocket on the CPU"
 
 
-def _seed(seed: int) -> None:
-    import numpy as np
-    import torch
+def load_common():
+    """The helpers the workers share, from ``_common.py`` next to this file."""
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "_common.py")
+    spec = importlib.util.spec_from_file_location("forge_worker_common", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
-    random.seed(seed)
-    np.random.seed(seed)
-    torch.manual_seed(seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
+
+common = load_common()
+
+
+def _accepted() -> bool:
+    """Whether the user has accepted the weights' licence."""
+    record = os.path.join(os.path.dirname(sys.prefix), "licence-accepted")
+    return os.environ.get("COQUI_TOS_AGREED") == "1" or os.path.isfile(record)
 
 
 def _checkpoint() -> str:
-    """A writable copy of the weights, next to this venv."""
+    """A writable copy of the weights at ``REVISION``, next to this venv."""
     from huggingface_hub import snapshot_download
 
-    snapshot = snapshot_download(REPO, allow_patterns=list(FILES))
+    snapshot = snapshot_download(REPO, revision=REVISION, allow_patterns=list(FILES))
     ckpt = os.path.join(os.path.dirname(sys.prefix), "ckpt")
     os.makedirs(ckpt, exist_ok=True)
-    for name in FILES:
-        dest = os.path.join(ckpt, name)
-        if not os.path.exists(dest):
+    marker = os.path.join(ckpt, "REVISION")
+    copied = open(marker, encoding="utf-8").read().strip() if os.path.exists(marker) else None
+    if copied != REVISION:
+        for name in FILES:
+            dest = os.path.join(ckpt, name)
             shutil.copyfile(os.path.join(snapshot, name), dest + ".part")
             os.replace(dest + ".part", dest)
+        with open(marker, "w", encoding="utf-8") as f:
+            f.write(REVISION + "\n")
     return ckpt
 
 
@@ -72,6 +86,11 @@ def main() -> int:
     results = os.fdopen(os.dup(1), "w", encoding="utf-8")
     os.dup2(2, 1)
 
+    if not _accepted():
+        print("xtts: the Coqui Public Model License (https://coqui.ai/cpml) has not been "
+              "accepted: read it, then run `forge setup-video --engine xtts --accept-licence`",
+              file=sys.stderr)
+        return 2
     if not os.path.isfile(args.voice):
         print(f"xtts: reference voice not found: {args.voice}", file=sys.stderr)
         return 1
@@ -82,13 +101,11 @@ def main() -> int:
         return 2
     language = LANGUAGES.get(args.lang, args.lang)
 
-    import numpy as np
-    import soundfile as sf
     import torch
     from TTS.tts.configs.xtts_config import XttsConfig
     from TTS.tts.models.xtts import Xtts
 
-    device = args.device or ("cuda:0" if torch.cuda.is_available() else "cpu")
+    device = common.device("xtts", args.device)
     gpu = device.startswith("cuda")
     start = time.perf_counter()
     ckpt = _checkpoint()
@@ -107,7 +124,7 @@ def main() -> int:
         torch.cuda.reset_peak_memory_stats()
     for job in jobs:
         seed = int(job.get("seed", args.seed))
-        _seed(seed)
+        common.seed(seed)
         start = time.perf_counter()
         with torch.inference_mode():
             out = model.inference(
@@ -117,19 +134,10 @@ def main() -> int:
         if gpu:
             torch.cuda.synchronize()
         compute_s = time.perf_counter() - start
-        y = np.asarray(out["wav"], dtype=np.float32).reshape(-1)
-        empty = y.size == 0 or not np.isfinite(y).all() or float(np.abs(y).max()) < SILENT
-        if empty:
-            print(f"xtts: empty take for {job['out']} (seed {seed})", file=sys.stderr)
-            y = np.zeros(rate // 2, dtype=np.float32)
-        sf.write(job["out"], np.clip(y, -1, 1), rate, subtype="PCM_16")
-        print(json.dumps({
-            "out": job["out"], "seconds": round(y.size / rate, 3), "compute_s": round(compute_s, 3),
-            "load_s": round(load_s, 1), "seed": seed, "empty": empty,
-            "peak_vram_mb": round(torch.cuda.max_memory_allocated() / 2**20) if gpu else 0,
-        }), file=results, flush=True)
+        common.write_take("xtts", results, job, seed, out["wav"], rate, compute_s, load_s,
+                          common.peak_vram_mb(gpu))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(common.run(main, "xtts", LIGHTER))

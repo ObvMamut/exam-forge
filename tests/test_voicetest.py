@@ -62,10 +62,22 @@ VOICE_PITCH = {"v": 330, "vw": 440, "vwx": 550, "quiet": 770}  # the fake engine
 
 @pytest.fixture(scope="module")
 def four(tmp_path_factory):
-    """One run in French: the fake engine with four voices, each with its own pitch."""
+    """One run in French: the fake engine with four voices, each with its own pitch. The
+    files ffmpeg writes are logged, in order, in ``writes.log`` next to the output."""
+    from forge.video import voicetest
+
     tmp_path = tmp_path_factory.mktemp("voice-test")
+    writes = tmp_path / "writes.log"
+
+    def logged(*args):
+        with writes.open("a", encoding="utf-8") as f:
+            f.write(args[-1] + "\n")
+        ffmpeg(*args)
+
+    ffmpeg = voicetest._ffmpeg
     with pytest.MonkeyPatch.context() as monkeypatch:
         _register(monkeypatch, tmp_path, "fake")
+        monkeypatch.setattr(voicetest, "_ffmpeg", logged)
         out = tmp_path / "out"
         assert voice_test(out, ["fake"], list(VOICE_PITCH), "fr") == 0
     return out
@@ -89,6 +101,15 @@ def test_the_page_has_every_clip_once_and_one_letter_per_candidate(four):
         assert word not in page
 
 
+def test_the_clips_are_written_in_page_order(four):
+    # So their times and inode numbers give nothing away that the page does not show.
+    players = _players((four / "index.html").read_text(encoding="utf-8"))
+    page_order = [clip for section in SECTIONS for _, clip in players[section]]
+    written = (four.parent / "writes.log").read_text(encoding="utf-8").splitlines()
+    clips = [Path(w).name for w in written if Path(w).parent == four / "clips"]
+    assert clips == page_order
+
+
 def test_a_letter_is_the_same_candidate_in_every_section(four):
     key = json.loads((four / "key.json").read_text(encoding="utf-8"))
     assert list(key) == ["A", "B", "C", "D"]
@@ -101,7 +122,8 @@ def test_a_letter_is_the_same_candidate_in_every_section(four):
                 section, letter,
             )
     for entry in key.values():
-        assert entry["engine"] == "fake" and entry["engine_licence"] == "unknown"
+        assert entry["engine"] == "fake"
+        assert entry["code_licence"] == entry["weights_licence"] == "unknown"
         assert entry["passed"] == entry["sentences"] == 10
         assert entry["retries"] == 0 and entry["never_passed"] == []
         assert entry["voice_licence"] is None and entry["voice_credit"] is None
@@ -122,6 +144,19 @@ def test_the_report_lists_each_candidate_without_letters(four):
         assert f"| fake | {voice} | 10/10 | 0 | - |" in report
     assert "does not use the letters" in report
     assert not re.search(r"\|\s*[A-D]\s*\|", report)
+
+
+def test_a_new_run_replaces_its_own_clips_only(monkeypatch, tmp_path):
+    _register(monkeypatch, tmp_path, "fake")
+    clips = tmp_path / "out" / "clips"
+    clips.mkdir(parents=True)
+    (clips / "0123456789ab.wav").write_bytes(b"an earlier run's clip")
+    (clips / "notes.txt").write_text("mine", encoding="utf-8")
+    (clips / "intro.wav").write_bytes(b"mine too")
+    assert voice_test(tmp_path / "out", ["fake"], ["a"], "fr") == 0
+    names = {p.name for p in clips.iterdir()}
+    assert {"notes.txt", "intro.wav"} <= names and "0123456789ab.wav" not in names
+    assert len(names) == 2 + len(SECTIONS)
 
 
 def test_failed_sentences_are_retried_and_reported(monkeypatch, tmp_path):
