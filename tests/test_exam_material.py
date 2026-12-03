@@ -81,6 +81,41 @@ def test_shares_behind_the_threshold():
         assert round(max(len(runs & g) for g in papers.values()) / len(runs), 2) == share
 
 
+LONG_WITH_ONE_SENTENCE = (
+    "Une enquête téléphonique interroge chaque semaine des habitants tirés au sort sur leurs trajets "
+    "quotidiens, leur mode de transport et le temps passé dans les bouchons. Les réponses servent à "
+    "estimer la part des trajets faits à vélo dans chaque quartier de la ville. Before a new survey, "
+    "the café wants a margin of error below two points for that share. Combien de personnes faut-il "
+    "interroger au minimum, sans rien supposer sur la vraie proportion ?"
+)
+
+
+@pytest.mark.parametrize(
+    ("prompt", "warning"),
+    [
+        # one 11-word sentence of the 2025 paper in a long prompt: share 0.11, warns by its run
+        (LONG_WITH_ONE_SENTENCE, "11 consecutive words of its wording are in the past paper 2025-final-subject"),
+        # a short canonical statement: share 1.0 (7 words), never warns by its share alone
+        ("Compute $R^2$ and say what it means.", None),
+    ],
+    ids=["copied-sentence-in-a-long-prompt", "short-canonical-statement"],
+)
+def test_a_long_copied_run_warns_and_a_short_statement_does_not(exam, prompt, warning):
+    edit_spec(exam, lambda spec: spec["exercises"][1]["body"][1].update(prompt=prompt))
+    found = [w for w in warnings(exam, TOY) if w.startswith("Question 2.1:")]
+    papers = {p.stem: material.grams(material.words(p.read_text(encoding="utf-8")))
+              for p in (TOY / "sources" / "docs").glob("20*-final-*.txt")}
+    runs = material.grams(material.words(prompt))
+    share = max(len(runs & g) for g in papers.values()) / len(runs)
+    if warning:
+        assert share < material.REUSE
+        assert found == [f"Question 2.1: {warning} (sources/docs/2025-final-subject.txt): reuse the pattern, "
+                         "never the wording, names or data"]
+    else:
+        assert share == 1.0 and len(material.words(prompt)) < material.MIN_WORDS
+        assert found == []
+
+
 def test_intros_and_text_items_are_compared_too(exam):
     context = ("A café asks n = 250 randomly chosen customers whether they would choose oat milk for their "
                "coffee. Of them, k = 160 answer yes.")
@@ -116,9 +151,10 @@ UNTAUGHT = "def rang(x):\n    return np.argsort(np.argsort(x))\n"
 
 def code_item(spec: dict, code: str = UNTAUGHT, prompt: str = "Écrire \\texttt{rang(x)}.", **extra) -> None:
     item = spec["exercises"][0]["body"][2]
-    item.update(code=code, prompt=prompt, checks=[{"expr": "rang(duree)", "expect": "duree.argsort().argsort()"},
-                                                  {"expr": "rang(np.array([3.0, 1.0]))", "expect": "[1, 0]"}],
-                **{"hint": "Trier les valeurs.", "solution": "On trie deux fois.", **extra})
+    checks = [{"expr": "rang(duree)", "expect": "duree.argsort().argsort()"},
+              {"expr": "rang(np.array([3.0, 1.0]))", "expect": "[1, 0]"}]
+    item.update(code=code, prompt=prompt,
+                **{"checks": checks, "hint": "Trier les valeurs.", "solution": "On trie deux fois.", **extra})
 
 
 @pytest.mark.parametrize(
@@ -134,8 +170,15 @@ def code_item(spec: dict, code: str = UNTAUGHT, prompt: str = "Écrire \\texttt{
                              marking=[{"points": 9, "for": "le tri par \\texttt{np.partition}"}]), ["np.partition"]),
         (lambda s: code_item(s, code="def rang(x):\n    return np.linalg.norm(x)\n"), ["np.linalg.norm"]),
         (lambda s: code_item(s, code="def rang(x):\n    return x\n"), []),  # the expect's argsort: verify's route
+        (lambda s: code_item(s, code="def rang(x):\n    return x\n",
+                             checks=[{"expr": "(rang(duree), plt.close('all'))[0]", "expect": "duree"},
+                                     {"expr": "np.lexsort([rang(duree)])", "expect": "np.arange(len(duree))"}]),
+         []),  # the checks' expr: verifier plumbing as well
+        (lambda s: code_item(s, code="def rang(x):\n    return x\n",
+                             solution="On trie avec \\texttt{np.lexsort}."), ["np.lexsort"]),
     ],
-    ids=["code", "named-in-prompt", "taught", "imported-module", "hint", "marking", "submodule", "expect-only"],
+    ids=["code", "named-in-prompt", "taught", "imported-module", "hint", "marking", "submodule", "expect-only",
+         "expr-only", "solution"],
 )
 def test_a_library_function_the_docs_never_name_warns(exam, change, found):
     edit_spec(exam, change)

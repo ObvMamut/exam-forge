@@ -184,12 +184,15 @@ def _chains(ex: dict[str, Any], which: Which) -> None:
 
     A run of ``keep_with_next`` blocks and the block after it form a chain: its first
     block gets ``chain`` (the blocks) and ``chain_space`` (the answer space of a sujet item
-    ending it), the others ``chained``, so that no page break falls inside. ``ex["lead"]``
-    is what the exercise heading stays with: its first chain, or in the sujet its first item.
+    ending it), the others ``chained``, so that no page break falls inside. The flag on
+    an exercise's last block is dropped: a chain never crosses into the next exercise.
+    ``ex["lead"]`` is what the exercise heading stays with: its first chain, or its first
+    item (with its answer space in the sujet, its solution box in the correction).
     """
     blocks = ex["blocks"]
+    for k, b in enumerate(blocks):  # items have no flag; the last block keeps with nothing
+        b["keep_with_next"] = bool(b.get("keep_with_next")) and k < len(blocks) - 1
     for k, b in enumerate(blocks):
-        b.setdefault("keep_with_next", False)
         b["chained"] = k > 0 and blocks[k - 1]["keep_with_next"]
         b["chain"] = []
         if b["keep_with_next"] and not b["chained"]:
@@ -202,8 +205,8 @@ def _chains(ex: dict[str, Any], which: Which) -> None:
     first = blocks[0] if blocks else None
     if first is not None and first["chain"]:
         ex["lead"], ex["lead_space"] = first["chain"], first["chain_space"]
-    elif first is not None and which == "sujet" and first["kind"] == "item":
-        ex["lead"], ex["lead_space"] = [first], first["space"]
+    elif first is not None and which != "indices" and first["kind"] == "item":
+        ex["lead"], ex["lead_space"] = [first], first["space"] if which == "sujet" else 0
     else:
         ex["lead"], ex["lead_space"] = [], 0
 

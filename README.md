@@ -356,7 +356,7 @@ The skills call these commands. You can also run them yourself.
 | `forge verify <exam>` | run every check, write `verify.log`, exit 1 on errors |
 | `forge exam sit <exam>` | a fresh `claude -p` sits the blank paper with only Read and Glob, outside the workspace; its answers are scored into `sit.json` and `sit.log`, each run kept as `sit-<k>.json` and `sit-<k>.log` (`--reply FILE` re-scores a saved reply) |
 | `forge render <exam>` | compile `sujet.pdf`, `corrige.pdf` and `indices.pdf`; refuses an exam unless the last `forge verify` passed on the same sources, course and values |
-| `forge history reserve <exam>`, `forge history add <exam>`, `forge history recent` | reserve the directory and the plan of an exam being written, record generated exams, list the recent ones |
+| `forge history reserve <exam>`, `forge history cancel <exam>`, `forge history add <exam>`, `forge history recent` | reserve the directory and the plan of an exam being written, drop a plan, record generated exams, list the recent ones |
 | `forge run exam [args]` | run the exam skill headless with `claude -p` |
 | `forge lecture build <dir>` | build `index.html` from `lecture.json` |
 | `forge lecture gallery <outdir> [--lang en\|fr]` | a page showing every widget with its defaults (default: English) |

@@ -5,10 +5,12 @@ reporting each problem as an error (so ``forge render``'s gate covers these rule
 It reads ``spec.yaml`` and ``exam.py`` and runs nothing; it reports:
 
 - ``SEED`` in exam.py differs from ``seed`` in spec.yaml, or ``np.random`` draws that
-  could change ``build()``'s values: in ``build()`` and at module level all randomness
-  comes from ``np.random.default_rng(SEED)``; another function may draw when it seeds
-  itself, and a Code item's reference function (same name) may draw freely, unless
-  ``build()`` calls it (see ``_random_calls``);
+  could change ``build()``'s values (however numpy.random is imported): in ``build()``
+  and at module level all randomness comes from ``np.random.default_rng(SEED)``;
+  another function may draw when it seeds itself (``None`` is no seed), and a Code
+  item's reference function (same name) may draw freely, unless ``build()`` calls it
+  unseeded (see ``_random_calls``). A static rule: ``forge render`` comparing
+  ``build()``'s values with verify's is the backstop;
 - a source of values that change between runs of ``build()``: the clock (the
   ``time`` module, ``.now()``, ``.today()``), ``os.urandom``, ``uuid``, ``secrets``,
   or iterating a set (``for x in set(...)``, ``list({...})``), whose order follows
@@ -310,42 +312,117 @@ def check_exam_py(exam_dir: Path, seed: int, references: Set[str] = frozenset())
     return problems
 
 
-def _np_random(node: ast.AST) -> str | None:
-    """``f`` for a call ``np.random.f(...)`` (or ``numpy.random.f``), else None."""
-    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+_Aliases = tuple[frozenset[str], dict[str, str]]
+
+
+def _random_aliases(tree: ast.Module) -> _Aliases:
+    """The names ``exam.py`` gives numpy.random (``import numpy.random as npr``, ``from numpy
+    import random``) and its functions (``from numpy.random import default_rng``)."""
+    modules: set[str] = set()
+    functions: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "numpy.random":
+            functions.update({a.asname or a.name: a.name for a in node.names})
+        elif isinstance(node, ast.ImportFrom) and node.module == "numpy":
+            modules.update(a.asname or a.name for a in node.names if a.name == "random")
+        elif isinstance(node, ast.Import):
+            modules.update(a.asname for a in node.names if a.name == "numpy.random" and a.asname)
+    return frozenset(modules), functions
+
+
+def _np_random(node: ast.AST, aliases: _Aliases = (frozenset(), {})) -> str | None:
+    """``f`` for a call ``np.random.f(...)`` (``numpy.random.f``, or ``f`` reached through
+    ``aliases``), else None."""
+    if not isinstance(node, ast.Call):
+        return None
+    if isinstance(node.func, ast.Name):
+        return aliases[1].get(node.func.id)
+    if not isinstance(node.func, ast.Attribute):
         return None
     owner = node.func.value
     if isinstance(owner, ast.Attribute) and owner.attr == "random" and isinstance(owner.value, ast.Name):
         return node.func.attr if owner.value.id in ("np", "numpy") else None
+    if isinstance(owner, ast.Name) and owner.id in aliases[0]:
+        return node.func.attr
     return None
 
 
-def _seeds(node: ast.AST) -> bool:
-    """``np.random.seed(x)``, ``default_rng(x)`` or ``RandomState(x)``: a seed or generator given."""
-    return _np_random(node) in _SEEDING and bool(node.args or node.keywords)  # type: ignore[attr-defined]
+def _is_none(node: ast.AST | None) -> bool:
+    return isinstance(node, ast.Constant) and node.value is None
+
+
+def _seed_arg(call: ast.Call) -> ast.AST | None:
+    """The seed (or generator) a seeding call is given: its first argument or ``seed=``."""
+    if call.args:
+        return call.args[0]
+    return next((k.value for k in call.keywords if k.arg == "seed"), None)
+
+
+def _seeds(node: ast.AST, aliases: _Aliases = (frozenset(), {})) -> bool:
+    """``np.random.seed(x)``, ``default_rng(x)`` or ``RandomState(x)``: a seed or generator
+    given (``None`` is none)."""
+    if _np_random(node, aliases) not in _SEEDING:
+        return False
+    arg = _seed_arg(node)  # type: ignore[arg-type]
+    return arg is not None and not _is_none(arg)
+
+
+def _is_seed(arg: ast.AST | None) -> bool:
+    return isinstance(arg, ast.Name) and arg.id == "SEED"
+
+
+def _seed_parameters(tree: ast.Module, aliases: _Aliases) -> dict[str, tuple[int | None, str, bool]]:
+    """Module-level functions (``build`` aside) that seed from one of their parameters:
+    name -> (its position, or None when keyword-only; the parameter; whether it defaults
+    to None)."""
+    found: dict[str, tuple[int | None, str, bool]] = {}
+    for fn in tree.body:
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or fn.name == "build":
+            continue
+        names = [a.arg for a in fn.args.posonlyargs + fn.args.args]
+        defaults = dict(zip(names[len(names) - len(fn.args.defaults):], fn.args.defaults))
+        defaults |= {a.arg: d for a, d in zip(fn.args.kwonlyargs, fn.args.kw_defaults) if d is not None}
+        parameters = set(names) | {a.arg for a in fn.args.kwonlyargs}
+        for node in _own_nodes(fn):
+            arg = _seed_arg(node) if _np_random(node, aliases) in _SEEDING else None  # type: ignore[arg-type]
+            if isinstance(arg, ast.Name) and arg.id in parameters:
+                position = names.index(arg.id) if arg.id in names else None
+                found[fn.name] = (position, arg.id, _is_none(defaults.get(arg.id)))
+    return found
+
+
+def _passes(call: ast.Call, position: int | None, parameter: str) -> ast.AST | None:
+    """What ``call`` passes for ``parameter`` (at ``position``), if anything."""
+    if position is not None and len(call.args) > position:
+        return call.args[position]
+    return next((k.value for k in call.keywords if k.arg == parameter), None)
 
 
 def _random_calls(text: str, references: Set[str]) -> list[tuple[int, str]]:
     """(line, problem) for every ``np.random`` call that could change ``build()``'s values.
 
-    Allowed: ``np.random.default_rng(SEED)`` anywhere; any call inside a function (other
-    than ``build``) that seeds itself (``np.random.seed(x)``, ``default_rng(x)`` with ``x``
-    a parameter, say) or inside a function named like one a Code item defines: a
-    reference solution, which the checks call and seed (``build()`` may define it at
-    module level or inside itself, and return it). Refused: any other call, at module
-    level, in ``build()`` or in another function, and ``build()`` (or module-level code)
-    calling such an unseeded reference function.
+    Allowed: ``np.random.default_rng(SEED)`` (or ``seed=SEED``) anywhere; any call inside
+    a function (other than ``build``) that seeds itself (``np.random.seed(x)``,
+    ``default_rng(x)`` with ``x`` a parameter, say; never ``None``) or inside a function
+    named like one a Code item defines: a reference solution, which the checks call and
+    seed (``build()`` may define it at module level or inside itself, and return it).
+    Refused: any other call, at module level, in ``build()`` or in another function, and
+    ``build()`` (or module-level code) calling such an unseeded reference function, or a
+    function seeding from a parameter without it (``seed=None``) or with ``None``.
+    ``from numpy.random import default_rng`` and ``import numpy.random as npr`` are
+    followed.
     """
     try:
         tree = ast.parse(text)
     except SyntaxError:
         return []  # forge verify reports it when it imports exam.py
+    aliases = _random_aliases(tree)
     found: list[tuple[int, str]] = []
     unseeded: set[str] = set()  # reference functions drawing without a seed
     calls: list[tuple[ast.Call, list[ast.AST]]] = []
 
     def scope_seeds(fn: ast.AST) -> bool:
-        return any(_seeds(n) for n in _own_nodes(fn))
+        return any(_seeds(n, aliases) for n in _own_nodes(fn))
 
     def visit(node: ast.AST, chain: list[ast.AST]) -> None:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -357,13 +434,11 @@ def _random_calls(text: str, references: Set[str]) -> list[tuple[int, str]]:
 
     visit(tree, [])
     for call, chain in calls:
-        name = _np_random(call)
+        name = _np_random(call, aliases)
         if name is None:
             continue
-        if name == "default_rng" and len(call.args) == 1 and not call.keywords:
-            arg = call.args[0]
-            if isinstance(arg, ast.Name) and arg.id == "SEED":
-                continue
+        if name == "default_rng" and len(call.args) + len(call.keywords) == 1 and _is_seed(_seed_arg(call)):
+            continue
         functions = [fn for fn in chain if not _is_build(fn, tree)]
         if any(scope_seeds(fn) for fn in functions):
             continue
@@ -377,13 +452,26 @@ def _random_calls(text: str, references: Set[str]) -> list[tuple[int, str]]:
             f"{src}: draw build()'s randomness from np.random.default_rng(SEED); in another "
             "function, seed it inside or pass it a seed or a generator",
         ))
+    seeded_by = _seed_parameters(tree, aliases)
     for call, chain in calls:
-        if isinstance(call.func, ast.Name) and call.func.id in unseeded and all(_is_build(fn, tree) for fn in chain):
+        if not (isinstance(call.func, ast.Name) and all(_is_build(fn, tree) for fn in chain)):
+            continue
+        if call.func.id in unseeded:
             found.append((
                 call.lineno,
                 f"build() calls {call.func.id}(), whose np.random calls are not seeded: its values would "
                 "change between runs (seed it inside, or pass it a generator from default_rng(SEED))",
             ))
+        elif call.func.id in seeded_by:
+            position, parameter, none_default = seeded_by[call.func.id]
+            given = _passes(call, position, parameter)
+            if (given is None and none_default) or _is_none(given):
+                found.append((
+                    call.lineno,
+                    f"build() calls {call.func.id}() with {parameter}=None: its np.random calls are not "
+                    f"seeded and its values would change between runs (pass it SEED or a generator from "
+                    "default_rng(SEED))",
+                ))
     return sorted(set(found))
 
 
@@ -453,10 +541,26 @@ def code_functions(spec: ExamSpec) -> set[str]:
     return names
 
 
+_PERCENT = re.compile(r"%|\b(?:pourcentages?|pour\s+cent|percent|percentages?)\b")
+_PROPORTION = re.compile(r"%|\b(?:pourcentages?|pour\s+cent|taux|proportions?|percent|percentages?|rates?)\b")
+
+
 def mentions_percent(text: str | None) -> bool:
-    """Whether ``text`` (templates aside) speaks of a percentage: « % », « pourcentage », "percent"."""
-    plain = _SKIPPED.sub(" ", text or "").casefold()
-    return "%" in plain or "pourcentage" in plain or "percent" in plain
+    """Whether ``text`` (templates aside) speaks of a percentage: « % », « pourcentage »,
+    « pour cent », "percent" or "percentage", as words ("percentile" is not one)."""
+    return bool(_PERCENT.search(_SKIPPED.sub(" ", text or "").casefold()))
+
+
+_GIVEN_PERCENT = re.compile(r"\d[\d.,]*\s*(?:\\,|~|\\ )?\s*\\?%")  # 95 %, 12,5\,\%: a datum
+
+
+def asks_for_proportion(text: str | None) -> bool:
+    """Whether the last sentence of ``text`` (templates aside) asks for a rate, a proportion
+    or a percentage (« en % », « taux », « proportion », « pourcentage »...); a number
+    followed by « % » is a datum, not what is asked."""
+    plain = _SKIPPED.sub(" ", text or "").casefold().strip()
+    sentences = [s for s in re.split(r"(?<=[.!?])\s+", plain) if s.strip()]
+    return bool(sentences) and bool(_PROPORTION.search(_GIVEN_PERCENT.sub(" ", sentences[-1])))
 
 
 def percent_warnings(spec: ExamSpec, keys: dict[str, dict[str | None, float | None]]) -> list[str]:
