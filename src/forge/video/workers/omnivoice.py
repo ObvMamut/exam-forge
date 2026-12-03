@@ -10,24 +10,29 @@ where ``omnivoice`` is installed, and so never imports ``forge``.
 - ``--lang`` is the language code (``fr``); without it the model reads in its
   language-agnostic mode.
 - ``--num-step`` is the number of decoding steps: 16 by default, half the model's own 32.
-  Measured on an RTX 3050 Laptop (4 GB) with voice cml-fr-296-m at speed 1.1, on eight
-  test sentences x three seeds: 16 steps take 0.28 s of GPU per second of audio against
-  0.54 at 32; all 24 takes passed the transcript check (22 of 24 at 32), and the paired
-  differences in the naturalness predictors were within noise (UTMOS22 -0.04, 95 %
-  interval -0.13 to +0.04; NISQA-TTS -0.02, -0.16 to +0.12; DNSMOS -0.00, -0.05 to
-  +0.05).
+  What that rests on, measured on an RTX 3050 Laptop (4 GB) with voice cml-fr-296-m at
+  speed 1.1, on eight test sentences x three seeds:
+  - Compute is halved: 0.28 s of GPU per second of audio at 16 steps, 0.54 at 32.
+  - The UTMOS22 naturalness predictor averages 3.81, 3.79 and 3.77 at 32, 24 and 16 steps.
+  - Paired against 32 steps, every predictor's 95 % interval for 16 steps contains 0:
+    UTMOS22 -0.04 (-0.13 to +0.04), NISQA-TTS -0.02 (-0.16 to +0.12), DNSMOS -0.00
+    (-0.05 to +0.05). 16 steps is not shown worse, and not shown equivalent either.
+  The transcript check cannot settle it: its pass counts are not monotone in steps or
+  speed, and one sentence drives them.
 - A take that comes out empty or silent (OmniVoice does this now and then on a one-word
   sentence) is written as half a second of silence and reported with ``"empty": true``:
   the transcript check fails it and the next seed is tried.
 
 The model runs on the GPU in fp16 when there is one (about 2.3 GB at most), else on the
-CPU in fp32. Weights: k2-fsa/OmniVoice, CC BY-NC, non-commercial use only.
+CPU in fp32. Weights: k2-fsa/OmniVoice at the revision ``REVISION``, CC BY-NC,
+non-commercial use only; the audio tokenizer in it is under the Boson Higgs Audio 2
+Community License.
 """
 
 import argparse
+import importlib.util
 import json
 import os
-import random
 import sys
 import time
 
@@ -39,19 +44,22 @@ os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 _HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path = [p for p in sys.path if os.path.realpath(p or os.curdir) != _HERE]
 
+REPO = "k2-fsa/OmniVoice"
+REVISION = "3fc979d1cd72492cd679c5ac2611e0d7ac047ba1"  # the weights every measurement used
 NUM_STEP = 16  # see --num-step in the docstring
-SILENT = 1e-3  # peak below -60 dBFS: nothing was said
+LIGHTER = "piper or pocket, on the CPU"
 
 
-def _seed(seed: int) -> None:
-    import numpy as np
-    import torch
+def load_common():
+    """The helpers the workers share, from ``_common.py`` next to this file."""
+    path = os.path.join(_HERE, "_common.py")
+    spec = importlib.util.spec_from_file_location("forge_worker_common", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
-    random.seed(seed)
-    np.random.seed(seed)
-    torch.manual_seed(seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
+
+common = load_common()
 
 
 def main() -> int:
@@ -77,16 +85,16 @@ def main() -> int:
     with open(args.jobs, encoding="utf-8") as f:
         jobs = json.load(f)
 
-    import numpy as np
-    import soundfile as sf
     import torch
+    from huggingface_hub import snapshot_download
     from omnivoice import OmniVoice
 
-    device = args.device or ("cuda:0" if torch.cuda.is_available() else "cpu")
+    device = common.device("omnivoice", args.device)
     gpu = device.startswith("cuda")
     start = time.perf_counter()
     model = OmniVoice.from_pretrained(
-        "k2-fsa/OmniVoice", device_map=device, dtype=torch.float16 if gpu else torch.float32,
+        snapshot_download(REPO, revision=REVISION), device_map=device,
+        dtype=torch.float16 if gpu else torch.float32,
     )
     # Upstream encodes the reference with autograd on, which runs a 4 GB GPU out of memory.
     with torch.inference_mode():
@@ -97,7 +105,7 @@ def main() -> int:
         torch.cuda.reset_peak_memory_stats()
     for job in jobs:
         seed = int(job.get("seed", args.seed))
-        _seed(seed)
+        common.seed(seed)
         start = time.perf_counter()
         with torch.inference_mode():
             audio = model.generate(
@@ -107,19 +115,10 @@ def main() -> int:
         if gpu:
             torch.cuda.synchronize()
         compute_s = time.perf_counter() - start
-        y = np.asarray(audio[0], dtype=np.float32).reshape(-1)
-        empty = y.size == 0 or not np.isfinite(y).all() or float(np.abs(y).max()) < SILENT
-        if empty:
-            print(f"omnivoice: empty take for {job['out']} (seed {seed})", file=sys.stderr)
-            y = np.zeros(rate // 2, dtype=np.float32)
-        sf.write(job["out"], np.clip(y, -1, 1), rate, subtype="PCM_16")
-        print(json.dumps({
-            "out": job["out"], "seconds": round(y.size / rate, 3), "compute_s": round(compute_s, 3),
-            "load_s": round(load_s, 1), "seed": seed, "empty": empty,
-            "peak_vram_mb": round(torch.cuda.max_memory_allocated() / 2**20) if gpu else 0,
-        }), file=results, flush=True)
+        common.write_take("omnivoice", results, job, seed, audio[0], rate, compute_s, load_s,
+                          common.peak_vram_mb(gpu))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(common.run(main, "omnivoice", LIGHTER))

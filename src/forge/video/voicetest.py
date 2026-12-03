@@ -10,7 +10,8 @@ loudness. The output folder holds:
     index.html   one section per text, one lettered player per candidate in shuffled
                  order; a letter is the same candidate in every section. No key and no
                  external reference: it works from file://.
-    clips/       the clips, under random names
+    clips/       the clips, under random names, written in the page's order so that their
+                 times and inode numbers say nothing the page does not
     key.json     letter -> engine, voice, licences and measurements
     REPORT.md    the measurements per engine and voice, without the letters
 """
@@ -21,8 +22,8 @@ import argparse
 import html
 import json
 import math
+import re
 import secrets
-import shutil
 import statistics
 import string
 import sys
@@ -327,8 +328,8 @@ def _report(lang: str, cands: list[_Candidate], stats: list[dict], units: dict[s
         "to the candidates below. This report does not use the letters.",
         "",
         "| Engine | Voice | Check passed | Retries | Never passed | Words per minute (P1) "
-        "| Compute s per audio s | Peak VRAM MiB | Engine licence |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| Compute s per audio s | Peak VRAM MiB | Code licence | Weights or voice licence |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for c, s in zip(cands, stats):
         out.append(
@@ -336,7 +337,7 @@ def _report(lang: str, cands: list[_Candidate], stats: list[dict], units: dict[s
             f"| {', '.join(s['never_passed']) or '-'} | {s['words_per_minute_p1']} "
             f"| {s['compute_s_per_audio_s'] if s['compute_s_per_audio_s'] is not None else '-'} "
             f"| {s['peak_vram_mb'] if s['peak_vram_mb'] is not None else '-'} "
-            f"| {engine_info(c.engine).licence} |"
+            f"| {engine_info(c.engine).code_licence} | {_weights_licence(c)} |"
         )
     failed = [
         f"- {c.engine} / {c.voice}, {u} (seed {t.seed}): {t.reason}; heard \"{t.heard}\""
@@ -347,6 +348,16 @@ def _report(lang: str, cands: list[_Candidate], stats: list[dict], units: dict[s
     if credits:
         out += ["", "## Voice credits", ""] + [f"- {line}" for line in credits]
     return "\n".join(out) + "\n"
+
+
+def _weights_licence(cand: _Candidate) -> str:
+    """The weights' licence, and the reference voice's when the engine clones one."""
+    weights = engine_info(cand.engine).weights_licence
+    voice = VOICES.get(cand.voice)
+    return f"{weights}; voice {voice.licence}" if voice else weights
+
+
+_CLIP = re.compile(r"[0-9a-f]{12}\.wav")  # the names voice-test gives its clips
 
 
 def voice_test(
@@ -365,8 +376,10 @@ def voice_test(
             print("voice-test: no engine and voice to test", file=sys.stderr)
             return 1
         _check(cands, units, lang)
-        shutil.rmtree(clips_dir, ignore_errors=True)
-        clips_dir.mkdir(parents=True)
+        clips_dir.mkdir(parents=True, exist_ok=True)
+        for old in clips_dir.iterdir():  # an earlier run's clips; anything else stays
+            if _CLIP.fullmatch(old.name):
+                old.unlink()
         rng = secrets.SystemRandom()
         order = list(range(len(cands)))
         rng.shuffle(order)
@@ -384,16 +397,18 @@ def voice_test(
                                  round(PAUSE * SAMPLE_RATE), 0)
                 sources.append(source)
                 names.append(f"{secrets.token_hex(6)}.wav")
-            _match_loudness(sources, [clips_dir / name for name in names])
-            players = [(letter_of[i], names[i]) for i in range(len(cands))]
-            rng.shuffle(players)
-            sections[section] = players
+            page_order = list(range(len(cands)))
+            rng.shuffle(page_order)
+            _match_loudness([sources[i] for i in page_order],
+                            [clips_dir / names[i] for i in page_order])
+            sections[section] = [(letter_of[i], names[i]) for i in page_order]
         stats = [_stats(c, units, texts) for c in cands]
     key = {
         letter_of[i]: {
             "engine": c.engine,
             "voice": c.voice,
-            "engine_licence": engine_info(c.engine).licence,
+            "code_licence": engine_info(c.engine).code_licence,
+            "weights_licence": engine_info(c.engine).weights_licence,
             "voice_licence": VOICES[c.voice].licence if c.voice in VOICES else None,
             "voice_credit": VOICES[c.voice].credit if c.voice in VOICES else None,
             **stats[i],

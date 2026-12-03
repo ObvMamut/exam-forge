@@ -14,29 +14,32 @@ The packaged config asks for the gated ``kyutai/pocket-tts`` weights first; the 
 rewrites it to load only the ungated ``kyutai/pocket-tts-without-voice-cloning``, and
 refuses to run if the gated repository is still named. The French config turns ``:`` into
 ``,`` and drops ``;`` before the model sees the text.
-Weights: CC BY 4.0. The voice ``estelle`` is Kyutai's own recording, CC0.
+Weights: CC BY 4.0, at the revision the installed ``pocket-tts`` names in its config. The
+voice ``estelle`` is Kyutai's own recording, CC0.
 """
 
 import argparse
+import importlib.util
 import json
 import os
-import random
 import sys
 import tempfile
 import threading
 import time
 
 MODEL = "french"
-SILENT = 1e-3  # peak below -60 dBFS: nothing was said
 
 
-def _seed(seed: int) -> None:
-    import numpy as np
-    import torch
+def load_common():
+    """The helpers the workers share, from ``_common.py`` next to this file."""
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "_common.py")
+    spec = importlib.util.spec_from_file_location("forge_worker_common", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
-    random.seed(seed)
-    np.random.seed(seed)
-    torch.manual_seed(seed)
+
+common = load_common()
 
 
 def _join_threads() -> None:
@@ -86,8 +89,6 @@ def main() -> int:
     with open(args.jobs, encoding="utf-8") as f:
         jobs = json.load(f)
 
-    import numpy as np
-    import soundfile as sf
     from pocket_tts import TTSModel
     from pocket_tts.utils.utils import get_predefined_voice
 
@@ -99,21 +100,13 @@ def main() -> int:
     load_s = time.perf_counter() - start
     for job in jobs:
         seed = int(job.get("seed", args.seed))
-        _seed(seed)
+        common.seed(seed)
         start = time.perf_counter()
         audio = model.generate_audio(state, job["text"], copy_state=True)
         _join_threads()
         compute_s = time.perf_counter() - start
-        y = audio.detach().cpu().float().numpy().reshape(-1)
-        empty = y.size == 0 or not np.isfinite(y).all() or float(np.abs(y).max()) < SILENT
-        if empty:
-            print(f"pocket: empty take for {job['out']} (seed {seed})", file=sys.stderr)
-            y = np.zeros(rate // 2, dtype=np.float32)
-        sf.write(job["out"], np.clip(y, -1, 1), rate, subtype="PCM_16")
-        print(json.dumps({
-            "out": job["out"], "seconds": round(y.size / rate, 3), "compute_s": round(compute_s, 3),
-            "load_s": round(load_s, 1), "seed": seed, "empty": empty, "peak_vram_mb": 0,
-        }), file=results, flush=True)
+        common.write_take("pocket", results, job, seed, audio.detach().cpu().float().numpy(),
+                          rate, compute_s, load_s, 0)
     return 0
 
 

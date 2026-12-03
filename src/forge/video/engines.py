@@ -55,12 +55,18 @@ class EngineInfo:
     worker: Path
     needs_reference: bool  # clones a reference recording rather than a named voice
     speed_control: bool  # honours --speed
-    licence: str
-    # Names what the worker makes of a text: part of every clip's cache key. Bump it
-    # whenever the worker's output for the same text, voice, seed and speed would change
-    # (a new default such as OmniVoice's decoding steps, another model, a pinned package
-    # that sounds different), so the clips made before are made again. Empty for the
-    # transcriber and for an engine from FORGE_TTS_ENGINE_PATH.
+    code_licence: str
+    weights_licence: str  # piper's weights are its voices, each under its own licence
+    # The line ``forge video assemble`` puts in CREDITS.txt when the weights' licence asks
+    # for one with what the engine reads (an attribution, or the licence's address); "" when
+    # it asks for none.
+    credit: str
+    # Names what the worker makes of a text: part of every clip's cache key. It changes
+    # whenever the worker's output for the same text, voice, seed and speed would change:
+    # a weights pin (``REVISION`` in the worker) or a worker default (OmniVoice's
+    # ``NUM_STEP``) moves, another model, a pinned package that sounds different. The
+    # clips made before are then made again; a test checks that it names the worker's
+    # pins. Empty for the transcriber and for an engine from FORGE_TTS_ENGINE_PATH.
     revision: str = ""
 
 
@@ -76,7 +82,9 @@ ENGINES: dict[str, EngineInfo] = {
         worker=WORKERS / "piper.py",
         needs_reference=False,
         speed_control=True,
-        licence="GPL-3.0-or-later",
+        code_licence="GPL-3.0-or-later",
+        weights_licence="each voice under its own licence (see its MODEL_CARD)",
+        credit="",
         revision="piper-1",
     ),
     "omnivoice": EngineInfo(
@@ -86,8 +94,15 @@ ENGINES: dict[str, EngineInfo] = {
         worker=WORKERS / "omnivoice.py",
         needs_reference=True,
         speed_control=True,
-        licence="code Apache-2.0; weights (k2-fsa/OmniVoice) CC BY-NC: non-commercial use only",
-        revision="omnivoice-16steps-1",
+        code_licence="Apache-2.0",
+        # The model card says "CC-BY-NC" with no version. The audio tokenizer in the same
+        # repository (Higgs Audio 2) has a licence of its own.
+        weights_licence="CC BY-NC (k2-fsa/OmniVoice), non-commercial use only, with an audio "
+        "tokenizer under the Boson Higgs Audio 2 Community License",
+        credit="Speech synthesis: OmniVoice (k2-fsa), model weights from "
+        "https://huggingface.co/k2-fsa/OmniVoice, CC BY-NC as stated there: non-commercial "
+        "use only.",
+        revision="omnivoice-16steps-3fc979d",
     ),
     "qwen3": EngineInfo(
         name="qwen3",
@@ -96,20 +111,27 @@ ENGINES: dict[str, EngineInfo] = {
         worker=WORKERS / "qwen3.py",
         needs_reference=True,
         speed_control=False,
-        licence="code Apache-2.0; weights (Qwen/Qwen3-TTS-12Hz-0.6B-Base) Apache-2.0",
-        revision="qwen3-1",
+        code_licence="Apache-2.0",
+        weights_licence="Apache-2.0 (Qwen/Qwen3-TTS-12Hz-0.6B-Base)",
+        credit="",
+        revision="qwen3-5d83992",
     ),
     "xtts": EngineInfo(
         name="xtts",
         python="3.12",
         # coqui-tts 0.28 fails at inference with transformers 5, and forgets six.
-        packages=[*_TORCH, "coqui-tts[codec]==0.28.0", "transformers==4.57.3", "six==1.17.0"],
+        packages=[*_TORCH, "coqui-tts[codec]==0.28.0", "torchcodec==1.0.0", "transformers==4.57.3",
+                  "six==1.17.0"],
         worker=WORKERS / "xtts.py",
         needs_reference=True,
         speed_control=True,
-        licence="code MPL-2.0; weights (coqui/XTTS-v2) Coqui Public Model License 1.0.0: "
-        "non-commercial use only",
-        revision="xtts-1",
+        code_licence="MPL-2.0",
+        weights_licence="Coqui Public Model License 1.0.0 (coqui/XTTS-v2), non-commercial use "
+        "only",
+        # The licence asks that whoever gets the output also gets its terms or their address.
+        credit="Speech synthesis: XTTS-v2 (Coqui), under the Coqui Public Model License 1.0.0, "
+        "https://coqui.ai/cpml: non-commercial use only.",
+        revision="xtts-6c2b0d7",
     ),
     "pocket": EngineInfo(
         name="pocket",
@@ -118,7 +140,11 @@ ENGINES: dict[str, EngineInfo] = {
         worker=WORKERS / "pocket.py",
         needs_reference=False,
         speed_control=False,
-        licence="code MIT; weights (kyutai/pocket-tts-without-voice-cloning) CC BY 4.0",
+        code_licence="MIT",
+        weights_licence="CC BY 4.0 (kyutai/pocket-tts-without-voice-cloning)",
+        credit="Speech synthesis: Pocket TTS by Kyutai, model weights from "
+        "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning, CC BY 4.0 "
+        "(https://creativecommons.org/licenses/by/4.0/).",
         revision="pocket-1",
     ),
 }
@@ -132,7 +158,9 @@ TRANSCRIBER = EngineInfo(
     worker=WORKERS / "transcribe.py",
     needs_reference=False,
     speed_control=False,
-    licence="MIT",
+    code_licence="MIT",
+    weights_licence="MIT (Systran/faster-whisper-medium)",
+    credit="",
 )
 
 
@@ -154,7 +182,8 @@ def path_engines() -> dict[str, EngineInfo]:
             )
         found[name] = EngineInfo(
             name=name, python=python, packages=[], worker=Path(worker),
-            needs_reference=False, speed_control=True, licence="unknown",
+            needs_reference=False, speed_control=True, code_licence="unknown",
+            weights_licence="unknown", credit="",
         )
     return found
 

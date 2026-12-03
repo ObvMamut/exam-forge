@@ -151,14 +151,19 @@ compared as digits: write such a number in digits in the narration and give its 
 form in `pronunciation:`.
 
 `/exam-forge:video` settles the voice once per course with you: the engine and voice
-(see [Voice engines](#voice-engines)), its `speed`, and the language. It runs `forge
-setup-video --engine <engine> --voice <voice>`, writes them into `videos/voice.yaml` with
-the overall pace measured on the first video (`# overall pace: N words per minute`,
-sentence pauses included), and copies them into each video's `video.yaml`, so that every
-video of a course sounds the same. Word budgets follow from that pace (15 to 20 minutes:
-15×N to 20×N words); `speed` is never changed afterwards. `videos/pronunciation.yaml`
-(the engine's reading traps, added when the check shows a misread term) and the role
-colours and decimal separator of `videos/video_style.yaml` are shared the same way.
+(see [Voice engines](#voice-engines)), its `speed` (chosen by ear on the `forge video
+voice-test` page; 1.0 for an engine without pace control), and the language. It runs
+`forge setup-video --engine <engine> --voice <voice>` and writes them into
+`videos/voice.yaml`. On the course's first video, before planning it, it voices four
+representative scenes in a throwaway project and records the `overall pace` line that
+`forge video tts` prints (sentence pauses included) as `# overall pace: N words per
+minute`. Word budgets follow from that pace (15 to 20 minutes: 15×N to 20×N words): the
+narration is trimmed or extended to fit, and `speed` is never changed afterwards. Each
+video's `video.yaml` copies the voice, so that every video of a course sounds the same;
+`videos/pronunciation.yaml` (the engine's reading traps, added when the check shows a
+misread term) and the role colours and decimal separator of `videos/video_style.yaml`
+are shared the same way. A video's scenes can live in several files (`file:` per scene),
+sharing one `common.py`, so that several authors write a long video's parts at once.
 `forge setup-video` alone fetches piper's French voice. The skill has been proven end to
 end with `piper` and `fr_FR-siwis-medium` at `speed: 0.8` (152 words per minute overall).
 
@@ -168,13 +173,30 @@ end with `piper` and `fr_FR-siwis-medium` at `speed: 0.8` (152 words per minute 
 own environment, fetches its voice and loads the model once, so every download happens
 there and `forge video tts` runs offline. Nothing needs an account or a token.
 
-| Engine | Runs on | Pace (`speed:`) | Voice | Weights licence |
-|---|---|---|---|---|
-| `piper` (default) | CPU | yes | a piper voice, e.g. `fr_FR-siwis-medium` | per voice: see its model card |
-| `omnivoice` | GPU (about 2.3 GB) or CPU | yes | a reference voice | CC BY-NC: **non-commercial use only** |
-| `qwen3` (0.6B) | GPU (about 3.6 GB) or CPU | no: `speed: 1.0` | a reference voice | Apache-2.0 |
-| `xtts` (XTTS-v2) | GPU (about 3.1 GB) or CPU | yes | a reference voice | Coqui Public Model License: **non-commercial use only** |
-| `pocket` | CPU | no: `speed: 1.0` | its own French voice `estelle` | CC BY 4.0 |
+| Engine | Runs on | Pace (`speed:`) | Voice | Code licence | Weights licence |
+|---|---|---|---|---|---|
+| `piper` (default) | CPU | yes | a piper voice, e.g. `fr_FR-siwis-medium` | GPL-3.0-or-later | the voice's own: see its model card |
+| `omnivoice` | GPU (about 2.3 GB) or CPU | yes | a reference voice | Apache-2.0 | CC BY-NC: **non-commercial use only**; its audio tokenizer: Boson Higgs Audio 2 Community License |
+| `qwen3` (0.6B) | GPU (about 3.6 GB) or CPU | no: `speed: 1.0` | a reference voice | Apache-2.0 | Apache-2.0 |
+| `xtts` (XTTS-v2) | GPU (about 3.1 GB) or CPU | yes | a reference voice | MPL-2.0 | Coqui Public Model License 1.0.0: **non-commercial use only** |
+| `pocket` | CPU | no: `speed: 1.0` | its own French voice `estelle` | MIT | CC BY 4.0 |
+
+`forge setup-video --engine <engine>` prints the engine's licences before it installs
+anything, and `forge setup-video --help` lists them for every engine. Read the weights'
+licence when you choose:
+
+- **XTTS-v2:** forge does not accept the Coqui Public Model License
+  (<https://coqui.ai/cpml>) for you. Pass `--accept-licence` once, or set
+  `COQUI_TOS_AGREED=1` yourself. Your acceptance is recorded in
+  `~/.cache/exam-forge/tts/xtts/licence-accepted`. Without it, `forge setup-video` stops
+  before installing and the `xtts` worker refuses to run.
+- **OmniVoice:** its repository also holds an audio tokenizer, Higgs Audio 2, under the
+  Boson Higgs Audio 2 Community License. That licence is based on Meta's Llama 3 licence
+  and binds whoever uses the model.
+
+`setup-video` checks `--voice` before installing anything. A reference voice needs one of
+the cloning engines below, so `--voice cml-fr-296-m` alone (which means piper) stops with a
+line saying to add `--engine`.
 
 `omnivoice`, `qwen3` and `xtts` clone a short reference recording. Four are registered, all
 French speakers of the CML-TTS dataset as published in
@@ -192,17 +214,40 @@ speed: 1.1
 lang: fr
 ```
 
-These voices ask for a credit line. `forge video assemble` writes it into the video's
-`CREDITS.txt`, with the voice's licence and the engine and its weights' licence, replacing
-what the file held; after a switch to a voice that asks for none, it deletes the
-`CREDITS.txt` it wrote. Mind the weights' licence before publishing: OmniVoice and XTTS-v2
-are for non-commercial use only.
+These voices ask for a credit line, as do the weights of OmniVoice and Pocket (CC BY-NC
+and CC BY 4.0). The Coqui licence asks that the address of its terms go with what XTTS-v2
+says. `forge video assemble` keeps these lines in a block of the video's `CREDITS.txt`,
+from `# forge: voice and engine` to `# forge: end`:
+
+- each line names its source, its licence and the licence's address;
+- the block is replaced in place, or added after your own lines;
+- when nothing asks for a credit, the block is taken out;
+- lines outside the block stay as you wrote them.
+
+Mind the weights' licence before publishing: OmniVoice and XTTS-v2 are for non-commercial
+use only.
 
 Each engine environment pins its packages (torch 2.11.0, whose PyPI wheels are built for
-CUDA 13: an NVIDIA driver recent enough for CUDA 13 is needed for the GPU). The first
-`forge setup-video --engine ...` downloads the engine's weights from Hugging Face: about
-3.1 GB (OmniVoice), 2.4 GB (Qwen3), 1.8 GB (XTTS-v2, plus a 1.8 GB writable copy that
-coqui-tts needs) or 0.9 GB (Pocket).
+CUDA 13: an NVIDIA driver recent enough for CUDA 13 is needed for the GPU). The weights
+are pinned too, to the Hugging Face revisions every measurement below was made with:
+`REVISION` in `src/forge/video/workers/omnivoice.py`, `qwen3.py` and `xtts.py`. Pocket's
+are pinned by the `pocket-tts` version.
+
+To move a pin:
+
+1. Set `REVISION` to the new commit hash, and the engine's `revision` in
+   `src/forge/video/engines.py` to name it (a test checks that the two agree). That
+   `revision` is part of every clip's cache key, so the clips are made again.
+2. Run `forge setup-video --engine <engine>` to fetch it; the `xtts` worker also makes a
+   fresh writable copy.
+3. Check the voice again before using it for a course: the takes change with the weights.
+
+The first `forge setup-video --engine ...` downloads the engine's weights from Hugging
+Face: about 3.1 GB (OmniVoice), 2.4 GB (Qwen3), 1.8 GB (XTTS-v2, plus a 1.8 GB writable
+copy that coqui-tts needs) or 0.9 GB (Pocket).
+
+Without a usable GPU, a worker says so and runs on the CPU, where a lecture takes hours.
+If the GPU runs out of memory, the worker prints the error and then the lighter engines.
 
 What a lecture costs, measured with `omnivoice`, voice `cml-fr-296-m`, `speed: 1.1` (about
 150 spoken words per minute) and the worker's default 16 decoding steps, on an RTX 3050
@@ -215,6 +260,16 @@ Laptop GPU (4 GB):
   while other jobs kept the CPU busy. `nvidia-smi -q -d POWER,PERFORMANCE` shows whether
   the GPU is capped.
 - **Memory:** OmniVoice peaks at 2.3 GB of VRAM.
+- **Why 16 steps:** the model's own default is 32 decoding steps. Measured on eight test
+  sentences × three seeds:
+  - 16 steps halve the compute: 0.28 s per second of speech, against 0.54 at 32.
+  - The UTMOS22 naturalness predictor averages 3.81, 3.79 and 3.77 at 32, 24 and 16 steps.
+  - Paired against 32 steps, the 95 % interval of every predictor (UTMOS22, NISQA-TTS,
+    DNSMOS) contains 0. So 16 steps is not shown worse, and not shown equivalent either.
+
+  The transcript check does not rank steps or speeds: its pass counts are not monotone
+  and one sentence drives them. `NUM_STEP` in `src/forge/video/workers/omnivoice.py` sets
+  the default; the engine's `revision` names it too.
 - **The transcript check:** it then runs on the CPU. It took 45 s for a 12-sentence test
   narration.
 
@@ -398,6 +453,7 @@ build, manim, piper and faster-whisper.
 ```bash
 uv run pytest                        # the slow video tests are skipped by default
 uv run pytest -m slow                # needs manim, dvisvgm, ffmpeg and forge setup-video
+uv run pytest -m network             # checks the reference voices' hashes against their URLs
 node --test tests/js/*.test.mjs      # widget tests
 ```
 

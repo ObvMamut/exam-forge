@@ -142,6 +142,11 @@ class Block(VGroup):
         self.upper = Axes()
         self.top = self.upper
         self.scale = _Scale()
+        if fit:
+            self.lower = Axes()
+        self.bottom = self.lower  # shallower than the part it names
+        self._build()
+        self.edge = self.right  # names a part set by a method defined below
 
         def marker():
             x = self.t.get_value()
@@ -151,6 +156,9 @@ class Block(VGroup):
         self.mean = 3.0
         self.fitted = axes.plot(lambda x: x)
         self._hidden = Line()
+
+    def _build(self):
+        self.right = Axes()
 """
 
 
@@ -166,13 +174,16 @@ def test_parts_with_their_class_coordinates_and_roles(tmp_path, monkeypatch):
     spec.loader.exec_module(module)
     # The tracker, a number, a part whose class the code does not show and a private
     # part are left out; a function's return annotation gives its part's class. A second
-    # name for a part, in the same statement or a later one, is listed with it.
+    # name for a part, in the same statement or another one anywhere in the class, is
+    # listed with it.
     assert kitdoc.parts(module.Block) == [
         ("axes", "Axes", True, [], ["plane"]),
         ("curve", "VMobject", False, ["model"], []),
         ("upper", "Axes", True, [], ["top"]),
         ("scale", "Scale", True, [], []),
+        ("lower", "Axes", True, [], ["bottom"]),
         ("marker", "Line, redrawn", False, ["param"], []),
+        ("right", "Axes", True, [], ["edge"]),
     ]
     assert kitdoc._part(*kitdoc.parts(module.Block)[0]) == "axes (alias: plane; Axes, coordinates: c2p)"
 
