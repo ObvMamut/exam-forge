@@ -23,12 +23,13 @@ import pytest
 pytest.importorskip("manim")
 
 from manim import (  # noqa: E402
-    Animation, DecimalNumber, Dot, FadeIn, ManimColor, Scene, Succession, UpdateFromAlphaFunc,
-    VGroup, config,
-    tempconfig,
+    ORIGIN, UP, UR, Animation, DecimalNumber, Dot, FadeIn, ManimColor, Scene, Succession,
+    VGroup, config, tempconfig,
 )
 
+from forge.video import style  # noqa: E402
 from forge.video.kit import classif, estimation, proba  # noqa: E402
+from forge.video.kit.data import _Dashed  # noqa: E402
 from forge.video.style import ROLES, SMALL  # noqa: E402
 
 N = NormalDist()
@@ -66,6 +67,41 @@ def _number(readout) -> float:
 
 def _opacity(mobject) -> float:
     return max(m.get_fill_opacity() for m in mobject.family_members_with_points())
+
+
+def _drawn(readout) -> list:
+    """The parts of a readout that show, after its label: what stands for its value."""
+    return [m for m in readout.submobjects if m is not readout.label
+            and m.family_members_with_points() and _opacity(m) > 0.05]
+
+
+def _frames(block, animation, look, *, before=(), run_time: float = 2.0) -> None:
+    """Fade ``block`` in, play ``before`` (callables returning animations), then build
+    and play ``animation()``, calling ``look(scene)`` after each of its frames (60 a
+    second): the scene's mobjects are then what that frame shows."""
+    class Watching(Scene):
+        watching = False
+
+        def update_to_time(self, t):
+            super().update_to_time(t)
+            if self.watching:
+                look(self)
+
+    with tempconfig({"dry_run": True, "frame_rate": 60, "verbosity": "WARNING",
+                     "progress_bar": "none"}):
+        scene = Watching()
+        scene.play(FadeIn(block), run_time=0.25)
+        for step in before:
+            scene.play(step(), run_time=0.5)
+        scene.watching = True
+        scene.play(animation(), run_time=run_time)
+
+
+def _beside(block, scene, kind=DecimalNumber) -> list:
+    """The mobjects of ``kind`` that the scene shows outside ``block``."""
+    own = {id(m) for m in block.get_family()}
+    return [m for m in scene.get_mobject_family_members()
+            if isinstance(m, kind) and id(m) not in own and _opacity(m) > 0.05]
 
 
 def _colour(mobject) -> ManimColor:
@@ -260,39 +296,57 @@ def _apart(a, b) -> bool:
 @pytest.mark.parametrize("axis", [0, 1])
 @pytest.mark.parametrize("dimmed", [False, True])
 def test_joint_table_marginal_copies_cross_no_number(axis, dimmed):
-    """At every moment, a flying copy overlaps no number or label but the one it
-    leaves, nor another copy; copies show at full opacity, even from dimmed cells."""
+    """In every frame, a flying copy overlaps no number or label but the one it leaves,
+    nor another copy; each copy shows at full opacity at some point, dimmed cell or not."""
     joint = proba.JointTable(TABLE, ["0", "1"], ["-1", "0", "1"], row_title="X", col_title="Y")
-    if dimmed:  # after condition(), the cells of the other lines are dimmed
-        _play(joint, joint.condition(1 - axis, 0))
-    animation = joint.marginal(axis)
-    flights = [a for a in animation.animations[0].animations if isinstance(a, UpdateFromAlphaFunc)]
-    assert len(flights) == TABLE.size
-    animation.begin()
     numbers = [c.number for row in joint.cells for c in row] + [
         c.number for side in (0, 1) for c in joint.margins[side]]
     labels = [*joint.row_labels, *joint.col_labels]
-    sources = {}
-    brightest = dict.fromkeys(flights, 0.0)
-    for alpha in np.linspace(0, 1, 161):
-        animation.interpolate(alpha)
-        joint.update()
+    sources, brightest = {}, {}
+
+    def look(scene):
+        copies = _beside(joint, scene)
         shown = [n for n in numbers if _opacity(n) > 0.05] + labels
-        copies = [f for f in flights if _opacity(f.mobject) > 0.05]
-        for flight in copies:
-            copy = flight.mobject
-            brightest[flight] = max(brightest[flight], _opacity(copy))
+        for copy in copies:
+            brightest[id(copy)] = max(brightest.get(id(copy), 0.0), _opacity(copy))
             # The number it leaves: under it when it first shows.
-            source = sources.setdefault(flight, min(
+            source = sources.setdefault(id(copy), min(
                 numbers, key=lambda n: np.linalg.norm(n.get_center() - copy.get_center())))
             for n in shown:
                 if n is not source:
-                    assert _apart(copy, n), (alpha, copy.get_value(), n)
+                    assert _apart(copy, n), (copy.get_value(), n.get_value())
             for other in copies:
-                if other is not flight:
-                    assert _apart(copy, other.mobject), alpha
-    animation.finish()
+                if other is not copy:
+                    assert _apart(copy, other), (copy.get_value(), other.get_value())
+
+    # After condition(), the cells of the other lines are dimmed.
+    before = [lambda: joint.condition(1 - axis, 0)] if dimmed else []
+    _frames(joint, lambda: joint.marginal(axis), look, before=before)
+    assert len(brightest) == TABLE.size
     assert set(brightest.values()) == {1.0}
+
+
+@pytest.mark.parametrize("axis", [0, 1])
+def test_joint_table_marginal_after_condition_sums_the_joint_law(axis):
+    """After ``condition()``, ``marginal()`` goes back to the joint law first: each
+    copy shows the joint probability that its cell shows as it leaves, and the
+    margin ends on the joint sums."""
+    joint = proba.JointTable(TABLE, ["0", "1"], ["-1", "0", "1"])
+    numbers = [c.number for row in joint.cells for c in row]
+    seen = {}
+
+    def look(scene):
+        for copy in _beside(joint, scene):
+            if id(copy) not in seen:
+                source = min(numbers, key=lambda n: np.linalg.norm(n.get_center() - copy.get_center()))
+                seen[id(copy)] = (copy.get_value(), source.get_value())
+
+    _frames(joint, lambda: joint.marginal(axis), look, before=[lambda: joint.condition(0, 0)])
+    assert len(seen) == TABLE.size
+    assert all(value == pytest.approx(source) for value, source in seen.values())
+    assert sorted(value for value, _ in seen.values()) == pytest.approx(sorted(TABLE.flat))
+    assert [c.number.get_value() for c in joint.margins[axis]] == pytest.approx(TABLE.sum(axis))
+    assert [c.number.get_value() for row in joint.cells for c in row] == pytest.approx(list(TABLE.flat))
 
 
 # --- proba: LikelihoodCurve ----------------------------------------------------------
@@ -327,46 +381,63 @@ def test_likelihood_curve_with_a_zero_density():
     assert lik.theta_hat == pytest.approx(max(sample), abs=3.5 / 2000)
     assert lik.theta_hat >= max(sample)
     _play(lik)
-    assert _opacity(lik.readout.number) == 0  # -inf: no number...
-    assert _opacity(lik.readout._minus_infinity) == pytest.approx(1.0)  # ...but -oo
+    assert [d.get_tex_string() for d in _drawn(lik.readout)] == [r"-\infty"]  # -inf: -oo
     assert all(len(np.unique(m.points.round(9), axis=0)) <= 1
                for m in lik.rider.family_members_with_points())  # no dot
     # The curve starts at max(sample): nothing is drawn left of it.
     start = lik.plane.c2p(max(sample), 0)[0]
     assert min(piece.get_left()[0] for piece in lik.curve) >= start - 0.01
     _play(lik, lik.to_max(), fade_in=False)
-    assert _opacity(lik.readout.number) == pytest.approx(1.0)
-    assert _opacity(lik.readout._minus_infinity) == 0
+    assert _drawn(lik.readout) == [lik.readout.number]
     assert _number(lik.readout) == pytest.approx(-5 * math.log(lik.theta.get_value()))
 
 
 def test_a_readout_shows_a_dash_for_a_value_it_cannot_show():
     value = [math.nan]
     readout = proba._Readout("x", lambda: value[0], ROLES["model"])
+    number_left = readout.number.get_left()[0]
     _play(readout)
-    assert _opacity(readout.number) == 0
-    assert readout._dash.get_tex_string() == r"\text{---}"
-    assert _opacity(readout._dash) == pytest.approx(1.0)
+    dash = _drawn(readout)
+    assert [d.get_tex_string() for d in dash] == [r"\text{---}"]
     # On the readout's line, after its label, where the number goes.
-    assert readout._dash.get_left()[0] == pytest.approx(readout.number.get_left()[0])
-    assert abs(readout._dash.get_y() - readout.label[1].get_y()) < 0.02
+    assert dash[0].get_left()[0] == pytest.approx(number_left)
+    assert abs(dash[0].get_y() - readout.label[1].get_y()) < 0.02
     value[0] = 0.25
     readout.update()
-    assert _opacity(readout.number) == pytest.approx(1.0) and _opacity(readout._dash) == 0
+    assert _drawn(readout) == [readout.number] and _number(readout) == 0.25
     # +inf too; -inf only where it reads -oo (a likelihood of 0).
     for bad in (math.inf, -math.inf):
         value[0] = bad
         readout.update()
-        assert _opacity(readout._dash) == pytest.approx(1.0) and _opacity(readout.number) == 0
+        assert [d.get_tex_string() for d in _drawn(readout)] == [r"\text{---}"]
     hidden = proba._Readout("x", lambda: math.nan, ROLES["model"], shown=False)
-    assert all(_opacity(m) == 0 for m in hidden.submobjects if m.has_points() or m.submobjects)
+    assert _opacity(hidden) == 0
 
 
 def test_a_block_readout_shows_a_dash_for_nan():
     area = proba.DensityArea(lambda x: math.nan if x > 0 else N.pdf(x), (-4, 4), t=1.0, y_max=0.5)
     _play(area)
-    assert _opacity(area.readout.number) == 0
-    assert _opacity(area.readout._dash) == pytest.approx(1.0)
+    assert [d.get_tex_string() for d in _drawn(area.readout)] == [r"\text{---}"]
+
+
+def test_a_readout_dash_moves_and_scales_with_its_block():
+    """Moved and scaled, then made NaN in the middle of an animation, the readout shows
+    its dash where the number was, at the number's scale."""
+    def pdf(x: float) -> float:
+        return math.nan if x > 2 else N.pdf(x)
+
+    area = proba.DensityArea(pdf, (-4, 4), t=0.0, y_max=0.5).scale(0.5).to_corner(UR)
+    _play(area)
+    readout = area.readout
+    number_left, axis = readout.number.get_left()[0], readout.label[1].get_y()
+    _play(area, area.t.animate.set_value(3.0).build(), fade_in=False)
+    dash = _drawn(readout)
+    assert [d.get_tex_string() for d in dash] == [r"\text{---}"]
+    assert dash[0].get_left()[0] == pytest.approx(number_left)
+    assert abs(dash[0].get_y() - axis) < 0.01
+    plain = proba.DensityArea(pdf, (-4, 4), t=3.0, y_max=0.5)
+    _play(plain)
+    assert dash[0].height == pytest.approx(0.5 * _drawn(plain.readout)[0].height)
 
 
 @pytest.mark.parametrize("interval", [(-4, -3.9), (3.9, 4), (-4, 4), (-4.5, -3.95)])
@@ -377,6 +448,43 @@ def test_density_area_values_stay_within_the_plot_width(interval):
     lo, hi = plane.c2p(plane.x0, 0)[0], plane.c2p(plane.x1, 0)[0]
     assert left.get_left()[0] >= lo - 1e-6 and right.get_right()[0] <= hi + 1e-6
     assert left.get_right()[0] < right.get_left()[0]  # apart
+
+
+def _density_area_at_the_end():
+    area = proba.DensityArea(N.pdf, (-4, 4), t=4.0)
+    return area, area.labels[0], area.plane, []
+
+
+def _uniform_to_its_last_quantile():
+    area = proba.DensityArea(lambda x: 1.0, (0, 1), t=0.5)
+    return area, area.labels[0], area.plane, [area.to_quantile(1.0)]
+
+
+def _cdf_traced_to_the_start():
+    cdf = proba.CdfTrace(N.pdf, N.cdf, (-4, 4))
+    return cdf, cdf.label, cdf.cdf_plane, [cdf.trace(-4.0)]
+
+
+def _likelihood_at_the_end():
+    lik = proba.LikelihoodCurve(None, (-1, 4), sample=SAMPLE, pdf=_normal_pdf, theta=4.0)
+    return lik, lik.label, lik.plane, []
+
+
+def _threshold_by_the_edge():
+    two = classif.TwoDensities(0, 1, 2, 1, x_range=(-4, 6), threshold=5.98, posterior=True)
+    return two, two.label, two.posterior_plane, []
+
+
+@pytest.mark.parametrize("build", [_density_area_at_the_end, _uniform_to_its_last_quantile,
+                                   _cdf_traced_to_the_start, _likelihood_at_the_end,
+                                   _threshold_by_the_edge])
+def test_a_value_under_a_plot_stays_within_its_width(build):
+    """A value that follows its marker along the bottom of a plot stops at the plot's
+    ends rather than hang over them."""
+    block, label, plane, steps = build()
+    _play(block, *steps)
+    lo, hi = plane.c2p(plane.x0, plane.y0)[0], plane.c2p(plane.x1, plane.y0)[0]
+    assert lo - 1e-6 <= label.get_left()[0] and label.get_right()[0] <= hi + 1e-6
 
 
 def test_likelihood_curve_of_a_given_function():
@@ -580,7 +688,7 @@ def test_two_densities_best_rule_can_be_to_predict_one_class_everywhere():
     _play(two, two.to_best_threshold(), two.error())
     assert two.threshold.get_value() == pytest.approx(x1)
     assert two.marker.get_x() == pytest.approx(two.plane.c2p(x1, 0)[0])
-    assert _number(two.readout) == pytest.approx(0.300, abs=1e-3)
+    assert _number(two.readout) == pytest.approx(0.3, abs=1e-12)
     # Mirrored: class 1 on the right, the threshold parks at the left edge.
     mirror = classif.TwoDensities(-2, 1, 0, 3, pi0=0.3)
     assert mirror.constant_rule == 1 and mirror.best_threshold() == mirror.plane.x0
@@ -588,6 +696,22 @@ def test_two_densities_best_rule_can_be_to_predict_one_class_everywhere():
     usual = classif.TwoDensities(0, 1, 2.5, 2, pi0=0.7)
     assert usual.constant_rule is None
     assert usual.best_threshold() in usual._roots()
+
+
+@pytest.mark.parametrize("mu0", [2, -2])
+def test_two_densities_at_an_edge_read_as_one_class_everywhere(mu0):
+    """Parked at an edge of the plot, the threshold stands for ±∞: the readout is the
+    constant rule's error itself, and no value is printed under the line."""
+    two = classif.TwoDensities(mu0, 1, 0, 3, pi0=0.3, show_readout=True)
+    _play(two)
+    assert _opacity(two.label) == pytest.approx(1.0)  # an ordinary threshold
+    _play(two, two.to_best_threshold(), fade_in=False)
+    edge = two.threshold.get_value()
+    assert edge in (two.plane.x0, two.plane.x1)
+    assert _number(two.readout) == pytest.approx(0.3, abs=1e-12)
+    assert two.error_probability() == pytest.approx(0.3, abs=1e-12)
+    assert two.error_probability(edge) == pytest.approx(0.30016, abs=1e-5)  # a given t is that t
+    assert _opacity(two.label) == 0
 
 
 def test_two_densities_that_never_cross_predict_one_class():
@@ -798,6 +922,38 @@ def test_logistic_curve_threshold_marker_scales_with_the_block():
 
     full, half = marker_size(1.0), marker_size(0.5)
     assert half == pytest.approx((full[0] / 2, full[1] / 2), rel=0.02)
+
+
+@pytest.mark.parametrize("separator", [".", ","])
+@pytest.mark.parametrize("scale", [1.0, 0.5])
+def test_readouts_in_a_row_keep_apart_as_a_value_grows(separator, scale, monkeypatch):
+    """a goes from 0.5 to −1234.57: b moves along rather than be written over, at the
+    row's gap (which scales with the block) and no more."""
+    monkeypatch.setattr(style, "DECIMAL", separator)
+    logit = classif.LogisticCurve(0.5, 2, (-1, 4)).scale(scale)
+    a, b = logit.readouts
+    gaps = []
+
+    def look(scene):
+        gaps.append(b.label.get_left()[0] - max(d.get_right()[0] for d in _drawn(a)))
+
+    _frames(logit, lambda: logit.a.animate.set_value(-1234.57), look, run_time=1.0)
+    assert a.number.get_value() == pytest.approx(-1234.57)
+    assert min(gaps) >= 0.7 * scale - 1e-6
+    assert gaps[-1] <= 0.7 * scale + 1e-6  # against the widest number, at the gap
+
+
+def test_logistic_curve_fades_in_without_points():
+    with tempconfig({"dry_run": True, "frame_rate": 10, "verbosity": "WARNING",
+                     "progress_bar": "none"}):
+        Scene().play(FadeIn(classif.LogisticCurve(-3, 2, (-1, 4))), run_time=0.3)
+
+
+def test_a_redrawn_dashed_line_keeps_its_dash_count_through_rounding_noise():
+    """3.2 long in dashes of 0.08 is 20 dashes exactly: a length a hair longer, as a
+    redrawn line gets in the middle of a FadeIn, must not tip it to 21."""
+    for noise in (0.0, 1e-12, -1e-12):
+        assert len(_Dashed(ORIGIN, (3.2 + noise) * UP, dash_length=0.08).submobjects) == 20
 
 
 @pytest.mark.parametrize("k", [2, 3])

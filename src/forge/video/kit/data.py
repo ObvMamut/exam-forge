@@ -9,6 +9,7 @@ colours) are shared with the regression, clustering and optim blocks.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
 
 import numpy as np
@@ -113,6 +114,20 @@ def _box(axes: Axes, x0: float, x1: float, y0: float, y1: float, **style) -> Rec
     """The rectangle ``[x0, x1] x [y0, y1]`` in the coordinates of ``axes``."""
     a, b = axes.c2p(x0, y0), axes.c2p(x1, y1)
     return Rectangle(width=abs(b[0] - a[0]), height=abs(b[1] - a[1]), **style).move_to((a + b) / 2)
+
+
+class _Dashed(DashedLine):
+    """A ``DashedLine`` whose number of dashes does not tip with rounding noise.
+
+    ``DashedLine`` takes ``ceil(length / dash_length * ratio)`` dashes. When that is
+    a whole number, as for round sizes, a redrawn line a hair longer (its plot in the
+    middle of a ``FadeIn``) gets one more dash than the copies the ``FadeIn`` made,
+    and the transform fails on parts that no longer pair up. The ratio is rounded
+    to 6 places before the ceiling.
+    """
+
+    def _calculate_num_dashes(self) -> int:
+        return max(2, math.ceil(round(self.get_length() / self.dash_length * self.dashed_ratio, 6)))
 
 
 def _clip(axes: Axes, a: float, b: float) -> tuple[float, float] | None:

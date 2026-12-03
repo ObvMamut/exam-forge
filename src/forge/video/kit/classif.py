@@ -18,10 +18,11 @@ from collections.abc import Sequence
 import numpy as np
 from manim import (
     DL, DOWN, DR, LEFT, ORIGIN, RIGHT, UL, UP, UR, Animation, AnimationGroup, Circle,
-    DashedLine, Dot, Line, ManimColor, Square, Succession, VGroup, VMobject, ValueTracker,
+    Dot, Line, ManimColor, Square, Succession, VGroup, VMobject, ValueTracker,
     always_redraw, interpolate_color,
 )
 
+from forge.video.kit.data import _Dashed
 from forge.video.kit.proba import (
     _BELOW, _STRIP, _Arrivals, _Cell, _area, _decimal, _fade_with, _go, _graph, _hline,
     _Plane, _Readout, _reveal, _strip, _value_label, _vline,
@@ -33,6 +34,8 @@ __all__ = ["ConfusionTable", "KnnPlot", "LogisticCurve", "SplitShuffle", "TwoDen
 _FALLBACK = ("data", "param", "model")
 # The error areas of class 0 and of class 1: one colour, two densities.
 _ERROR_OPACITY = (0.6, 0.3)
+# Scene units before an edge of the plot over which a threshold's value fades out.
+_EDGE_FADE = 0.3
 
 
 def _class_colour(c: int) -> str:
@@ -64,7 +67,11 @@ class TwoDensities(VGroup):
     predicting one class everywhere errs less (π1 for class 0, π0 for class
     1), as when one weighted density is above the other almost everywhere:
     then ``constant_rule`` is that class and the threshold goes to the edge
-    of the plot where it calls every point of the plot that class.
+    of the plot where it calls every point of the plot that class. At an edge
+    the threshold stands for ±∞: the readout is the error of predicting one
+    class everywhere (π1 or π0 exactly), and no value is printed under the
+    line, which has none to print; the value fades out over the last stretch
+    before the edge, where it could no longer sit under the line.
 
     A single threshold is the Bayes rule only when the variances are equal.
     With unequal variances the weighted densities can cross twice, and the
@@ -214,15 +221,24 @@ class TwoDensities(VGroup):
                 return VGroup()
             marks = VGroup()
             for r in self.crossings:
-                marks.add(DashedLine(lowest.c2p(r, 0), plane.c2p(r, top), color=param,
-                                     stroke_width=3, dash_length=0.1).set_stroke(opacity=on))
+                marks.add(_Dashed(lowest.c2p(r, 0), plane.c2p(r, top), color=param,
+                                  stroke_width=3, dash_length=0.1).set_stroke(opacity=on))
                 if posterior:
                     marks.add(Dot(low.c2p(r, 0.5), radius=0.08, color=param).set_fill(opacity=on))
             return marks
 
         self.marker = always_redraw(marker)
         self.crossing_marks = always_redraw(crossing_marks)
-        self.label = _value_label(lowest, t, param, opacity=threshold_on)
+        def label_on() -> float:
+            # Gone at an edge, where the threshold stands for ±∞ (and beyond it).
+            x = t()
+            if not x0 < x < x1:
+                return 0.0
+            left, at, right = (lowest.c2p(v, 0)[0] for v in (x0, x, x1))
+            near = min(at - left, right - at)
+            return threshold_on() * min(1.0, near / (_EDGE_FADE * lowest.zoom()))
+
+        self.label = _value_label(lowest, t, param, opacity=label_on)
         self.crossing_labels = VGroup(*(
             _fade_with(_decimal(r, 2, SMALL, param).next_to(lowest.c2p(r, 0), DOWN, buff=0.15), rule)
             for r in self.crossings
@@ -287,8 +303,13 @@ class TwoDensities(VGroup):
         return risk
 
     def error_probability(self, t: float | None = None) -> float:
-        """Error of the single threshold ``t`` (default: the tracker), with exact normal tails."""
-        t = self.threshold.get_value() if t is None else t
+        """Error of the single threshold ``t``, with exact normal tails. By default the
+        tracker's, where a threshold at or past an edge of the plot stands for ±∞:
+        one class predicted everywhere, as for a ``constant_rule``."""
+        if t is None:
+            t = self.threshold.get_value()
+            x0, x1 = self._ends
+            t = -math.inf if t <= x0 else math.inf if t >= x1 else t
         above0 = 1 - _phi((t - self.mu0) / self.s0)
         above1 = 1 - _phi((t - self.mu1) / self.s1)
         if self._side > 0:
@@ -814,8 +835,7 @@ class LogisticCurve(VGroup):
             self.add(self.dots)
         self.readouts = [_Readout(a_label, self.a.get_value, param, decimals, shown=show_readout),
                          _Readout(b_label, self.b.get_value, param, decimals, shown=show_readout)]
-        _strip(self.readouts, plane)
-        self.add(*self.readouts)
+        self.add(_strip(self.readouts, plane))
         self.move_to(ORIGIN)
 
     def p(self, x: float) -> float:

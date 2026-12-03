@@ -24,12 +24,13 @@ from collections.abc import Callable, Iterable, Sequence
 
 import numpy as np
 from manim import (
-    DOWN, LEFT, ORIGIN, RIGHT, UP, Animation, AnimationGroup, Axes, DashedLine, DecimalNumber,
+    DOWN, LEFT, ORIGIN, RIGHT, UP, Animation, AnimationGroup, Axes, DecimalNumber,
     Dot, FadeIn, FadeOut, LaggedStart, Line, ManimColor, Polygon, Rectangle, Succession,
     UpdateFromAlphaFunc, ValueTracker, VectorizedPoint, VGroup, VMobject, always_redraw,
     interpolate_color, rate_functions,
 )
 
+from forge.video.kit.data import _Dashed
 from forge.video.style import BODY, ROLES, SMALL, _digit_bottom, number, tex
 
 __all__ = ["CdfTrace", "DensityArea", "DiscreteLaw", "JointTable", "LikelihoodCurve"]
@@ -192,7 +193,7 @@ def _vline(plane: _Plane, x: float, color, width: float = 3, dashed: bool = Fals
     if dashed:
         if np.linalg.norm(end - start) < 0.05:
             return VMobject()
-        return DashedLine(start, end, color=color, stroke_width=width, dash_length=0.08)
+        return _Dashed(start, end, color=color, stroke_width=width, dash_length=0.08)
     return Line(start, end, color=color, stroke_width=width)
 
 
@@ -201,7 +202,7 @@ def _hline(plane: _Plane, y: float, color, width: float = 2, x_end: float | None
     end = plane.c2p(plane.x1 if x_end is None else x_end, y)
     if np.linalg.norm(end - start) < 0.05:
         return VMobject()
-    return DashedLine(start, end, color=color, stroke_width=width, dash_length=0.08)
+    return _Dashed(start, end, color=color, stroke_width=width, dash_length=0.08)
 
 
 def _fade_with(mob: VMobject, opacity: Callable[[], float]) -> VMobject:
@@ -226,13 +227,16 @@ def _fade_with(mob: VMobject, opacity: Callable[[], float]) -> VMobject:
 def _value_label(plane: _Plane, value: Callable[[], float], color, decimals: int = 2,
                  opacity: Callable[[], float] | None = None) -> DecimalNumber:
     """A number that follows ``value()`` along the bottom of the plot, just below it,
-    faded by ``opacity()`` if given."""
+    faded by ``opacity()`` if given. At an end of the plot it stops within the plot's
+    width rather than hang over the end."""
     label = _decimal(value(), decimals, SMALL, color)
 
     def follow(m: DecimalNumber) -> None:
         x = value()
         m.set_value(x)
         m.next_to(plane.c2p(plane.clip_x(x), plane.y0), DOWN, buff=0.15)
+        lo, hi = plane.c2p(plane.x0, plane.y0)[0], plane.c2p(plane.x1, plane.y0)[0]
+        m.shift((max(0.0, lo - m.get_left()[0]) - max(0.0, m.get_right()[0] - hi)) * RIGHT)
 
     label.add_updater(follow)
     follow(label)
@@ -256,7 +260,8 @@ class _Readout(VGroup):
 
     A value that is not finite shows as an em dash in place of the number;
     with ``infinite=True`` a value of −∞ shows as ``-\\infty`` instead (a
-    likelihood of 0).
+    likelihood of 0). Both are built with the readout, transparent, so that
+    they move and scale with it.
     """
 
     def __init__(self, label: str | None, value: Callable[[], float], color,
@@ -266,6 +271,7 @@ class _Readout(VGroup):
         self._value = value
         self.opacity = ValueTracker(1.0 if shown else 0.0)
         self._applied: tuple | None = None
+        self._set_to: float | None = None
         self.number = _decimal(_finite(value()), decimals, size, color)
         self.label = None
         if label:
@@ -285,9 +291,9 @@ class _Readout(VGroup):
             self._minus_infinity = sign.set_y(axis)
             self.add(sign)
         # Any other value that is not finite (NaN, +∞) shows as an em dash, never as an
-        # empty readout; made when first needed, so the readout keeps its size.
-        self._dash_style = (axis, size, color)
-        self._dash = None
+        # empty readout.
+        self._dash = tex(r"\text{---}", font_size=size, color=color).align_to(self.number, LEFT)
+        self.add(self._dash.set_y(axis).set_opacity(0.0))
         if widest is not None:
             room = _decimal(widest, decimals, size).align_to(self.number, LEFT)
             self.add(VectorizedPoint(room.get_right()))
@@ -297,8 +303,10 @@ class _Readout(VGroup):
     def _refresh(self) -> None:
         value = self._value()
         if math.isfinite(value):
-            # set_value restyles the digits from the number's own fill opacity.
-            self.number.set_value(value)
+            if value != self._set_to:  # set_value draws the digits anew: only on a change
+                # set_value restyles the digits from the number's own fill opacity.
+                self.number.set_value(value)
+                self._set_to = value
             kind = "number"
         elif value == -math.inf and self._minus_infinity is not None:
             kind = "minus infinity"
@@ -312,12 +320,7 @@ class _Readout(VGroup):
             self.number.set_opacity(shown if kind == "number" else 0.0)
             if self._minus_infinity is not None:
                 self._minus_infinity.set_opacity(shown if kind == "minus infinity" else 0.0)
-            if kind == "dash" and self._dash is None:
-                axis, size, color = self._dash_style
-                self._dash = tex(r"\text{---}", font_size=size, color=color)
-                self.add(self._dash.align_to(self.number, LEFT).set_y(axis))
-            if self._dash is not None:
-                self._dash.set_opacity(shown if kind == "dash" else 0.0)
+            self._dash.set_opacity(shown if kind == "dash" else 0.0)
             self._applied = state
 
     def reveal(self) -> Animation:
@@ -329,16 +332,41 @@ def _reveal(readouts: Sequence[_Readout]) -> Animation:
     return AnimationGroup(*(r.reveal() for r in readouts))
 
 
-def _strip(readouts: Sequence[_Readout], anchor, buff: float = 0.7) -> VGroup:
+class _Strip(VGroup):
     """Readouts in a row above ``anchor``, from its left edge, numbers on one baseline.
 
-    Left-aligned so that a number growing a digit grows into free space.
+    Left-aligned so that a number growing a digit grows into free space; the
+    readouts after it move along to keep the gap ``buff`` (scaled with the
+    block), so that a value growing wider never runs into the next readout. A
+    block adds the strip, not its readouts, for that to run.
     """
-    row = VGroup(*readouts).arrange(RIGHT, buff=buff)
-    base = _digit_bottom(row[0].number)
-    for r in readouts:
-        r.shift((base - _digit_bottom(r.number)) * UP)
-    return row.next_to(anchor, UP, buff=0.3).align_to(anchor, LEFT)
+
+    def __init__(self, readouts: Sequence[_Readout], anchor, buff: float = 0.7):
+        super().__init__(*readouts)
+        self.arrange(RIGHT, buff=buff)
+        base = _digit_bottom(readouts[0].number)
+        for r in readouts:
+            r.shift((base - _digit_bottom(r.number)) * UP)
+        self._readouts = len(readouts)
+        if len(readouts) > 1:
+            # Two invisible points ``buff`` apart: the gap, as the block is scaled since.
+            start = readouts[0].get_left()
+            self.add(VectorizedPoint(start), VectorizedPoint(start + buff * RIGHT))
+            self.add_updater(lambda m: m._lay_out())
+        self.next_to(anchor, UP, buff=0.3).align_to(anchor, LEFT)
+
+    def _lay_out(self) -> None:
+        readouts, (p, q) = self.submobjects[:self._readouts], self.submobjects[self._readouts:]
+        for r in readouts:
+            r._refresh()  # their numbers first: a group's updater runs before its parts'
+        gap = float(np.linalg.norm(q.get_center() - p.get_center()))
+        for before, r in zip(readouts, readouts[1:]):
+            r.shift((before.get_right()[0] + gap - r.get_left()[0]) * RIGHT)
+
+
+def _strip(readouts: Sequence[_Readout], anchor, buff: float = 0.7) -> _Strip:
+    """The readouts in a ``_Strip`` above ``anchor``."""
+    return _Strip(readouts, anchor, buff)
 
 
 class _Arrivals(VGroup):
@@ -772,9 +800,8 @@ class DiscreteLaw(VGroup):
                                      shown=show_readout or show_mean)
         self.count_readout = _Readout(count_label, self._n.get_value, data, 0, shown=show_readout)
         self.readouts = [self.event_readout, self.mean_readout, self.count_readout]
-        _strip(self.readouts, plane)
         self.add(self.bars, plane, self.sticks, self.value_labels, self.mean_marker,
-                 self.event_readout, self.mean_readout, self.count_readout)
+                 _strip(self.readouts, plane))
         self.move_to(ORIGIN)
         if show_mean:  # placed as the marker leaves it, the block where it would be
             self._mean_x.set_value(self.mean)
@@ -909,9 +936,10 @@ class _Cell(VGroup):
             self._applied = style
 
 
-def _fly(number: DecimalNumber, target: np.ndarray, aside: np.ndarray,
+def _fly(number: DecimalNumber, value: float, target: np.ndarray, aside: np.ndarray,
          window: tuple[float, float]) -> Animation:
-    """A copy of ``number``, at full opacity whatever the cell's, flies to ``target``
+    """A copy of ``number`` showing ``value``, at full opacity whatever the cell's, flies
+    to ``target``
     during ``window`` (start and end, as fractions of the animation): it steps
     ``aside`` off its line first, crosses, and comes back down onto ``target``, so that
     it passes between the numbers of its row (or column) and not over them. It fades
@@ -919,8 +947,10 @@ def _fly(number: DecimalNumber, target: np.ndarray, aside: np.ndarray,
     it does not show outside its window.
     """
     smooth = rate_functions.smooth
-    copy = number.copy().clear_updaters().set_opacity(0.0)
-    start, height = copy.get_center(), copy.height
+    copy = number.copy().clear_updaters()
+    start = copy.get_center()
+    copy.set_value(value).move_to(start).set_opacity(0.0)
+    height = copy.height
     begin, end = window
 
     def go(m: VMobject, alpha: float) -> None:
@@ -944,7 +974,8 @@ class JointTable(VGroup):
     ``marginal(axis)`` slides copies of the cells' numbers into the margin one
     after another, between the rows (or columns) rather than over the numbers,
     while the table's own numbers dim; then the sums appear there (the law of
-    one variable). ``condition(axis, index)`` picks one row or
+    one variable). After ``condition()`` it goes back to the joint law first, as
+    ``reset()``, since the margins sum the joint law. ``condition(axis, index)`` picks one row or
     column, dims the rest and renormalises the picked line into a conditional
     law, rounded at ``decimals`` by largest remainder so that the numbers shown
     add up to 1 as shown; ``reset()`` goes back to the joint law.
@@ -975,6 +1006,8 @@ class JointTable(VGroup):
                 f"table is {table.shape}, labels are {len(row_labels)} rows × {len(col_labels)} columns")
         k, m = table.shape
         self._decimals = decimals
+        # Set by condition(), cleared by reset(): what marginal() must undo first.
+        self._conditioned = False
         cw = min(width / (m + 2.3), 1.8)
         ch = min(height / (k + 2.3), 0.9)
         size = BODY if ch >= 0.7 else SMALL
@@ -1015,17 +1048,20 @@ class JointTable(VGroup):
         flights, reveals = [], []
         for idx, target in enumerate(self.margins[axis]):
             sources = [self.cells[i][idx] for i in range(k)] if axis == 0 else self.cells[idx]
+            # The joint law's numbers, whatever the cells show (a conditional law).
+            values = np.take(self.table, idx, axis=1 - axis)
             # One after another, the nearest first: a copy lands and fades before the
             # next one comes close, so that the copies never pile up.
             n = len(sources)
             step = 0.5 / (n - 1) if n > 1 else 0.0
-            for order, c in enumerate(reversed(sources)):
+            for order, (c, value) in enumerate(reversed(list(zip(sources, values)))):
                 window = (order * step, order * step + 1 - (n - 1) * step)
-                flights.append(_fly(c.number, target.box.get_center(), aside, window))
+                flights.append(_fly(c.number, value, target.box.get_center(), aside, window))
             reveals.append(_go(target.shown, 1.0))
         leave = AnimationGroup(*(_go(c.flight, 0.3) for c in cells), *flights)
         land = AnimationGroup(*reveals, *(_go(c.flight, 1.0) for c in cells))
-        return AnimationGroup(leave, land, lag_ratio=1.0)
+        steps = [self.reset()] if self._conditioned else []
+        return AnimationGroup(*steps, leave, land, lag_ratio=1.0)
 
     def _set(self, cell: _Cell, value: float, emphasis: float, fill: float) -> list[Animation]:
         return [_go(cell.value, value), _go(cell.emphasis, emphasis), _go(cell.fill, fill)]
@@ -1039,6 +1075,7 @@ class JointTable(VGroup):
         if total <= 0:
             raise ValueError(f"line {index} of axis {axis} has probability 0: nothing to condition on")
         shown = _largest_remainder(line / total, self._decimals)
+        self._conditioned = True
         anims: list[Animation] = []
         k, m = self.table.shape
         for i in range(k):
@@ -1058,6 +1095,7 @@ class JointTable(VGroup):
 
     def reset(self) -> Animation:
         """Back to the joint law: every cell at its probability, nothing dimmed."""
+        self._conditioned = False
         sums = {0: self.table.sum(axis=0), 1: self.table.sum(axis=1)}
         anims: list[Animation] = []
         for i, row in enumerate(self.cells):

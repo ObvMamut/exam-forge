@@ -132,8 +132,7 @@ class SamplingDistribution(VGroup):
             self.truth_marker = VGroup(line, label)
             self.add(self.truth_marker)
             anchor = VGroup(plane, self.truth_marker)
-        _strip([self.bias_readout, self.sd_readout], anchor)
-        self.add(self.bias_readout, self.sd_readout)
+        self.add(_strip([self.bias_readout, self.sd_readout], anchor))
         self.add_updater(lambda m: m._rescale())
         self.move_to(ORIGIN)
 
@@ -400,8 +399,7 @@ class MonteCarloMean(VGroup):
             self.target_readout = _Readout(target_label, lambda: float(target), param, decimals,
                                            shown=show_readout)
             self.readouts.append(self.target_readout)
-        _strip(self.readouts, plane)
-        self.add(*self.readouts)
+        self.add(_strip(self.readouts, plane))
         self.move_to(ORIGIN)
 
     def _pose(self, stick: VGroup, i: int, stage: float) -> None:
