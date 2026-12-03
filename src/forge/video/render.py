@@ -1,9 +1,10 @@
 """Scene rendering with manim, several scenes at a time.
 
-A scene's render is ``render/<id>.mp4``; ``render/<id>.json`` holds the scene
-timing it was rendered against. A scene is rendered again when ``scenes.py``
-or the course's ``video_style.yaml`` is newer than its render, or when its
-timing changed, so a narration edit re-renders only the scenes it touches.
+A scene's render is ``render/<id>.mp4``; ``render/<id>.json`` holds the
+quality and the scene timing it was rendered with. A scene is rendered again
+when ``scenes.py`` or the course's ``video_style.yaml`` is newer than its
+render, or when its timing or the quality changed, so a narration edit
+re-renders only the scenes it touches; ``force`` renders regardless.
 """
 
 from __future__ import annotations
@@ -15,6 +16,8 @@ import subprocess
 import sys
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
+
+from pydantic import BaseModel, ValidationError
 
 from forge.video.spec import (
     SceneTiming, Timings, VideoScene, VideoSpec, load_spec, read_timings,
@@ -57,7 +60,14 @@ def scenes_timed(
     return {s.id: timings.scenes[s.id] for s in scenes}
 
 
-def is_stale(project: Path, scene_id: str, timing: SceneTiming) -> bool:
+class RenderRecord(BaseModel):
+    """What a render was made with: ``render/<id>.json``."""
+
+    quality: str
+    timing: SceneTiming
+
+
+def is_stale(project: Path, scene_id: str, timing: SceneTiming, quality: str) -> bool:
     render_dir = project / "render"
     out = render_dir / f"{scene_id}.mp4"
     dump = render_dir / f"{scene_id}.json"
@@ -65,7 +75,11 @@ def is_stale(project: Path, scene_id: str, timing: SceneTiming) -> bool:
         return True
     if not _fresh(out, project / "scenes.py", project.resolve().parent / "video_style.yaml"):
         return True
-    return SceneTiming.model_validate_json(dump.read_text(encoding="utf-8")) != timing
+    try:
+        record = RenderRecord.model_validate_json(dump.read_text(encoding="utf-8"))
+    except ValidationError:  # written before the quality was recorded
+        return True
+    return record != RenderRecord(quality=quality, timing=timing)
 
 
 def render_scene(
@@ -100,14 +114,18 @@ def render_scene(
     # Written last: a run killed before this point leaves the scene stale.
     dump = project / "render" / f"{scene.id}.json"
     tmp = _partial(dump)
-    tmp.write_text(timing.model_dump_json(), encoding="utf-8")
+    tmp.write_text(RenderRecord(quality=spec.quality, timing=timing).model_dump_json(),
+                   encoding="utf-8")
     tmp.replace(dump)
     output = proc.stdout.splitlines() + proc.stderr.splitlines()
     return [line for line in output if _FINDING.match(line)]
 
 
-def render(project: Path, only: str | None = None, jobs: int | None = None) -> int:
-    """Render the stale scenes, ``jobs`` at a time; 1 when any scene failed.
+def render(
+    project: Path, only: str | None = None, jobs: int | None = None, force: bool = False,
+) -> int:
+    """Render the stale scenes (with ``force``, every scene), ``jobs`` at a time; 1 when
+    any scene failed.
 
     Layout and timing findings are printed under each scene; they are for the
     author and do not fail the step.
@@ -121,7 +139,7 @@ def render(project: Path, only: str | None = None, jobs: int | None = None) -> i
     timed = scenes_timed(project, scenes, read_timings(project))
     if timed is None:
         return 1
-    stale = [s for s in scenes if is_stale(project, s.id, timed[s.id])]
+    stale = [s for s in scenes if force or is_stale(project, s.id, timed[s.id], spec.quality)]
     if not stale:
         return 0
     (project / "render").mkdir(exist_ok=True)

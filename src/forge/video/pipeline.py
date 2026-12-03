@@ -61,8 +61,10 @@ def register(sub: argparse._SubParsersAction) -> None:
     t.add_argument("--no-qc", action="store_true",
                    help="skip the transcript check of new clips")
     r = add("render", "render scenes with manim",
-            lambda a: render(a.dir, a.scene, a.jobs))
+            lambda a: render(a.dir, a.scene, a.jobs, a.force))
     r.add_argument("--scene", help="render only this scene id")
+    r.add_argument("--force", action="store_true",
+                   help="render even the scenes whose render is up to date")
     r.add_argument("--jobs", type=_jobs,
                    help="scenes rendered at once (default: half the CPUs, at most 8)")
     add("assemble", "mux, pad and concatenate into lecture.mp4/.srt",

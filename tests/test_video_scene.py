@@ -379,11 +379,14 @@ def test_lesson_reads_its_cues(restore_style, timed_project, monkeypatch):
 # --- render: staleness ---------------------------------------------------------------
 
 
-def _rendered(project: Path, scene_id: str, timing: SceneTiming) -> None:
+def _rendered(project: Path, scene_id: str, timing: SceneTiming, quality: str = "m") -> None:
+    from forge.video.render import RenderRecord
+
     (project / "scenes.py").write_text("# scenes\n")
     (project / "render").mkdir(exist_ok=True)
     (project / "render" / f"{scene_id}.mp4").write_bytes(b"x")
-    (project / "render" / f"{scene_id}.json").write_text(timing.model_dump_json())
+    record = RenderRecord(quality=quality, timing=timing)
+    (project / "render" / f"{scene_id}.json").write_text(record.model_dump_json())
     old = 1_000_000_000
     os.utime(project / "scenes.py", ns=(old, old))
 
@@ -392,16 +395,27 @@ def test_fresh_render_is_not_stale(tmp_path):
     from forge.video.render import is_stale
 
     _rendered(tmp_path, "a", TIMING)
-    assert not is_stale(tmp_path, "a", TIMING)
+    assert not is_stale(tmp_path, "a", TIMING, "m")
 
 
 def test_missing_render_or_dump_is_stale(tmp_path):
     from forge.video.render import is_stale
 
     _rendered(tmp_path, "a", TIMING)
-    assert is_stale(tmp_path, "b", TIMING)
+    assert is_stale(tmp_path, "b", TIMING, "m")
     (tmp_path / "render" / "a.json").unlink()
-    assert is_stale(tmp_path, "a", TIMING)
+    assert is_stale(tmp_path, "a", TIMING, "m")
+
+
+def test_changed_quality_or_an_old_record_makes_a_render_stale(tmp_path):
+    from forge.video.render import is_stale
+
+    _rendered(tmp_path, "a", TIMING, quality="l")
+    assert not is_stale(tmp_path, "a", TIMING, "l")
+    assert is_stale(tmp_path, "a", TIMING, "h")
+    # A record from before the quality was recorded: the timing alone.
+    (tmp_path / "render" / "a.json").write_text(TIMING.model_dump_json())
+    assert is_stale(tmp_path, "a", TIMING, "l")
 
 
 def test_newer_scenes_py_or_style_makes_a_render_stale(tmp_path):
@@ -411,11 +425,11 @@ def test_newer_scenes_py_or_style_makes_a_render_stale(tmp_path):
     project.mkdir()
     _rendered(project, "a", TIMING)
     (tmp_path / "video_style.yaml").write_text("roles: {}\n")
-    assert is_stale(project, "a", TIMING)
+    assert is_stale(project, "a", TIMING, "m")
     os.utime(tmp_path / "video_style.yaml", ns=(1, 1))
-    assert not is_stale(project, "a", TIMING)
+    assert not is_stale(project, "a", TIMING, "m")
     os.utime(project / "scenes.py")
-    assert is_stale(project, "a", TIMING)
+    assert is_stale(project, "a", TIMING, "m")
 
 
 def test_changed_timing_makes_only_that_scene_stale(tmp_path):
@@ -423,11 +437,10 @@ def test_changed_timing_makes_only_that_scene_stale(tmp_path):
 
     other = SceneTiming(duration=2.0, sentences=[SentenceTiming(text="X.", start=0, end=1)])
     _rendered(tmp_path, "a", TIMING)
-    (tmp_path / "render" / "b.mp4").write_bytes(b"x")
-    (tmp_path / "render" / "b.json").write_text(other.model_dump_json())
+    _rendered(tmp_path, "b", other)
     edited = TIMING.model_copy(update={"duration": 6.5})
-    assert is_stale(tmp_path, "a", edited)
-    assert not is_stale(tmp_path, "b", other)
+    assert is_stale(tmp_path, "a", edited, "m")
+    assert not is_stale(tmp_path, "b", other, "m")
 
 
 def test_default_jobs_is_half_the_cpus_capped(monkeypatch):
@@ -453,9 +466,48 @@ def test_render_jobs_reaches_render(tmp_path, monkeypatch):
     from forge.video import pipeline
 
     seen = []
-    monkeypatch.setattr(pipeline, "render", lambda d, scene, jobs: seen.append(jobs) or 0)
+    monkeypatch.setattr(pipeline, "render",
+                        lambda d, scene, jobs, force: seen.append((scene, jobs, force)) or 0)
     assert main(["video", "render", str(tmp_path), "--jobs", "3"]) == 0
-    assert seen == [3]
+    assert main(["video", "render", str(tmp_path), "--scene", "a", "--force"]) == 0
+    assert seen == [(None, 3, False), ("a", None, True)]
+
+
+def test_force_renders_fresh_scenes(tmp_path, monkeypatch, capsys):
+    from forge.video import render
+
+    (tmp_path / "video.yaml").write_text(
+        "title: T\nquality: l\nscenes:\n"
+        "  - id: a\n    cls: A\n    narration: Un. Deux. Trois.\n"
+        "  - id: b\n    cls: B\n    narration: Un. Deux. Trois.\n"
+    )
+    write_timings(tmp_path, Timings(scenes={"a": TIMING, "b": TIMING}))
+    for scene in ("a", "b"):
+        _rendered(tmp_path, scene, TIMING, quality="l")
+    done = []
+
+    class Pool:  # runs in this process, so the stub below is seen
+        def __init__(self, max_workers):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def submit(self, fn, *args):
+            from concurrent.futures import Future
+
+            future = Future()
+            future.set_result(fn(*args))
+            return future
+
+    monkeypatch.setattr(render, "ProcessPoolExecutor", Pool)
+    monkeypatch.setattr(render, "render_scene", lambda p, spec, s, t: done.append(s.id) or [])
+    assert render.render(tmp_path) == 0 and done == []
+    assert render.render(tmp_path, only="b", force=True) == 0 and done == ["b"]
+    assert render.render(tmp_path, force=True) == 0 and sorted(done[1:]) == ["a", "b"]
 
 
 def test_render_without_timing_for_a_scene_names_tts(tmp_path, capsys):
@@ -673,7 +725,9 @@ def test_render_in_parallel_reports_failures_and_warnings(tmp_path, capsys):
     assert "LAYOUT good" not in out and "LATE good" not in out
     for scene in ("good", "crowded"):
         assert _duration(project / "render" / f"{scene}.mp4") == pytest.approx(6.0, abs=0.15)
-        assert json.loads((project / "render" / f"{scene}.json").read_text()) == TIMING.model_dump()
+        assert json.loads((project / "render" / f"{scene}.json").read_text()) == {
+            "quality": "l", "timing": TIMING.model_dump(),
+        }
     assert not (project / "render" / "broken.mp4").exists()
     # A fresh scene is not rendered again.
     assert render(project, only="good") == 0
