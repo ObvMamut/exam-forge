@@ -468,6 +468,22 @@ def test_two_densities_best_single_threshold_with_unequal_variances():
     assert all(two.error_probability(t) <= two.error_probability(t + d) for d in (-0.2, 0.2))
 
 
+def test_two_densities_error_areas_read_as_error_apart_from_the_threshold():
+    two = classif.TwoDensities(0, 1, 1, 3, pi0=0.5, posterior=True)
+    err, param = ManimColor(ROLES["error"]), ManimColor(ROLES["param"])
+    areas = list(two.error_areas)
+    assert [a.get_fill_color() for a in areas] == [err, err]
+    # Class 0's errors denser than class 1's: one colour, two opacities.
+    opacities = [round(a.get_fill_opacity(), 3) for a in areas]
+    assert opacities[0] > opacities[1] > 0
+    assert two.readout.number.get_fill_color() == err
+    assert two.marker.get_stroke_color() == param != err
+    _play(two, two.show_bayes_rule())
+    bayes = list(two.bayes_areas)
+    assert {a.get_fill_color() for a in bayes} == {err}
+    assert {round(a.get_fill_opacity(), 3) for a in bayes} == set(opacities)
+
+
 def _weighted(mu0, s0, mu1, s1, pi0):
     return (lambda x: pi0 * NormalDist(mu0, s0).pdf(x),
             lambda x: (1 - pi0) * NormalDist(mu1, s1).pdf(x))

@@ -31,6 +31,8 @@ from forge.video.style import BODY, ROLES, SMALL, tex
 __all__ = ["ConfusionTable", "KnnPlot", "LogisticCurve", "SplitShuffle", "TwoDensities"]
 
 _FALLBACK = ("data", "param", "model")
+# The error areas of class 0 and of class 1: one colour, two densities.
+_ERROR_OPACITY = (0.6, 0.3)
 
 
 def _class_colour(c: int) -> str:
@@ -54,11 +56,11 @@ class TwoDensities(VGroup):
 
     The curves are π0·N(μ0, σ0²) and π1·N(μ1, σ1²) with π1 = 1 − π0. A single
     threshold classifies the points on μ1's side as 1; its two error areas are
-    shaded (class 0 beyond it, class 1 before it, each in its class colour
-    mixed toward the error colour) and ``error()`` brings in the readout of
-    their total. ``to_best_threshold()`` slides it to the best single
-    threshold: the crossing of the weighted densities where that error is
-    lowest.
+    shaded in the error colour, class 0's (beyond it) denser than class 1's
+    (before it), and ``error()`` brings in the readout of their total, in the
+    same colour; the threshold, a parameter, keeps the parameter colour.
+    ``to_best_threshold()`` slides it to the best single threshold: the
+    crossing of the weighted densities where that error is lowest.
 
     A single threshold is the Bayes rule only when the variances are equal.
     With unequal variances the weighted densities can cross twice, and the
@@ -147,8 +149,8 @@ class TwoDensities(VGroup):
             # Class 0 wrongly called 1 lies on μ1's side, class 1 wrongly called 0 on μ0's.
             ends = (t(), x1) if self._side > 0 else (x0, t())
             other = (x0, t()) if self._side > 0 else (t(), x1)
-            return VGroup(_area(plane, self.f0, *ends, _mix(c0, err, 0.5), 0.6 * on),
-                          _area(plane, self.f1, *other, _mix(c1, err, 0.5), 0.6 * on))
+            return VGroup(_area(plane, self.f0, *ends, err, _ERROR_OPACITY[0] * on),
+                          _area(plane, self.f1, *other, err, _ERROR_OPACITY[1] * on))
 
         def bayes_errors() -> VGroup:
             on = rule()
@@ -158,8 +160,8 @@ class TwoDensities(VGroup):
             parts = VGroup()
             for a, b in zip(cuts, cuts[1:]):
                 # Where π0·f0 is above, x is called 0 and the error is class 1's, and back.
-                f, c = (self.f1, c1) if self._h((a + b) / 2) > 0 else (self.f0, c0)
-                parts.add(_area(plane, f, a, b, _mix(c, err, 0.5), 0.6 * on))
+                f, c = (self.f1, 1) if self._h((a + b) / 2) > 0 else (self.f0, 0)
+                parts.add(_area(plane, f, a, b, err, _ERROR_OPACITY[c] * on))
             return parts
 
         self.error_areas = always_redraw(errors)
