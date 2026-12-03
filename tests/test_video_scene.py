@@ -697,6 +697,30 @@ def test_frames_full_writes_each_tile_at_full_size_for_one_scene(tmp_path, capsy
     assert "no scene 'c'" in capsys.readouterr().err
 
 
+@needs_ffmpeg
+def test_frames_without_full_drops_full_frames_of_an_older_render(tmp_path, monkeypatch):
+    """A new render makes the sheet stale; rewritten without ``--full``, it takes the
+    full-size frames of the old render with it rather than leave them disagreeing."""
+    import forge.video.frames as frames_module
+
+    project = _frames_project(tmp_path)
+    assert frames_module.frames(project, "a", full=True) == 0
+    full_dir = project / "frames" / "a"
+    assert len(list(full_dir.glob("*.png"))) == 3
+    sheet = project / "frames" / "a.png"
+    video = project / "render" / "a.mp4"
+    before = sheet.stat().st_mtime_ns
+    later = sheet.stat().st_mtime + 10
+    os.utime(video, (later, later))  # rendered again
+    probes = []
+    real = frames_module._frame_rate
+    monkeypatch.setattr(frames_module, "_frame_rate", lambda v: probes.append(v) or real(v))
+    assert frames_module.frames(project, "a") == 0
+    assert sheet.stat().st_mtime_ns != before  # rewritten
+    assert not full_dir.exists() or not list(full_dir.glob("*.png"))
+    assert len(probes) == 1  # the frame rate is probed once per scene
+
+
 # --- slow: real renders ----------------------------------------------------------------
 
 _SCENES = textwrap.dedent(
