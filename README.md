@@ -110,8 +110,9 @@ sentence. `forge video tts --no-qc` skips that check; the next run without it ch
 clips it made. A take with no sound, or too quiet to use (a peak below about −42 dBFS),
 is made again with the next seed, check or not, and after three such takes the command
 exits 1 and names the sentence. A clip is cached by
-its spoken text, the engine and its revision, the voice, seed, speed and `lang:`, so
-changing any of them, or an engine update that changes its sound, makes the clips again.
+its spoken text, the engine and its revision, the voice, seed, speed, `lang:` and a
+`steps:` other than the engine's default, so changing any of them, or an engine update
+that changes its sound, makes the clips again.
 The command ends with each scene's length and words, then two paces in words per minute:
 the spoken pace (over the sentences only) and the overall pace (pauses included), from
 which a lecture's length is budgeted. The check listens for the language in `lang:` of
@@ -200,7 +201,9 @@ form in `pronunciation:`.
 
 `/exam-forge:video` settles the voice once per course with you: the engine and voice
 (see [Voice engines](#voice-engines)), its `speed` (chosen by ear on the `forge video
-voice-test` page; 1.0 for an engine without pace control), and the language. It runs
+voice-test` page; 1.0 for an engine without pace control), the language, and for
+`omnivoice` the decoding `steps` when the voice was chosen at a count other than its
+default. It runs
 `forge setup-video --engine <engine> --voice <voice>` and writes them into
 `videos/voice.yaml`. On the course's first video, before planning it, it voices four
 representative scenes in a throwaway project and records the `overall pace` line that
@@ -300,7 +303,15 @@ engine: omnivoice
 voice: cml-fr-296-m
 speed: 1.1
 lang: fr
+steps: 32    # optional: OmniVoice's decoding steps, 4 to 64 (default 16)
 ```
+
+`steps:` is for an engine whose worker has a step count, OmniVoice only; `forge video tts`
+refuses it for another engine, and its first line names the count when it is not the default.
+Compute is proportional to the step count: on an RTX 3050 Laptop GPU, 0.28 s of GPU per
+second of speech at 16 steps, 0.54 at 32 (see below). Leave it out for the default:
+clips made at the default keep their cache keys whether `steps: 16` is written or not,
+and any other count makes them again.
 
 These voices ask for a credit line. So do piper's voices and the weights of three engines:
 
@@ -366,20 +377,22 @@ Laptop GPU (4 GB):
 
   The transcript check does not rank steps or speeds: its pass counts are not monotone
   and one sentence drives them. `NUM_STEP` in `src/forge/video/workers/omnivoice.py` sets
-  the default; the engine's `revision` names it too.
+  the default; the engine's `revision` names it too. A video asks for another count with
+  `steps:`, and `forge video voice-test --steps N` makes its listening page at one.
 - **The transcript check:** it then runs on the CPU. It took 45 s for a 12-sentence test
   narration.
 
-`forge video voice-test <outdir> [--engines a,b] [--voices x,y] [--lang fr|en]` helps to
-choose by ear. Every installed engine (or those named) reads built-in test texts with each
+`forge video voice-test <outdir> [--engines a,b] [--voices x,y] [--lang fr|en] [--steps N]`
+helps to choose by ear (`--steps` goes to the engines that have a step count, the others
+read as usual). Every installed engine (or those named) reads built-in test texts with each
 voice it takes (every reference voice for a cloning engine, its own voice otherwise): three
 hard sentences (indices and an estimator, numbers, a formula and a question), a one-word
 and a three-word sentence, and a five-sentence paragraph. Each sentence goes through the
 transcript check of `forge video tts`, with its retries, and the clips of each text are
 brought to one loudness. `index.html` plays them under letters, shuffled in each section,
 with no key and no external reference (it works from `file://`); `key.json` maps the
-letters to engines and voices, and `REPORT.md` gives each candidate's measurements: check
-results, retries, words per minute, GPU time and memory.
+letters to engines, voices and step counts, and `REPORT.md` gives each candidate's
+measurements: check results, retries, words per minute, GPU time and memory.
 
 ## Try it on the toy course
 

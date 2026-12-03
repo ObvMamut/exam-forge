@@ -15,6 +15,9 @@ from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_va
 from forge.video.setup import DEFAULT_VOICE
 
 
+# The decoding steps a video may ask of an engine that has a step count (``steps:``).
+MIN_STEPS, MAX_STEPS = 4, 64
+
 # A scene file's name: manim imports it as a module, from the project folder.
 _SCENE_FILE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\.py")
 
@@ -79,6 +82,8 @@ class VideoSpec(BaseModel):
     # Speaking pace: higher is faster. Old files give piper's ``length_scale``
     # (higher is slower); it is converted to ``speed = 1 / length_scale``.
     speed: float = Field(default=1.0, gt=0)
+    # Decoding steps, for an engine that has a step count (omnivoice); None: its default.
+    steps: int | None = Field(default=None, ge=MIN_STEPS, le=MAX_STEPS, strict=True)
     quality: Literal["l", "m", "h"] = "m"
     pause_sentence: float = 0.4
     pause_scene: float = 1.0

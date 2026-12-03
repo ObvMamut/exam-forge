@@ -261,6 +261,19 @@ def test_speed_and_length_scale_together_is_an_error():
         VideoSpec.model_validate({"title": "T", "speed": 1.0, "length_scale": 1.25})
 
 
+def test_steps_is_an_integer_from_4_to_64():
+    from pydantic import ValidationError
+
+    from forge.video.spec import VideoSpec
+
+    assert VideoSpec.model_validate({"title": "T"}).steps is None  # the engine's default
+    for steps in (4, 32, 64):
+        assert VideoSpec.model_validate({"title": "T", "steps": steps}).steps == steps
+    for bad in (3, 65, 0, -16, 32.5, 32.0, "32", True, "many"):
+        with pytest.raises(ValidationError, match="steps"):
+            VideoSpec.model_validate({"title": "T", "steps": bad})
+
+
 def test_opposites_are_groups_of_two_words_or_more():
     from pydantic import ValidationError
 

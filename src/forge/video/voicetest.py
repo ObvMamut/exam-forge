@@ -12,7 +12,7 @@ loudness. The output folder holds:
                  external reference: it works from file://.
     clips/       the clips, under random names, written in the page's order so that their
                  times and inode numbers say nothing the page does not
-    key.json     letter -> engine, voice, licences and measurements
+    key.json     letter -> engine, voice, step count, licences and measurements
     REPORT.md    the measurements per engine and voice, without the letters
 """
 
@@ -34,10 +34,11 @@ from pathlib import Path
 
 from forge.video.assemble import _loudness
 from forge.video.engines import (
-    ENGINES, TO_ACCEPT, engine_info, engine_python, licence_accepted, path_engines, run_worker,
-    transcribe,
+    ENGINES, STEPPED, TO_ACCEPT, engine_info, engine_python, licence_accepted, path_engines,
+    run_worker, transcribe,
 )
 from forge.video.qc import check_clip, speaking_rate
+from forge.video.spec import MAX_STEPS, MIN_STEPS
 from forge.video.tts import SAMPLE_RATE, TRIES, _scene_audio, finish_clip, worker_voice
 from forge.video.util import _ffmpeg
 from forge.video.voices import NAMED_VOICES, VOICES, voice_credit, voice_file
@@ -108,12 +109,17 @@ class _Candidate:
     voice: str
     worker_voice: str
     work: Path
+    steps: int | None = None  # what --steps asks of its engine; None: the engine's default
     takes: dict[str, list[_Take]] = field(default_factory=dict)  # unit -> takes, in order
     results: list[dict] = field(default_factory=list)  # the worker's result lines
 
     def best(self, unit: str) -> _Take:
         """The passing take, else the closest one."""
         return min(self.takes[unit], key=lambda t: (t.reason is not None, t.wer))
+
+    def read_at(self) -> int | None:
+        """The decoding steps it reads at; None for an engine without a step count."""
+        return self.steps if self.steps is not None else engine_info(self.engine).steps
 
 
 def _units(texts: dict[str, str | list[str]]) -> dict[str, str]:
@@ -142,11 +148,12 @@ def _seconds(wav: Path) -> float:
 
 
 def _candidates(
-    engines: list[str] | None, voices: list[str] | None, lang: str, work: Path
+    engines: list[str] | None, voices: list[str] | None, lang: str, work: Path,
+    steps: int | None = None,
 ) -> list[_Candidate]:
     """Each installed engine with each voice it can read in: a cloning engine takes the
     reference voices (all of them by default), another engine its own named voices (its
-    default for ``lang``)."""
+    default for ``lang``). ``steps`` goes to the engines that have a step count."""
     names = engines or [name for name in ENGINES if engine_python(name).exists()]
     found = []
     for name in names:
@@ -161,6 +168,9 @@ def _candidates(
                   f"accepted (`forge setup-video --engine {name} --accept-licence`)",
                   file=sys.stderr)
             continue
+        if steps is not None and info.steps is None:
+            print(f"voice-test: {name} has no step count: --steps {steps} applies to {STEPPED} "
+                  "only", file=sys.stderr)
         if voices:
             mine = [v for v in voices
                     if (v in VOICES or voice_file(v).exists()) == info.needs_reference]
@@ -174,7 +184,8 @@ def _candidates(
         for voice in mine:
             given = worker_voice(name, voice)
             if given is not None:
-                found.append(_Candidate(name, voice, given, work / f"c{len(found)}"))
+                found.append(_Candidate(name, voice, given, work / f"c{len(found)}",
+                                        steps if info.steps is not None else None))
     return found
 
 
@@ -183,7 +194,8 @@ def _synthesise(cand: _Candidate, units: dict[str, str], todo: list[str], seed: 
     cand.work.mkdir(parents=True, exist_ok=True)
     print(f"voice-test: {cand.engine} / {cand.voice}: {len(todo)} sentence(s), seed {seed}")
     jobs = [{"text": units[u], "out": str(cand.work / f"{u}-{seed}.wav"), "seed": seed} for u in todo]
-    cand.results += run_worker(cand.engine, cand.worker_voice, seed, 1.0, jobs, lang=lang)
+    cand.results += run_worker(cand.engine, cand.worker_voice, seed, 1.0, jobs, lang=lang,
+                               steps=cand.steps)
     made = []
     for u in todo:
         take = _Take(cand.work / f"{u}-{seed}.fin.wav", seed)
@@ -341,8 +353,9 @@ def _report(lang: str, cands: list[_Candidate], stats: list[dict], units: dict[s
         "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for c, s in zip(cands, stats):
+        engine = c.engine if c.read_at() is None else f"{c.engine}, {c.read_at()} steps"
         out.append(
-            f"| {c.engine} | {c.voice} | {s['passed']}/{s['sentences']} | {s['retries']} "
+            f"| {engine} | {c.voice} | {s['passed']}/{s['sentences']} | {s['retries']} "
             f"| {', '.join(s['never_passed']) or '-'} | {s['words_per_minute_p1']} "
             f"| {s['compute_s_per_audio_s'] if s['compute_s_per_audio_s'] is not None else '-'} "
             f"| {s['peak_vram_mb'] if s['peak_vram_mb'] is not None else '-'} "
@@ -371,7 +384,7 @@ _CLIP = re.compile(r"[0-9a-f]{12}\.wav")  # the names voice-test gives its clips
 
 def voice_test(
     outdir: Path, engines: list[str] | None = None, voices: list[str] | None = None,
-    lang: str = "fr",
+    lang: str = "fr", steps: int | None = None,
 ) -> int:
     if lang not in TEXTS:
         raise SystemExit(f"no test texts in {lang!r}; there are: {', '.join(TEXTS)}")
@@ -380,7 +393,7 @@ def voice_test(
     outdir = outdir.resolve()
     clips_dir = outdir / "clips"
     with tempfile.TemporaryDirectory(prefix="forge-voice-test-") as tmp:
-        cands = _candidates(engines, voices, lang, Path(tmp))
+        cands = _candidates(engines, voices, lang, Path(tmp), steps)
         if not cands:
             print("voice-test: no engine and voice to test", file=sys.stderr)
             return 1
@@ -416,6 +429,7 @@ def voice_test(
         letter_of[i]: {
             "engine": c.engine,
             "voice": c.voice,
+            "steps": c.read_at(),
             "code_licence": engine_info(c.engine).code_licence,
             "weights_licence": engine_info(c.engine).weights_licence,
             "voice_licence": VOICES[c.voice].licence if c.voice in VOICES else None,
@@ -438,6 +452,13 @@ def _names(text: str) -> list[str]:
     return [n.strip() for n in text.split(",") if n.strip()]
 
 
+def _step_count(text: str) -> int:
+    if not text.isdecimal() or not MIN_STEPS <= int(text) <= MAX_STEPS:
+        raise argparse.ArgumentTypeError(
+            f"an integer from {MIN_STEPS} to {MAX_STEPS}, not {text!r}")
+    return int(text)
+
+
 def register(steps: argparse._SubParsersAction) -> None:
     p = steps.add_parser(
         "voice-test",
@@ -451,4 +472,7 @@ def register(steps: argparse._SubParsersAction) -> None:
                    "engine, the engine's own voice for the language otherwise)")
     p.add_argument("--lang", default="fr", choices=sorted(TEXTS),
                    help="language of the test texts (default: fr)")
-    p.set_defaults(func=lambda a: voice_test(a.outdir, a.engines, a.voices, a.lang))
+    p.add_argument("--steps", type=_step_count,
+                   help=f"decoding steps ({MIN_STEPS} to {MAX_STEPS}) for the engines that have "
+                   f"a step count ({STEPPED}); default: each engine's own")
+    p.set_defaults(func=lambda a: voice_test(a.outdir, a.engines, a.voices, a.lang, a.steps))
