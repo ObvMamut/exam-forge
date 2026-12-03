@@ -661,6 +661,16 @@ def test_logistic_curve_threshold_follows_a_and_b():
                for m in logit.marker.family_members_with_points())
 
 
+def test_logistic_curve_threshold_marker_scales_with_the_block():
+    def marker_size(scale: float) -> tuple[float, float]:
+        logit = classif.LogisticCurve(-3, 2, (-1, 4)).scale(scale)
+        _play(logit, logit.b.animate.set_value(2.5).build())  # redrawn after the scaling
+        return logit.marker[1].width, logit.marker[2].height
+
+    full, half = marker_size(1.0), marker_size(0.5)
+    assert half == pytest.approx((full[0] / 2, full[1] / 2), rel=0.02)
+
+
 @pytest.mark.parametrize("k", [2, 3])
 def test_confusion_table_fills_about_60_percent_of_the_frame_height(k):
     table = classif.ConfusionTable(np.zeros((k, k), int))

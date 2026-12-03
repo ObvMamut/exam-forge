@@ -6,7 +6,7 @@ from collections.abc import Sequence
 
 import numpy as np
 from manim import (
-    Animation, AnimationGroup, Create, Dot, FadeIn, Line, Rectangle, ValueTracker, VGroup,
+    Animation, AnimationGroup, Create, Dot, FadeIn, Line, Rectangle, ValueTracker, VGroup, Wait,
     always_redraw,
 )
 
@@ -36,7 +36,8 @@ class FitLine(VGroup):
 
     Arguments: ``x``, ``y`` (the data), ``a`` / ``b`` (the starting line;
     default the horizontal line at the mean of ``y``), ``width=9``,
-    ``height=4.5``, ``x_label`` / ``y_label`` (LaTeX text, none by default).
+    ``height=4.5``, ``x_label`` / ``y_label`` (LaTeX text, none by default),
+    ``show_residuals=False`` / ``show_squares=False`` (start with them shown).
 
     Attributes: ``axes``, ``dots``, ``line``, the trackers ``a`` and ``b``,
     ``a_hat`` / ``b_hat`` (the least-squares values), ``residuals`` and
@@ -44,7 +45,9 @@ class FitLine(VGroup):
 
     Methods:
 
-    - ``show_residuals()`` / ``show_squares()``: animation introducing them.
+    - ``reveal_residuals()`` / ``reveal_squares()``: animation introducing
+      them (nothing once they are shown); ``show_residuals()`` /
+      ``show_squares()`` are the same.
     - ``sse(label=r"\sum e_i^2")``: a readout mobject ``label = value`` of the
       current sum of squared residuals, to place and add.
     - ``turn(slope)``: animation of the line turning to ``slope`` about the
@@ -56,7 +59,7 @@ class FitLine(VGroup):
     Usage, inside a ``Lesson``::
 
         fit = FitLine(x, y); self.add(fit, fit.sse().to_corner(UR))
-        self.beat(1, fit.show_squares()); self.beat(2, fit.turn(0.8))
+        self.beat(1, fit.reveal_squares()); self.beat(2, fit.turn(0.8))
         self.beat(3, fit.to_least_squares())
     """
 
@@ -64,6 +67,7 @@ class FitLine(VGroup):
         self, x: Sequence[float], y: Sequence[float], *, a: float | None = None,
         b: float | None = None, width: float = 9.0, height: float = 4.5,
         x_label: str | None = None, y_label: str | None = None,
+        show_residuals: bool = False, show_squares: bool = False,
     ):
         super().__init__()
         self.x, self.y = _as_1d(x), _as_1d(y)
@@ -88,6 +92,9 @@ class FitLine(VGroup):
         self.residuals = always_redraw(self._residuals)
         self.squares = always_redraw(self._squares)
         self.add(self.line, self.dots)
+        for part, shown in ((self.residuals, show_residuals), (self.squares, show_squares)):
+            if shown:
+                self._show(part)
 
     def _fitted(self) -> np.ndarray:
         return self.a.get_value() + self.b.get_value() * self.x
@@ -125,18 +132,21 @@ class FitLine(VGroup):
             )
         return squares
 
-    def _show(self, part: VGroup) -> None:
-        """Add ``part`` under the line and the dots."""
-        if part not in self.submobjects:
-            self.insert(self.submobjects.index(self.line), part)
+    def _show(self, part: VGroup) -> bool:
+        """Add ``part`` under the line and the dots; False if it is there already."""
+        if part in self.submobjects:
+            return False
+        self.insert(self.submobjects.index(self.line), part)
+        return True
 
-    def show_residuals(self) -> Animation:
-        self._show(self.residuals)
-        return Create(self.residuals)
+    def reveal_residuals(self) -> Animation:
+        return Create(self.residuals) if self._show(self.residuals) else Wait()
 
-    def show_squares(self) -> Animation:
-        self._show(self.squares)
-        return FadeIn(self.squares)
+    def reveal_squares(self) -> Animation:
+        return FadeIn(self.squares) if self._show(self.squares) else Wait()
+
+    show_residuals = reveal_residuals
+    show_squares = reveal_squares
 
     def _sse(self) -> float:
         return float(((self.y - self._fitted()) ** 2).sum())

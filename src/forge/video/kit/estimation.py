@@ -21,7 +21,7 @@ from manim import (
 )
 
 from forge.video.kit.proba import (
-    _Arrivals, _graph, _go, _hline, _Plane, _Readout, _strip, _values, _vline,
+    _Arrivals, _graph, _go, _hline, _Plane, _Readout, _reveal, _strip, _values, _vline,
 )
 from forge.video.style import ROLES, SMALL, tex
 
@@ -65,11 +65,14 @@ class SamplingDistribution(VGroup):
     value; needed by ``bias()``), ``seed``, ``bins`` (default 2·n_rep^(1/3),
     between 8 and 40), ``truth_label`` (TeX, default ``\\theta``),
     ``mean_label`` (default ``\\bar{\\hat\\theta}``), ``bias_label``,
-    ``sd_label``, ``decimals``, ``width``, ``height``.
+    ``sd_label``, ``decimals``, ``width``, ``height``, ``show_readout=False``
+    (start with the readouts of the bias, with ``truth``, and of the standard
+    deviation, which ``bias()`` and ``sd()`` bring in otherwise).
 
     Attributes: ``estimates`` (all n_rep, in order), ``edges`` (bin edges, as
     ``np.histogram_bin_edges``). Methods: ``draw(n)``, ``bias()``, ``sd()``,
-    ``landed()`` (the estimates on the pile now).
+    ``reveal_readout()`` (both readouts, without the mean ± sd mark of
+    ``sd()``), ``landed()`` (the estimates on the pile now).
 
         dist = SamplingDistribution(lambda rng: rng.normal(0, 1, 10), np.mean, 300, truth=0)
         self.beat(1, FadeIn(dist))
@@ -81,7 +84,8 @@ class SamplingDistribution(VGroup):
                  truth: float | None = None, seed: int = 0, bins: int | None = None,
                  truth_label: str = r"\theta", mean_label: str = r"\bar{\hat\theta}",
                  bias_label: str = r"\bar{\hat\theta} - \theta", sd_label: str = r"s_{\hat\theta}",
-                 decimals: int = 3, width: float = 9.0, height: float = 4.5):
+                 decimals: int = 3, width: float = 9.0, height: float = 4.5,
+                 show_readout: bool = False):
         super().__init__()
         if n_rep < 1:
             raise ValueError(f"n_rep is at least 1, got {n_rep}")
@@ -117,8 +121,10 @@ class SamplingDistribution(VGroup):
         self._follow_mean(self.mean_label)
         self.add(self.bricks, plane, self.span, self.mean_marker, self.mean_label)
 
-        self.bias_readout = _Readout(bias_label, self._bias, ROLES["error"], decimals, shown=False)
-        self.sd_readout = _Readout(sd_label, lambda: self._stats()[2], hl, decimals, shown=False)
+        self.bias_readout = _Readout(bias_label, self._bias, ROLES["error"], decimals,
+                                     shown=show_readout and self.truth is not None)
+        self.sd_readout = _Readout(sd_label, lambda: self._stats()[2], hl, decimals,
+                                   shown=show_readout)
         anchor = plane
         if self.truth is not None:
             line = _vline(plane, self.truth, param, width=4)
@@ -221,6 +227,11 @@ class SamplingDistribution(VGroup):
         """Bring in the readout of the estimates' standard deviation and mark mean ± sd."""
         return AnimationGroup(self.sd_readout.reveal(), _go(self._sd_on, 1.0))
 
+    def reveal_readout(self) -> Animation:
+        """Bring in the readouts: the bias (with ``truth``) and the standard deviation."""
+        shown = [self.sd_readout] if self.truth is None else [self.bias_readout, self.sd_readout]
+        return _reveal(shown)
+
 
 # --- MonteCarloDarts -----------------------------------------------------------------
 
@@ -239,10 +250,12 @@ class MonteCarloDarts(VGroup):
     (x0, x1, y0, y1), ``boundary`` (x -> y), ``target``, ``seed``,
     ``estimate_label`` (TeX, default ``\\hat A_n``), ``target_label`` (default
     ``A``), ``count_label`` (default ``n``), ``decimals``, ``width``,
-    ``height``.
+    ``height``, ``show_readout=True``.
 
-    Attributes: ``xy`` (the n_total points, n_total × 2), ``hits`` (booleans), ``target_value``. Methods:
-    ``throw(n)``, ``estimate()`` (from the points landed now).
+    Attributes: ``xy`` (the n_total points, n_total × 2), ``hits`` (booleans),
+    ``target_value``, ``readouts`` (count, estimate, then target). Methods:
+    ``throw(n)``, ``estimate()`` (from the points landed now),
+    ``reveal_readout()``.
 
         darts = MonteCarloDarts(lambda x, y: x * x + y * y <= 1, 1000, target=math.pi / 4)
         self.beat(1, FadeIn(darts))
@@ -253,7 +266,8 @@ class MonteCarloDarts(VGroup):
                  region: tuple[float, float, float, float] = (0.0, 1.0, 0.0, 1.0),
                  boundary: Callable[[float], float] | None = None, target: float | None = None,
                  seed: int = 0, estimate_label: str = r"\hat A_n", target_label: str = "A",
-                 count_label: str = "n", decimals: int = 3, width: float = 9.0, height: float = 4.5):
+                 count_label: str = "n", decimals: int = 3, width: float = 9.0, height: float = 4.5,
+                 show_readout: bool = True):
         super().__init__()
         if n_total < 1:
             raise ValueError(f"n_total is at least 1, got {n_total}")
@@ -282,13 +296,15 @@ class MonteCarloDarts(VGroup):
             self.add(self.boundary)
 
         self.count_readout = _Readout(count_label, lambda: self.dots.landed(), ROLES["data"], 0,
-                                      widest=n_total)
-        self.estimate_readout = _Readout(estimate_label, self.estimate, ROLES["highlight"], decimals)
-        readouts = [self.count_readout, self.estimate_readout]
+                                      widest=n_total, shown=show_readout)
+        self.estimate_readout = _Readout(estimate_label, self.estimate, ROLES["highlight"], decimals,
+                                         shown=show_readout)
+        self.readouts = [self.count_readout, self.estimate_readout]
         if target is not None:
-            self.target_readout = _Readout(target_label, lambda: float(target), ROLES["param"], decimals)
-            readouts.append(self.target_readout)
-        self.add(_column(readouts, plane))
+            self.target_readout = _Readout(target_label, lambda: float(target), ROLES["param"],
+                                           decimals, shown=show_readout)
+            self.readouts.append(self.target_readout)
+        self.add(_column(self.readouts, plane))
         self.move_to(ORIGIN)
 
     def _pose(self, dot: Dot, i: int, stage: float) -> None:
@@ -311,6 +327,9 @@ class MonteCarloDarts(VGroup):
         dots = [Dot(radius=self._radius * self.plane.zoom(), color=colours[int(self.hits[i])]) for i in idx]
         return self.dots.schedule(dots, idx, travel=min(0.25, 40 / n))
 
+    def reveal_readout(self) -> Animation:
+        return _reveal(self.readouts)
+
 
 # --- MonteCarloMean ------------------------------------------------------------------
 
@@ -329,10 +348,11 @@ class MonteCarloMean(VGroup):
     integral), ``seed``, ``y_range`` (default from 0 and the curve),
     ``estimate_label`` (TeX, default ``\\hat I_n``), ``target_label`` (default
     ``I``), ``count_label`` (default ``n``), ``decimals``, ``width``,
-    ``height``.
+    ``height``, ``show_readout=True``.
 
-    Attributes: ``u`` (the draws), ``g_u`` (g at the draws), ``target_value``. Methods:
-    ``throw(n)``, ``estimate()`` (from the sticks landed now).
+    Attributes: ``u`` (the draws), ``g_u`` (g at the draws), ``target_value``,
+    ``readouts`` (count, estimate, then target). Methods: ``throw(n)``,
+    ``estimate()`` (from the sticks landed now), ``reveal_readout()``.
 
         mc = MonteCarloMean(lambda x: x * x, (0, 1), 200, target=1 / 3)
         self.beat(1, FadeIn(mc))
@@ -343,7 +363,7 @@ class MonteCarloMean(VGroup):
                  n_total: int = 200, *, target: float | None = None, seed: int = 0,
                  y_range: tuple[float, float] | None = None, estimate_label: str = r"\hat I_n",
                  target_label: str = "I", count_label: str = "n", decimals: int = 3,
-                 width: float = 9.0, height: float = 4.5):
+                 width: float = 9.0, height: float = 4.5, show_readout: bool = True):
         super().__init__()
         if n_total < 1:
             raise ValueError(f"n_total is at least 1, got {n_total}")
@@ -372,14 +392,16 @@ class MonteCarloMean(VGroup):
             self.add(self.target_line)
 
         self.count_readout = _Readout(count_label, lambda: self.sticks.landed(), ROLES["data"], 0,
-                                      widest=n_total)
-        self.estimate_readout = _Readout(estimate_label, self.estimate, hl, decimals)
-        readouts = [self.count_readout, self.estimate_readout]
+                                      widest=n_total, shown=show_readout)
+        self.estimate_readout = _Readout(estimate_label, self.estimate, hl, decimals,
+                                         shown=show_readout)
+        self.readouts = [self.count_readout, self.estimate_readout]
         if target is not None:
-            self.target_readout = _Readout(target_label, lambda: float(target), param, decimals)
-            readouts.append(self.target_readout)
-        _strip(readouts, plane)
-        self.add(*readouts)
+            self.target_readout = _Readout(target_label, lambda: float(target), param, decimals,
+                                           shown=show_readout)
+            self.readouts.append(self.target_readout)
+        _strip(self.readouts, plane)
+        self.add(*self.readouts)
         self.move_to(ORIGIN)
 
     def _pose(self, stick: VGroup, i: int, stage: float) -> None:
@@ -418,4 +440,7 @@ class MonteCarloMean(VGroup):
                          Dot(radius=0.05 * zoom, color=ROLES["data"]))
                   for _ in idx]
         return self.sticks.schedule(sticks, idx)
+
+    def reveal_readout(self) -> Animation:
+        return _reveal(self.readouts)
 
