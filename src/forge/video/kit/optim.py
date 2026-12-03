@@ -404,7 +404,8 @@ class GradientCurve(VGroup):
         self.xs.append(nx)
         p, q = np.array([x, self.f(x)], dtype=float), np.array([nx, self.f(nx)], dtype=float)
         shown = p + _box_exit(p, q, self._lo, self._hi) * (q - p)
-        self.escaped = not np.allclose(shown, q)
+        # Fixed now: a step built before a later one escapes must not fade.
+        escapes = self.escaped = not np.allclose(shown, q)
         start, end = self.axes.c2p(*p), self.axes.c2p(*shown)
         self.marks.add(Dot(start, radius=0.05, color=ROLES["muted"]))
         if np.linalg.norm(end - start) < 1e-3:
@@ -412,12 +413,12 @@ class GradientCurve(VGroup):
         arrow = Arrow(start, end, buff=0.12, color=ROLES["param"], stroke_width=3, tip_length=0.18,
                       max_tip_length_to_length_ratio=0.2)
         self.arrows.add(arrow)
-        last = self._exit(x, nx) if self.escaped else nx
+        last = self._exit(x, nx) if escapes else nx
 
         def roll(m: Mobject, alpha: float) -> None:
             u = x + (last - x) * alpha
             m.move_to(self.axes.c2p(u, self.f(u)))
-            if self.escaped:  # fades over the last part of the way out
+            if escapes:  # fades over the last part of the way out
                 m.set_opacity(min(1.0, (1 - alpha) / 0.4))
 
         return AnimationGroup(GrowArrow(arrow), UpdateFromAlphaFunc(self.point, roll))
