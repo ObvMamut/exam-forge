@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterable, Sequence
 
 import numpy as np
 from manim import (
-    DOWN, LEFT, RIGHT, UP, Animation, AnimationGroup, Axes, DashedLine, DecimalNumber,
+    DOWN, LEFT, ORIGIN, RIGHT, UP, Animation, AnimationGroup, Axes, DashedLine, DecimalNumber,
     Dot, FadeIn, FadeOut, LaggedStart, Line, ManimColor, Polygon, Rectangle, Succession,
     ValueTracker, VectorizedPoint, VGroup, VMobject, always_redraw, interpolate_color,
     rate_functions,
@@ -53,6 +53,11 @@ def _finite(v: float) -> float:
     return float(v) if math.isfinite(v) else 0.0
 
 
+def _log(p: float) -> float:
+    """log p, and −inf for p = 0 (a likelihood factor outside the support)."""
+    return math.log(p) if p > 0 else -math.inf
+
+
 def _decimal(value: float, decimals: int, size: float = SMALL, color=None) -> DecimalNumber:
     """A number as the kit shows it: no thousands separator (it differs by language)."""
     kwargs = {} if color is None else {"color": color}
@@ -61,34 +66,48 @@ def _decimal(value: float, decimals: int, size: float = SMALL, color=None) -> De
 
 
 class _Plane(VGroup):
-    """An x-axis at the bottom of the plot and an optional y-axis at its left.
+    """A plot window: an x-axis line and an optional y-axis line.
 
-    manim's ``Axes`` cross at the origin when 0 is in range, which puts the
-    axis of a log-likelihood at the top or the y-axis of a centred density in
-    the middle. The axes are built on ranges shifted to start at 0; ``c2p``
-    shifts back. ``c2p`` reads the current geometry, so it follows the block
-    when it is moved or scaled.
+    The x-axis is drawn at y = 0 when 0 lies inside the y-range (an integrand
+    that goes negative hangs from it), else at the bottom; likewise a shown
+    y-axis at x = 0 or at the left. ``at_zero=False`` keeps both at the edges,
+    for the frame of a scatter plot. Labels that follow a marker stay under
+    the bottom edge, clear of the curves.
+
+    manim's ``Axes`` cross at the origin when 0 is in range and set their
+    lines there; here the ``Axes`` are built on ranges shifted to start at 0,
+    serve as the coordinate system (``c2p`` shifts back) and draw the edge
+    lines, and a separate line is drawn at zero when needed. ``c2p`` reads the
+    current geometry, so it follows the block when it is moved or scaled.
     """
 
-    def __init__(self, x_range, y_range, width: float, height: float, y_axis: bool = False):
+    def __init__(self, x_range, y_range, width: float, height: float, y_axis: bool = False,
+                 at_zero: bool = True):
         super().__init__()
         self.x0, self.x1 = (float(v) for v in x_range)
         self.y0, self.y1 = (float(v) for v in y_range)
         if not (self.x1 > self.x0 and self.y1 > self.y0):
             raise ValueError(f"empty plot range: x {tuple(x_range)}, y {tuple(y_range)}")
         self._width = width
+        muted = ROLES["muted"]
         self.axes = Axes(
             x_range=[0, self.x1 - self.x0, self.x1 - self.x0],
             y_range=[0, self.y1 - self.y0, self.y1 - self.y0],
             x_length=width, y_length=height, tips=False,
             axis_config={
-                "color": ROLES["muted"], "include_tip": False, "include_ticks": False,
+                "color": muted, "include_tip": False, "include_ticks": False,
                 "stroke_width": 2,
             },
         )
         if not y_axis:
             self.axes.y_axis.set_stroke(opacity=0)
         self.add(self.axes)
+        if at_zero and self.y0 < 0 < self.y1:
+            self.axes.x_axis.set_stroke(opacity=0)
+            self.add(Line(self.c2p(self.x0, 0), self.c2p(self.x1, 0), color=muted, stroke_width=2))
+        if at_zero and y_axis and self.x0 < 0 < self.x1:
+            self.axes.y_axis.set_stroke(opacity=0)
+            self.add(Line(self.c2p(0, self.y0), self.c2p(0, self.y1), color=muted, stroke_width=2))
 
     def c2p(self, x, y) -> np.ndarray:
         """Scene point(s) of data coordinates; arrays give one point per row."""
@@ -115,6 +134,22 @@ class _Plane(VGroup):
 def _polyline(plane: _Plane, xs, ys, color, width: float = 4) -> VMobject:
     curve = VMobject(stroke_color=color, stroke_width=width)
     return curve.set_points_as_corners(plane.c2p(xs, plane.clip_y(ys)))
+
+
+def _pieces(plane: _Plane, xs: np.ndarray, ys: np.ndarray, color, every: int = 8) -> VGroup:
+    """A curve with gaps where ``ys`` is not finite: one polyline per finite run.
+
+    Each run keeps its end points, so a curve that starts at a cliff (a
+    likelihood that is 0 below some θ) starts exactly there.
+    """
+    finite = np.isfinite(ys)
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], finite.astype(int), [0]])))
+    pieces = VGroup()
+    for start, stop in zip(edges[::2], edges[1::2]):
+        idx = np.unique(np.append(np.arange(start, stop, every), stop - 1))
+        if len(idx) >= 2:
+            pieces.add(_polyline(plane, xs[idx], ys[idx], color))
+    return pieces
 
 
 def _graph(plane: _Plane, f, a: float, b: float, color, width: float = 4) -> VMobject:
@@ -156,8 +191,29 @@ def _hline(plane: _Plane, y: float, color, width: float = 2, x_end: float | None
     return DashedLine(start, end, color=color, stroke_width=width, dash_length=0.08)
 
 
-def _value_label(plane: _Plane, value: Callable[[], float], color, decimals: int = 2) -> DecimalNumber:
-    """A number that follows ``value()`` along the x-axis, just below it."""
+def _fade_with(mob: VMobject, opacity: Callable[[], float]) -> VMobject:
+    """Fade ``mob`` with ``opacity()``, applied only when it changes, as in ``_Readout``.
+
+    The last value applied is shared with the copies a ``FadeIn`` makes, so a
+    faded copy is left as it is.
+    """
+    applied: list[float | None] = [None]
+
+    def follow(m: VMobject) -> None:
+        value = opacity()
+        if value != applied[0]:
+            applied[0] = value
+            m.set_opacity(value)
+
+    mob.add_updater(follow)
+    follow(mob)
+    return mob
+
+
+def _value_label(plane: _Plane, value: Callable[[], float], color, decimals: int = 2,
+                 opacity: Callable[[], float] | None = None) -> DecimalNumber:
+    """A number that follows ``value()`` along the bottom of the plot, just below it,
+    faded by ``opacity()`` if given."""
     label = _decimal(value(), decimals, SMALL, color)
 
     def follow(m: DecimalNumber) -> None:
@@ -167,7 +223,7 @@ def _value_label(plane: _Plane, value: Callable[[], float], color, decimals: int
 
     label.add_updater(follow)
     follow(label)
-    return label
+    return label if opacity is None else _fade_with(label, opacity)
 
 
 class _Readout(VGroup):
@@ -184,16 +240,20 @@ class _Readout(VGroup):
     ``widest``: the widest value it will show (a count's total). An invisible
     point at that number's right end makes the readout as wide from the start,
     so the readouts laid out after it keep their distance as it grows.
+
+    A value that is not finite hides the number; with ``infinite=True`` a
+    value of −∞ shows as ``-\\infty`` instead (a likelihood of 0).
     """
 
     def __init__(self, label: str | None, value: Callable[[], float], color,
                  decimals: int = 2, size: float = BODY, shown: bool = True,
-                 widest: float | None = None):
+                 widest: float | None = None, infinite: bool = False):
         super().__init__()
         self._value = value
         self.opacity = ValueTracker(1.0 if shown else 0.0)
-        self._applied: float | None = None
+        self._applied: tuple | None = None
         self.number = _decimal(_finite(value()), decimals, size, color)
+        self.label = None
         if label:
             ref = tex(label, "=", "0", font_size=size)
             ref[0].set_color(color)
@@ -202,6 +262,12 @@ class _Readout(VGroup):
             self.label = ref
             self.add(ref)
         self.add(self.number)
+        self._minus_infinity = None
+        if infinite:
+            sign = tex(r"-\infty", font_size=size, color=color).align_to(self.number, LEFT)
+            sign.set_y(self.label[1].get_y() if self.label is not None else self.number.get_y())
+            self._minus_infinity = sign
+            self.add(sign)
         if widest is not None:
             room = _decimal(widest, decimals, size).align_to(self.number, LEFT)
             self.add(VectorizedPoint(room.get_right()))
@@ -209,12 +275,20 @@ class _Readout(VGroup):
         self._refresh()
 
     def _refresh(self) -> None:
-        # set_value restyles the digits from the number's own fill opacity.
-        self.number.set_value(_finite(self._value()))
+        value = self._value()
+        finite = math.isfinite(value)
+        if finite:
+            # set_value restyles the digits from the number's own fill opacity.
+            self.number.set_value(value)
         shown = self.opacity.get_value()
-        if shown != self._applied:
-            self.set_opacity(shown)
-            self._applied = shown
+        state = (shown, finite, value == -math.inf)
+        if state != self._applied:
+            if self.label is not None:
+                self.label.set_opacity(shown)
+            self.number.set_opacity(shown if finite else 0.0)
+            if self._minus_infinity is not None:
+                self._minus_infinity.set_opacity(shown if state[2] else 0.0)
+            self._applied = state
 
     def reveal(self) -> Animation:
         return self.opacity.animate.set_value(1.0).build()
@@ -275,6 +349,11 @@ class _Arrivals(VGroup):
         """How many items have landed at the current clock."""
         return int(np.searchsorted(self._ends, self.clock.get_value() + 1e-9, side="right"))
 
+    def repose(self) -> None:
+        """Pose every item again at its stage, after the geometry they hang on changed."""
+        for item, datum, stage in zip(self.submobjects, self._data, self._stage):
+            self._pose(item, datum, stage)
+
     def _advance(self) -> None:
         now = self.clock.get_value()
         if now == self._seen or not len(self._ends):
@@ -313,6 +392,22 @@ def _go(tracker: ValueTracker, value: float) -> Animation:
     return tracker.animate.set_value(float(value)).build()
 
 
+def _largest_remainder(shares: np.ndarray, decimals: int) -> np.ndarray:
+    """``shares`` (summing to 1) rounded at ``decimals`` so that the rounded values sum to 1.
+
+    Each value is rounded down, and the units still missing go to the largest
+    remainders (the first ones on a tie).
+    """
+    scale = 10 ** decimals
+    units = np.asarray(shares, float) * scale
+    base = np.floor(units + 1e-9)
+    missing = int(round(scale - base.sum()))
+    order = sorted(range(len(units)), key=lambda i: (-round(units[i] - base[i], 9), i))
+    for i in order[:max(missing, 0)]:
+        base[i] += 1
+    return base / scale
+
+
 # --- DensityArea ---------------------------------------------------------------------
 
 
@@ -323,7 +418,8 @@ class DensityArea(VGroup):
     along the axis, the shaded area follows it, and a readout shows the area,
     integrated numerically from the left end of ``x_range``. With
     ``interval=(a, b)`` the area lies between two markers ``lo`` and ``hi``
-    instead, for P(a ≤ X ≤ b).
+    instead, for P(a ≤ X ≤ b); their value labels sit under the markers and
+    step aside, outwards, when the markers come close enough for them to touch.
 
     Arguments: ``pdf`` (float -> float), ``x_range`` (x0, x1), ``t`` (start of
     the marker, default the middle of the range), ``interval`` (a, b),
@@ -373,12 +469,30 @@ class DensityArea(VGroup):
             always_redraw(lambda tr=tr: _vline(self.plane, tr.get_value(), param))
             for tr in movable
         ))
-        self.labels = VGroup(*(
-            _value_label(self.plane, tr.get_value, param) for tr in movable
-        ))
+        if len(movable) == 1:
+            self.labels = VGroup(_value_label(self.plane, self.hi.get_value, param))
+        else:
+            self.labels = VGroup(_decimal(0, 2, SMALL, param), _decimal(0, 2, SMALL, param))
+            self.labels.add_updater(self._place_labels)
+            self._place_labels(self.labels)
         self.readout = _Readout(label, self.probability, model, decimals)
         _strip([self.readout], self.plane)
         self.add(self.area, self.plane, self.curve, self.markers, self.labels, self.readout)
+        self.move_to(ORIGIN)
+
+    def _place_labels(self, labels: VGroup) -> None:
+        """The values of ``lo`` and ``hi`` under their markers; when the two would touch,
+        the left one moves to the left of its marker and the right one to the right."""
+        plane = self.plane
+        ends = sorted((self.lo.get_value(), self.hi.get_value()))
+        feet = [plane.c2p(plane.clip_x(x), plane.y0) for x in ends]
+        for number, x, foot in zip(labels, ends, feet):
+            number.set_value(x)
+            number.next_to(foot, DOWN, buff=0.15)
+        left, right = labels
+        if left.get_right()[0] + 0.12 > right.get_left()[0]:
+            left.shift((feet[0][0] - 0.05 - left.get_right()[0]) * RIGHT)
+            right.shift((feet[1][0] + 0.05 - right.get_left()[0]) * RIGHT)
 
     def probability(self) -> float:
         """The shaded area: the integral of the density from ``lo`` to ``hi``."""
@@ -414,7 +528,8 @@ class CdfTrace(VGroup):
     Arguments: ``pdf``, ``cdf`` (float -> float; ``None`` integrates ``pdf``
     numerically from the start of the range), ``x_range``, ``t`` (start, default
     the start of the range), ``label`` (TeX, default ``F(t)``), ``decimals``,
-    ``y_max`` (top of the density plot), ``width``, ``height``.
+    ``y_max`` (top of the density plot), ``width``, ``height`` (default 6.3, so
+    that each of the two plots is 2.3 tall).
 
     Tracker: ``t``. Methods: ``cdf(x)``, ``trace(to=None)`` (slides ``t`` to
     ``to``, by default the end of the range), ``to_quantile(u)``.
@@ -427,7 +542,7 @@ class CdfTrace(VGroup):
     def __init__(self, pdf: Callable[[float], float], cdf: Callable[[float], float] | None,
                  x_range: tuple[float, float], t: float | None = None, *,
                  label: str = "F(t)", decimals: int = 3, y_max: float | None = None,
-                 width: float = 9.0, height: float = 4.5):
+                 width: float = 9.0, height: float = 6.3):
         super().__init__()
         model, param, muted = ROLES["model"], ROLES["param"], ROLES["muted"]
         x0, x1 = (float(v) for v in x_range)
@@ -477,6 +592,7 @@ class CdfTrace(VGroup):
         _strip([self.readout], up)
         self.add(self.area, up, low, self.density, guide, one, one_label,
                  self.trace_curve, self.marker, self.point, self.label, self.readout)
+        self.move_to(ORIGIN)
 
     def cdf(self, x: float) -> float:
         """F(x): the given ``cdf``, or the integral of the density from the start of the range."""
@@ -508,7 +624,8 @@ class DiscreteLaw(VGroup):
     frequency bars behind them, so frequencies can be compared with
     probabilities. Bars taller than the plot are cut at its top.
 
-    Arguments: ``values``, ``probs`` (same length, probabilities summing to 1),
+    Arguments: ``values``, ``probs`` (same length, probabilities summing to 1
+    within 1e-6; they are rescaled to sum to 1 exactly),
     ``event_label`` (TeX, default ``P(A)``), ``mean_label`` (default
     ``\\mathbb{E}[X]``), ``count_label`` (default ``n``), ``decimals``,
     ``y_max`` (default 1.25 × the largest probability), ``width``, ``height``.
@@ -536,6 +653,8 @@ class DiscreteLaw(VGroup):
             raise ValueError("the values of a law are distinct")
         if (probs < 0).any() or abs(probs.sum() - 1) > 1e-6:
             raise ValueError(f"probabilities are >= 0 and sum to 1, got sum {probs.sum():g}")
+        # Exactly 1, as rng.choice wants: the check above allows rounding in the input.
+        probs = probs / probs.sum()
         self.values, self.probs = values, probs
         self.mean = float(values @ probs)
         self.counts = np.zeros(len(values), dtype=int)
@@ -577,6 +696,7 @@ class DiscreteLaw(VGroup):
         _strip([self.event_readout, self.mean_readout, self.count_readout], plane)
         self.add(self.bars, plane, self.sticks, self.value_labels, self.mean_marker,
                  self.event_readout, self.mean_readout, self.count_readout)
+        self.move_to(ORIGIN)
 
     def _stick(self, v: float, p: float, lit: float) -> VGroup:
         color = interpolate_color(ManimColor(ROLES["model"]), ManimColor(ROLES["highlight"]), lit)
@@ -663,9 +783,11 @@ class _Cell(VGroup):
     """A table cell: a box and a centred number, driven by trackers.
 
     ``value`` (the number, unless ``source`` gives it), ``shown`` (box and
-    number), ``emphasis`` (the number only, to dim it) and ``fill`` (the box's
-    fill opacity, in ``fill_color``). Styles are applied only when a tracker
-    changes, as in ``_Readout``. Shared with ``kit.classif``.
+    number), ``emphasis`` (the number only, to dim it), ``flight`` (the number
+    only, a second factor that a passing animation uses without touching
+    ``emphasis``) and ``fill`` (the box's fill opacity, in ``fill_color``).
+    Styles are applied only when a tracker changes, as in ``_Readout``. Shared
+    with ``kit.classif``.
     """
 
     def __init__(self, width: float, height: float, value: float, decimals: int,
@@ -678,9 +800,10 @@ class _Cell(VGroup):
         self.value = ValueTracker(float(value))
         self.shown = ValueTracker(1.0 if shown else 0.0)
         self.emphasis = ValueTracker(1.0)
+        self.flight = ValueTracker(1.0)
         self.fill = ValueTracker(0.0)
         self._source = source if source is not None else self.value.get_value
-        self._applied: tuple[float, float, float] | None = None
+        self._applied: tuple[float, float, float, float] | None = None
         self.number = _decimal(value, decimals, size)
         self.add(self.box, self.number)
         self.add_updater(lambda m: m._refresh())
@@ -689,10 +812,11 @@ class _Cell(VGroup):
     def _refresh(self) -> None:
         self.number.set_value(self._source())
         self.number.move_to(self.box)
-        style = (self.shown.get_value(), self.emphasis.get_value(), self.fill.get_value())
+        style = (self.shown.get_value(), self.emphasis.get_value(), self.flight.get_value(),
+                 self.fill.get_value())
         if style != self._applied:
-            shown, emphasis, fill = style
-            self.number.set_opacity(shown * emphasis)
+            shown, emphasis, flight, fill = style
+            self.number.set_opacity(shown * emphasis * flight)
             self.box.set_stroke(opacity=shown).set_fill(opacity=fill)
             self._applied = style
 
@@ -701,9 +825,11 @@ class JointTable(VGroup):
     """The table of a joint law P(X = x_i, Y = y_j), with its margins and conditionals.
 
     ``marginal(axis)`` slides the cells' numbers into the margin, where they
-    merge into the sums (the law of one variable). ``condition(axis, index)``
-    picks one row or column, dims the rest and renormalises the picked line
-    into a conditional law; ``reset()`` goes back to the joint law.
+    merge into the sums (the law of one variable); the table's own numbers dim
+    while the copies fly over them. ``condition(axis, index)`` picks one row or
+    column, dims the rest and renormalises the picked line into a conditional
+    law, rounded at ``decimals`` by largest remainder so that the numbers shown
+    add up to 1 as shown; ``reset()`` goes back to the joint law.
 
     Arguments: ``table`` (k × m probabilities), ``row_labels`` (k TeX strings:
     the values of X), ``col_labels`` (m TeX strings: the values of Y),
@@ -730,6 +856,7 @@ class JointTable(VGroup):
             raise ValueError(
                 f"table is {table.shape}, labels are {len(row_labels)} rows × {len(col_labels)} columns")
         k, m = table.shape
+        self._decimals = decimals
         cw = min(width / (m + 2.3), 1.8)
         ch = min(height / (k + 2.3), 0.9)
         size = BODY if ch >= 0.7 else SMALL
@@ -747,7 +874,6 @@ class JointTable(VGroup):
             1: [_Cell(cw, ch, s, decimals, size, shown=False).move_to(at(i + 1, m + 1) + gap * RIGHT)
                 for i, s in enumerate(table.sum(axis=1))],
         }
-        self._margin_shown = {0: False, 1: False}
         self.row_labels = VGroup(*(tex(str(s), font_size=size).move_to(at(i + 1, 0))
                                    for i, s in enumerate(row_labels)))
         self.col_labels = VGroup(*(tex(str(s), font_size=size).move_to(at(0, j + 1))
@@ -763,15 +889,18 @@ class JointTable(VGroup):
         """Slide the numbers into the margin sums of ``axis`` (as ``table.sum(axis)``)."""
         if axis not in (0, 1):
             raise ValueError("axis is 0 (column sums, below) or 1 (row sums, on the right)")
-        self._margin_shown[axis] = True
         k, m = self.table.shape
+        cells = [c for row in self.cells for c in row]
         flights, reveals = [], []
         for idx, target in enumerate(self.margins[axis]):
             sources = [self.cells[i][idx] for i in range(k)] if axis == 0 else self.cells[idx]
-            flights += [FadeOut(c.number.copy(), target_position=target.box.get_center())
+            # Shrinking as they go, so the copies converging on a margin cell do not pile up.
+            flights += [FadeOut(c.number.copy(), target_position=target.box.get_center(), scale=0.6)
                         for c in sources]
             reveals.append(_go(target.shown, 1.0))
-        return AnimationGroup(AnimationGroup(*flights), AnimationGroup(*reveals), lag_ratio=0.6)
+        leave = AnimationGroup(*(_go(c.flight, 0.3) for c in cells), *flights)
+        land = AnimationGroup(*reveals, *(_go(c.flight, 1.0) for c in cells))
+        return AnimationGroup(leave, land, lag_ratio=0.6)
 
     def _set(self, cell: _Cell, value: float, emphasis: float, fill: float) -> list[Animation]:
         return [_go(cell.value, value), _go(cell.emphasis, emphasis), _go(cell.fill, fill)]
@@ -784,13 +913,14 @@ class JointTable(VGroup):
         total = float(line.sum())
         if total <= 0:
             raise ValueError(f"line {index} of axis {axis} has probability 0: nothing to condition on")
+        shown = _largest_remainder(line / total, self._decimals)
         anims: list[Animation] = []
         k, m = self.table.shape
         for i in range(k):
             for j in range(m):
                 picked = (i if axis == 0 else j) == index
                 p = self.table[i, j]
-                anims += self._set(self.cells[i][j], p / total if picked else p,
+                anims += self._set(self.cells[i][j], shown[j if axis == 0 else i] if picked else p,
                                    1.0 if picked else _DIM, 0.25 if picked else 0.0)
         # The margin of the picked line sums the conditional law: 1.
         sums = {0: self.table.sum(axis=0), 1: self.table.sum(axis=1)}
@@ -827,12 +957,18 @@ class LikelihoodCurve(VGroup):
     pdf(x, θ) over the sample's points, each joined to the curve by a stick
     whose height is its factor of the likelihood; it reshapes as θ moves.
 
-    Arguments: ``loglik`` (θ -> float; ``None`` uses Σ log pdf(x_i, θ)),
-    ``theta_range``, ``sample`` (the data points), ``pdf`` ((x, θ) -> float),
-    ``theta`` (start, default the middle of the range), ``label`` (TeX, default
+    Where the likelihood is 0 (a sample point outside the support of
+    pdf(·, θ)), ℓ is −∞: the curve has a gap there, the dot is hidden and the
+    readout shows ``-\\infty``; ``to_max()`` looks only where ℓ is finite.
+
+    Arguments: ``loglik`` (θ -> float, −inf where the likelihood is 0;
+    ``None`` uses Σ log pdf(x_i, θ), with log 0 = −inf), ``theta_range``,
+    ``sample`` (the data points), ``pdf`` ((x, θ) -> float), ``theta`` (start,
+    default the middle of the range), ``label`` (TeX, default
     ``\\ell(\\theta)``), ``decimals``, ``y_range`` (of the likelihood plot,
-    default the curve's range over the grid), ``x_range`` (of the data plot),
-    ``density_max`` (top of the data plot), ``width``, ``height``.
+    default the curve's finite range over the grid), ``x_range`` (of the data
+    plot), ``density_max`` (top of the data plot), ``width``, ``height``
+    (default 6 with the data plot, 4.5 without).
 
     Tracker: ``theta``. Attribute: ``theta_hat`` (the grid maximiser). Method:
     ``to_max()``.
@@ -848,15 +984,17 @@ class LikelihoodCurve(VGroup):
                  label: str = r"\ell(\theta)", decimals: int = 2,
                  y_range: tuple[float, float] | None = None,
                  x_range: tuple[float, float] | None = None, density_max: float | None = None,
-                 width: float = 9.0, height: float = 4.5):
+                 width: float = 9.0, height: float | None = None):
         super().__init__()
+        if height is None:
+            height = 4.5 if pdf is None else 6.0
         if pdf is not None and sample is None:
             raise ValueError("the data plot needs the sample: pass sample= with pdf=")
         if loglik is None:
             if pdf is None:
                 raise ValueError("pass loglik, or pdf= and sample= to sum log pdf(x_i, theta)")
             points = [float(x) for x in sample]
-            loglik = lambda th: float(sum(math.log(pdf(x, th)) for x in points))  # noqa: E731
+            loglik = lambda th: float(sum(_log(pdf(x, th)) for x in points))  # noqa: E731
         self.loglik = loglik
         model, param, data = ROLES["model"], ROLES["param"], ROLES["data"]
         t0, t1 = (float(v) for v in theta_range)
@@ -874,18 +1012,22 @@ class LikelihoodCurve(VGroup):
         plot_h = height - _STRIP - _BELOW
         w = width if pdf is None else 0.54 * width
         self.plane = plane = _Plane((t0, t1), y_range, w, plot_h)
-        self.curve = _polyline(plane, grid[::8], ll[::8], model)
+        self.curve = _pieces(plane, grid, ll, model)
         self.theta = ValueTracker((t0 + t1) / 2 if theta is None else float(theta))
 
         def rider() -> VGroup:
             th = plane.clip_x(self.theta.get_value())
-            y = float(plane.clip_y(self.loglik(th)))
+            value = self.loglik(th)
+            if not math.isfinite(value):
+                return VGroup()
+            y = float(plane.clip_y(value))
             return VGroup(_vline(plane, th, param, width=2, dashed=True, y_top=y),
                           Dot(plane.c2p(th, y), radius=0.09, color=param))
 
         self.rider = always_redraw(rider)
         self.label = _value_label(plane, self.theta.get_value, param)
-        self.readout = _Readout(label, lambda: self.loglik(self.theta.get_value()), model, decimals)
+        self.readout = _Readout(label, lambda: self.loglik(self.theta.get_value()), model, decimals,
+                                infinite=True)
         _strip([self.readout], plane)
         self.add(plane, self.curve, self.rider, self.label, self.readout)
 
@@ -911,7 +1053,8 @@ class LikelihoodCurve(VGroup):
             )))
             self.dots = VGroup(*(Dot(left.c2p(x, 0), radius=0.07, color=data) for x in xs))
             self.add(left, self.factors, self.density, self.dots)
+        self.move_to(ORIGIN)
 
     def to_max(self) -> Animation:
-        """Slide ``theta`` to the maximiser of the likelihood on the grid."""
+        """Slide ``theta`` to the maximiser of the likelihood on the grid (finite values only)."""
         return _go(self.theta, self.theta_hat)
