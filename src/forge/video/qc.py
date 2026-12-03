@@ -1,17 +1,26 @@
 """Transcript check of a synthesised clip: what was heard against what was meant.
 
-The narration is written in words, but the transcriber writes much of what it hears
-as digits and symbols: "30 %", "0,45", "1er", "-3". For French and English these are
-spelt out before comparing, the same way on both sides: numbers go from digits to
-words, never the other way, since a number in words can be read back in several ways.
-A decimal part is read as one number after its leading zeros in French
-("1,08": un virgule zéro huit; "0,45": zéro virgule quarante-cinq) and digit by digit
-in English ("0.45": zero point four five); ``check_clip`` accepts either reading in
-either language. "²" and "³" read as carré/cube (squared/cubed) or as a power
-("10³": dix puissance trois), again either way; "±" as plus ou moins; Greek letters
-by their names. "Une" and "un" count as the same word. Other languages compare digits
-as digits: write such a number in digits in the narration and give its spoken form in
-``pronunciation``.
+The narration is written the way it is spoken ("trente pour cent", "n moins un", "sigma
+au carré"); the transcriber writes much of it as digits and symbols ("30 %", "n-1",
+"σ²"). In French and English both texts go through the same ``tokens``, which reads a
+text into words, numbers (exact values) and minus signs, in three steps:
+
+1. symbols, on the raw text. "²" and "carré" are both "puissance 2" ("power 2"), "%"
+   is "pour cent", "≤" is "inférieur ou égal à", "=" and "égal à" are "égal", "/" is
+   "sur", Greek letters are their names, and a dash is a range ("12-15": 12 à 15), a
+   separator ("Covid-19", "écart-type") or a minus ("-1,96", "n-1", "x - μ") by what
+   stands on either side of it;
+2. numbers, in words or digits, become their value: "deux cent quatre-vingt-onze" and
+   "291", "zéro virgule quarante-cinq" or "zéro virgule quatre cinq" and "0,45",
+   "dix-neuvième" and "XIXe", "trois quarts" and "3/4" (three tokens: 3 sur 4). "Un",
+   "une", "one" and "1" are always the number 1, "moins", "minus" and "negative" always
+   a minus;
+3. everything else is a word: lowercase, without accents or punctuation.
+
+A clip passes when the numbers and minus signs of both texts are the same, in order, and
+the word error rate over all tokens is within bounds (see ``check_clip``). Other
+languages compare digits as digits: write such a number in digits in the narration and
+give its spoken form in ``pronunciation``.
 """
 
 from __future__ import annotations
@@ -20,77 +29,43 @@ import functools
 import re
 import unicodedata
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
-
-_LIGATURES = str.maketrans({"œ": "oe", "æ": "ae", "ß": "ss"})
-# Apostrophes and hyphens join words that are said apart: "l'écart", "dix-sept".
-_JOINERS = re.compile(r"['’ʼ‘`´\-‐‑‒–—]")
-_NOT_WORD = re.compile(r"[^\w\s]|_")
-_PUNCTUATION = re.compile(r"((?:[^\w\s]|_)+)")
-# Wraps the words spelt from digits, so that "1" can be told from the article "un".
-_DIGITS = "\x01"
-
-
-def normalise(
-    text: str, lang: str, *, digit_by_digit: bool | None = None, power: bool = False
-) -> list[str]:
-    """The words of ``text``: lowercase, no accents or punctuation, numbers in words.
-
-    ``digit_by_digit`` chooses how a decimal part is read; None takes the language's
-    usual reading (French: as one number, English: digit by digit). ``power`` reads
-    "²" and "³" as a power ("puissance deux") rather than as carré/cube.
-    """
-    return [token.word for token in _tokens(text, lang, digit_by_digit, power)]
+from typing import Literal
 
 
 @dataclass(frozen=True)
-class _Token:
-    word: str
-    group: int | None  # the digit group it was spelt from; None if written as a word
-    clause: int  # counts the punctuation marks before it: no number spans one
+class Token:
+    """A word, a number (``value``, exact) or a minus sign. ``unit`` only changes how a
+    number shows in a message: the 100 of "pour cent" shows as "%"."""
+
+    kind: Literal["word", "num", "minus"]
+    word: str = ""
+    value: Decimal | None = None
+    unit: str = field(default="", compare=False)
 
 
-def _tokens(
-    text: str, lang: str, digit_by_digit: bool | None = None, power: bool = False
-) -> list[_Token]:
-    """The words of ``text`` as ``normalise`` gives them, with where they come from."""
-    text = text.replace(_DIGITS, " ")
-    if lang in _SPELLERS:  # before NFKC, which makes "²" a plain 2
-        text = _SUPERSCRIPTS.sub(lambda m: _superscript(m.group(), lang, power), text)
-        text = text.replace("±", f" {_WORDS[lang]['±']} ")
-    text = unicodedata.normalize("NFKC", text).lower().translate(_LIGATURES)
-    if lang in _SPELLERS:
-        greek = _GREEK | _GREEK_NAMES.get(lang, {})
-        text = re.sub(r"[α-ω]", lambda m: f" {greek.get(m.group(), m.group())} ", text)
-        usual = lang == "en"
-        text = _spell_numbers(text, lang, usual if digit_by_digit is None else digit_by_digit)
-    tokens: list[_Token] = []
-    clause = 0
-    # Spelt numbers sit between two marks: odd parts come from digits.
-    for i, part in enumerate(text.split(_DIGITS)):
-        part = unicodedata.normalize("NFKD", part)
-        part = "".join(c for c in part if not unicodedata.combining(c))
-        for piece in _PUNCTUATION.split(_JOINERS.sub(" ", part)):
-            if _PUNCTUATION.fullmatch(piece):
-                clause += 1
-                continue
-            tokens += [_Token(word, i if i % 2 else None, clause) for word in piece.split()]
-    if lang == "fr":
-        # "une" is "un" ("1 fois": une fois); "au carré" is "carré" ("x²").
-        tokens = [
-            _Token("un", t.group, t.clause) if t.word == "une" else t
-            for k, t in enumerate(tokens)
-            if not (
-                t.word == "au" and k + 1 < len(tokens)
-                and tokens[k + 1].word in ("carre", "cube") and tokens[k + 1].clause == t.clause
-            )
-        ]
-    return tokens
+MINUS = Token("minus")
 
 
-def wer(expected: Sequence[str], heard: Sequence[str]) -> float:
-    """Word error rate: word edits from ``expected`` to ``heard``, per expected word."""
+def _word(word: str) -> Token:
+    return Token("word", word)
+
+
+def _num(value: int | str | Decimal, unit: str = "") -> Token:
+    return Token("num", value=Decimal(value), unit=unit)
+
+
+def tokens(text: str, lang: str) -> list[Token]:
+    """The words, numbers and minus signs of ``text`` (see the module's docstring)."""
+    if lang not in _LANGUAGES:
+        return _digits_and_words(text)
+    items = _symbols(_lex(text, lang), lang)
+    return _Reader(_canonical(items, lang), lang).read()
+
+
+def wer(expected: Sequence, heard: Sequence) -> float:
+    """Word error rate: token edits from ``expected`` to ``heard``, per expected token."""
     if not expected:
         return 0.0 if not heard else 1.0
     previous = list(range(len(heard) + 1))
@@ -108,19 +83,7 @@ def speaking_rate(text: str, seconds: float, lang: str) -> float:
     """Letters said per second (0 for an empty clip)."""
     if seconds <= 0:
         return 0.0
-    return sum(len(w) for w in normalise(text, lang)) / seconds
-
-
-def _readings(text: str, lang: str) -> list[list[str]]:
-    """``text`` normalised with each reading of decimal parts and of "²"/"³" (one entry
-    per distinct result)."""
-    readings: list[list[str]] = []
-    for digit_by_digit in (False, True):
-        for power in (False, True):
-            words = normalise(text, lang, digit_by_digit=digit_by_digit, power=power)
-            if words not in readings:
-                readings.append(words)
-    return readings
+    return sum(_letters(token, lang) for token in tokens(text, lang)) / seconds
 
 
 def check_clip(
@@ -134,29 +97,23 @@ def check_clip(
 ) -> tuple[float, str | None]:
     """Check a clip; return its WER and why it fails (None when it passes).
 
-    ``expected`` holds the texts the clip may be heard as: the written sentence and
-    the spoken form its pronunciation rules give. The closest one counts, under either
-    reading of decimal parts and of "²"/"³". A clip fails when its numbers differ from
-    those of every expected text (whatever the WER: see ``numbers``), when its WER is
-    above ``max_wer``, when a sentence of at most three words is not heard exactly, or
-    when its speaking ``rate`` is outside 0.5x-1.8x ``median_rate`` (a ``median_rate``
-    of 0, with no clip measured, skips that rule).
+    ``expected`` holds the texts the clip may be heard as: the written sentence and the
+    spoken form its pronunciation rules give; the closest one counts. A clip fails when
+    its numbers and minus signs differ from that text's, in value or in order (whatever
+    the WER), when its WER is above ``max_wer``, when a sentence of at most three tokens
+    is not heard exactly, or when its speaking ``rate`` is outside 0.5x-1.8x
+    ``median_rate`` (a ``median_rate`` of 0, with no clip measured, skips that rule).
     """
-    pairs = [
-        (said, got)
-        for text in expected
-        for said in _readings(text, lang)
-        for got in _readings(heard, lang)
-    ]
-    closest, heard_words = min(pairs, key=lambda pair: wer(*pair))
-    error = wer(closest, heard_words)
-    said = [numbers(text, lang, power=power) for text in expected for power in (False, True)]
-    got = [numbers(heard, lang, power=power) for power in (False, True)]
-    if not any(same_numbers(s, g) for s in said for g in got):
+    got = tokens(heard, lang)
+    said = [tokens(text, lang) for text in expected]
+    closest = min(said, key=lambda s: (_numbers(s) != _numbers(got), wer(s, got)))
+    error = wer(closest, got)
+    if _numbers(closest) != _numbers(got):
         return error, (
-            f"numbers differ: expected {_show(said[0], lang)}, heard {_show(got[0], lang)}"
+            f"numbers differ: expected {_show(_numbers(closest), lang)}, "
+            f"heard {_show(_numbers(got), lang)}"
         )
-    if len(closest) <= 3 and closest != heard_words:
+    if len(closest) <= 3 and closest != got:
         return error, "a sentence of at most 3 words must be heard exactly"
     if error > max_wer:
         return error, f"word error rate {error:.2f} > {max_wer}"
@@ -165,29 +122,200 @@ def check_clip(
     return error, None
 
 
-# --- digits and symbols in words (French and English) ----------------------------
+def _numbers(found: list[Token]) -> list[Token]:
+    return [token for token in found if token.kind != "word"]
 
-_WORDS = {
-    "fr": {
-        "%": "pour cent", "‰": "pour mille", "minus": "moins", "point": "virgule",
-        "±": "plus ou moins", "²": "carré", "³": "cube", "power": "puissance",
+
+def _show(found: list[Token], lang: str) -> str:
+    """Numbers for a message: "-1,96", "30 %", "minus" for a sign before no number."""
+    labels: list[str] = []
+    sign = False
+    for token in found:
+        if token.kind == "minus":
+            if sign:
+                labels.append("minus")
+            sign = True
+            continue
+        label = f"{token.value.normalize():f}"
+        if lang == "fr":
+            label = label.replace(".", ",")
+        if token.unit and labels and not sign:
+            labels[-1] += f" {token.unit}"
+            continue
+        labels.append(("-" if sign else "") + (token.unit or label))
+        sign = False
+    if sign:
+        labels.append("minus")
+    return ", ".join(labels) or "none"
+
+
+# --- the two languages ---------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Language:
+    groups: str  # thousands separators between digit groups ("1 000", "1,000")
+    decimals: str  # decimal marks
+    ordinal: str  # regex: the suffix that makes digits an ordinal ("1er", "21st")
+    symbols: dict[str, str]  # how a symbol reads
+    range: str  # the word between the two numbers of "12-15"
+    bar: str  # how the bar of "x̄" reads
+    same: dict[str, str]  # spellings of one word: "égale" is "égal"
+    phrases: dict[tuple[str, ...], tuple[str | Token, ...]]  # longest first at each place
+    point: str  # the decimal word
+    minus: str
+    units: dict[str, int]
+    tens: dict[str, int]
+    hundred: frozenset[str]
+    thousand: frozenset[str]
+    scales: dict[str, int]  # million and above
+    ordinals: dict[str, str]  # irregular ordinals: their cardinal word
+    denominators: dict[str, int]  # fraction words that are not ordinals
+    least_denominator: int  # the smallest ordinal that is a fraction after a cardinal
+
+    @functools.cached_property
+    def vocabulary(self) -> frozenset[str]:
+        """Every cardinal number word."""
+        return frozenset(
+            self.units.keys() | self.tens.keys() | self.hundred | self.thousand | self.scales.keys()
+        )
+
+    @functools.cached_property
+    def digits(self) -> str:
+        """Regex: a number in digits, its whole part in group 1, its decimals in group 2.
+        Groups of three digits after a separator are thousands ("1.000" in French);
+        otherwise a mark before digits is a decimal one ("1.5", "0,975")."""
+        groups, decimals = re.escape(self.groups), re.escape(self.decimals)
+        return (
+            rf"([1-9][0-9]{{0,2}}(?:[{groups}][0-9]{{3}})+(?![0-9])|[0-9]+)"
+            rf"(?:[{decimals}]([0-9]+))?"
+        )
+
+
+def _power(word: str, n: int) -> tuple[str | Token, ...]:
+    return (word, _num(n))
+
+
+_FRENCH = _Language(
+    groups=" .",
+    decimals=",.",
+    ordinal=r"(?:ere|re|er|eme|e|nde|nd)s?",
+    symbols={
+        "%": "pour cent", "‰": "pour mille", "±": "plus ou moins", "+": "plus",
+        "=": "egal", "×": "fois", "·": "fois", "÷": "divise par", "/": "sur",
+        "≤": "inferieur ou egal a", "≥": "superieur ou egal a", "<": "inferieur a",
+        ">": "superieur a", "≠": "different de", "√": "racine de", "^": "puissance",
     },
-    "en": {
-        "%": "percent", "‰": "per mille", "minus": "minus", "point": "point",
-        "±": "plus or minus", "²": "squared", "³": "cubed", "power": "to the power",
+    range="a",
+    bar="barre",
+    same={
+        "inferieure": "inferieur", "inferieurs": "inferieur", "inferieures": "inferieur",
+        "superieure": "superieur", "superieurs": "superieur", "superieures": "superieur",
+        "egale": "egal", "egales": "egal", "egaux": "egal", "vaut": "egal", "chi": "khi",
     },
-}
-_SUPERSCRIPTS = re.compile(r"[⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+")
-_FROM_SUPERSCRIPT = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", "0123456789-+")
+    phrases={
+        ("inferieur", "ou", "egal", "a"): ("inferieur", "ou", "egal", "a"),
+        ("superieur", "ou", "egal", "a"): ("superieur", "ou", "egal", "a"),
+        ("plus", "petit", "ou", "egal", "a"): ("inferieur", "ou", "egal", "a"),
+        ("plus", "grand", "ou", "egal", "a"): ("superieur", "ou", "egal", "a"),
+        ("plus", "petit", "que"): ("inferieur", "a"),
+        ("plus", "grand", "que"): ("superieur", "a"),
+        ("est", "egal", "a"): ("egal",),
+        ("egal", "a"): ("egal",),
+        ("au", "carre"): _power("puissance", 2),
+        ("carre",): _power("puissance", 2),
+        ("au", "cube"): _power("puissance", 3),
+        ("cube",): _power("puissance", 3),
+        ("a", "la", "puissance"): ("puissance",),
+        ("pour", "cent"): ("pour", _num(100, "%")),
+        ("pourcent",): ("pour", _num(100, "%")),
+        ("pour", "mille"): ("pour", _num(1000, "‰")),
+        ("moins",): (MINUS,),
+    },
+    point="virgule",
+    minus="moins",
+    units={
+        word: n for n, word in enumerate(
+            "zero un deux trois quatre cinq six sept huit neuf dix onze douze treize "
+            "quatorze quinze seize".split()
+        )
+    } | {"une": 1},
+    tens={
+        "vingt": 20, "vingts": 20, "trente": 30, "quarante": 40, "cinquante": 50,
+        "soixante": 60, "septante": 70, "huitante": 80, "octante": 80, "nonante": 90,
+    },
+    hundred=frozenset({"cent", "cents"}),
+    thousand=frozenset({"mille"}),
+    scales={"million": 10**6, "millions": 10**6, "milliard": 10**9, "milliards": 10**9},
+    ordinals={
+        "premier": "un", "premiere": "un", "premiers": "un", "premieres": "un",
+        "second": "deux", "seconde": "deux",
+    },
+    denominators={
+        "demi": 2, "demie": 2, "demis": 2, "demies": 2, "tiers": 3, "quart": 4, "quarts": 4,
+    },
+    least_denominator=5,
+)
 
+_ENGLISH = _Language(
+    groups=", ",
+    decimals=".",
+    ordinal=r"(?:st|nd|rd|th)s?",
+    symbols={
+        "%": "percent", "‰": "per mille", "±": "plus or minus", "+": "plus",
+        "=": "equals", "×": "times", "·": "times", "÷": "divided by", "/": "over",
+        "≤": "less than or equal to", "≥": "greater than or equal to", "<": "less than",
+        ">": "greater than", "≠": "not equal to", "√": "square root of", "^": "power",
+    },
+    range="to",
+    bar="bar",
+    same={},
+    phrases={
+        ("less", "than", "or", "equal", "to"): ("less", "than", "or", "equal", "to"),
+        ("greater", "than", "or", "equal", "to"): ("greater", "than", "or", "equal", "to"),
+        ("smaller", "than", "or", "equal", "to"): ("less", "than", "or", "equal", "to"),
+        ("larger", "than", "or", "equal", "to"): ("greater", "than", "or", "equal", "to"),
+        ("smaller", "than"): ("less", "than"),
+        ("larger", "than"): ("greater", "than"),
+        ("is", "equal", "to"): ("equals",),
+        ("equal", "to"): ("equals",),
+        ("squared",): _power("power", 2),
+        ("cubed",): _power("power", 3),
+        ("raised", "to", "the", "power", "of"): ("power",),
+        ("raised", "to", "the", "power"): ("power",),
+        ("to", "the", "power", "of"): ("power",),
+        ("to", "the", "power"): ("power",),
+        ("percent",): ("per", _num(100, "%")),
+        ("per", "cent"): ("per", _num(100, "%")),
+        ("per", "mille"): ("per", _num(1000, "‰")),
+        ("minus",): (MINUS,),
+        ("negative",): (MINUS,),
+    },
+    point="point",
+    minus="minus",
+    units={
+        word: n for n, word in enumerate(
+            "zero one two three four five six seven eight nine ten eleven twelve thirteen "
+            "fourteen fifteen sixteen seventeen eighteen nineteen".split()
+        )
+    },
+    tens={
+        word: 10 * n for n, word in enumerate(
+            "twenty thirty forty fifty sixty seventy eighty ninety".split(), 2
+        )
+    },
+    hundred=frozenset({"hundred"}),
+    thousand=frozenset({"thousand"}),
+    scales={"million": 10**6, "billion": 10**9},
+    ordinals={
+        "first": "one", "second": "two", "third": "three", "fifth": "five",
+        "eighth": "eight", "ninth": "nine", "twelfth": "twelve",
+    },
+    denominators={"half": 2, "halves": 2, "quarter": 4, "quarters": 4},
+    least_denominator=3,
+)
 
-def _superscript(exponent: str, lang: str, power: bool) -> str:
-    """An exponent in words: ``²`` is carré (``³`` cube), or with ``power``
-    "puissance 2"; any other is a power: ``10⁻³`` is "10 puissance -3"."""
-    if exponent in ("²", "³") and not power:
-        return f" {_WORDS[lang][exponent]} "
-    return f" {_WORDS[lang]['power']} {exponent.translate(_FROM_SUPERSCRIPT)} "
-
+_LANGUAGES = {"fr": _FRENCH, "en": _ENGLISH}
 
 _GREEK = {
     "α": "alpha", "β": "beta", "γ": "gamma", "δ": "delta", "ε": "epsilon", "ζ": "zeta",
@@ -196,308 +324,502 @@ _GREEK = {
     "σ": "sigma", "τ": "tau", "υ": "upsilon", "φ": "phi", "χ": "chi", "ψ": "psi",
     "ω": "omega",
 }
-_GREEK_NAMES = {"fr": {"χ": "khi"}}
-# Thousands separators between digit groups ("1 000"; NFKC made no-break spaces
-# plain) and decimal separators.
-_GROUPS = {"fr": " .", "en": " ,"}
-_DECIMALS = {"fr": ",.", "en": "."}
-_ORDINAL_SUFFIX = {"fr": r"(?:ère|ere|ème|eme|er|re|e)s?", "en": r"(?:st|nd|rd|th)"}
-_LIMIT = 999_999_999
+_GREEK_NAMES = frozenset(_GREEK.values()) | {"khi"}
 
 
-def _spell_numbers(text: str, lang: str, digit_by_digit: bool) -> str:
-    words = _WORDS[lang]
-    groups, decimals = re.escape(_GROUPS[lang]), re.escape(_DECIMALS[lang])
+# --- 1. symbols ------------------------------------------------------------------------
 
-    def spelt(word: str) -> str:
-        return f" {_DIGITS}{word}{_DIGITS} "
-
-    text = re.sub(
-        rf"(?<![\w.,])[1-9]\d{{0,2}}(?:[{groups}]\d{{3}})+(?!\d)",
-        lambda m: re.sub(r"\D", "", m.group()), text,
-    )
-    for symbol in ("%", "‰"):
-        text = text.replace(symbol, f" {words[symbol]} ")
-    # A dash before a digit is a minus, whatever is on its left: "-3", "n-1", "n - 1",
-    # "3 - 2". A hyphen between words ("écart-type", "quatre-vingt-dix") is not.
-    text = re.sub(r"[-−‐‑–]\s*(?=\d)", f" {words['minus']} ", text)
-
-    def ordinal(m: re.Match) -> str:
-        n, suffix = int(m.group(1)), m.group(2)
-        if n > _LIMIT:
-            return m.group()
-        if lang == "en":
-            return spelt(ordinal_words(n, lang))
-        base = suffix.rstrip("s")
-        word = ordinal_words(n, lang, feminine=base in ("ère", "ere", "re"))
-        return spelt(word + ("s" if suffix != base else ""))
-
-    text = re.sub(rf"(?<![\w.,])(\d+)({_ORDINAL_SUFFIX[lang]})(?!\w)", ordinal, text)
-    # A letter next to a digit is said apart from it: "x1" is "x un".
-    text = re.sub(r"(?<=[^\W\d_])(?=\d)|(?<=\d)(?=[^\W\d_])", " ", text)
-
-    def decimal(m: re.Match) -> str:
-        whole, part = m.group(1), m.group(2)
-        if int(whole) > _LIMIT or len(part) > 6:
-            return m.group()
-        if digit_by_digit:
-            spoken = [number_words(int(d), lang) for d in part]
-        else:
-            rest = part.lstrip("0")
-            spoken = [number_words(0, lang)] * (len(part) - len(rest))
-            spoken += [number_words(int(rest), lang)] if rest else []
-        return spelt(f"{number_words(int(whole), lang)} {words['point']} {' '.join(spoken)}")
-
-    def integer(m: re.Match) -> str:
-        n = int(m.group())
-        return spelt(number_words(n, lang)) if n <= _LIMIT else m.group()
-
-    text = re.sub(rf"(?<![\w.,])(\d+)[{decimals}](\d+)(?!\w)", decimal, text)
-    return re.sub(r"(?<!\w)\d+(?!\w)", integer, text)
+_SPACES = str.maketrans(dict.fromkeys(
+    "\u00a0\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000", " "
+))
+_SUBSCRIPTS = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
+_FROM_SUPERSCRIPT = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
+_LIGATURES = str.maketrans({"œ": "oe", "Œ": "OE", "æ": "ae", "Æ": "AE", "ß": "ss", "µ": "μ"})
+_BARS = re.compile("[\u0304\u0305]")  # the combining bar of x̄
+_DASHES = "-−–‐‑‒"
 
 
-# --- the numbers of a text ------------------------------------------------------
-#
-# A wrong number fails the check whatever the WER, so both texts are read back into
-# numbers: after normalisation, the words of each number (a run such as "deux cent
-# quatre vingt onze", "zero virgule quarante cinq", "trente pour cent", "deux millions
-# cinq cent mille", "vingt et unieme") give one value, and the two sequences must
-# match in order. A sign is its own element, never part of the value: "moins"/"minus"
-# before a number (which is also what a dash before a digit became) gives MINUS, so
-# "n moins un", "n-1" and "-1" are all [MINUS, 1], and "3 - 2" is [3, MINUS, 2].
-#
-# The article rule: a bare "un"/"une" (English "one"/"a"), not part of a longer
-# number, written as a word, not after a minus, and followed by another word of its
-# clause other than et/ou (and/or), is usually an article ("un échantillon"). It is
-# an *optional* 1: it matches a 1 at that place on the other side, or nothing.
-# Anywhere else ("vaut un.", "un ou deux", "1 échantillon") it is the number 1 and
-# must match. So "un échantillon" heard as "un échantillon" or "1 échantillon"
-# passes, "une racine" heard as "2 racines" fails, and so does "vaut un." heard as
-# "vaut.".
-
-_PHRASES = {
-    "fr": {
-        "point": "virgule", "minus": "moins", "ones": {"un"}, "links": {"et", "ou"},
-        "scales": {"mille": 1000, "million": 10**6, "millions": 10**6},
-        "units": [(("pour", "cent"), "%"), (("pour", "mille"), "‰")],
-    },
-    "en": {
-        "point": "point", "minus": "minus", "ones": {"one", "a"}, "links": {"and", "or"},
-        "scales": {"thousand": 1000, "million": 10**6, "millions": 10**6},
-        "units": [(("percent",), "%"), (("per", "cent"), "%"), (("per", "mille"), "‰")],
-    },
-}
+def _fold(text: str) -> str:
+    """``text`` without accents (a bar over a letter is kept, as U+0304)."""
+    text = unicodedata.normalize("NFD", text.translate(_LIGATURES))
+    return "".join(c for c in text if not unicodedata.combining(c) or _BARS.match(c))
 
 
 @dataclass(frozen=True)
-class Number:
-    value: Decimal
-    kind: str = ""  # "", "%", "‰", "ord" for an ordinal, or "-" for MINUS
-    optional: bool = False  # a bare un/une/one/a: see the article rule above
+class _Lexeme:
+    kind: str  # word, greek, number, ordinal, sup, dash, sym, other
+    text: str
+    spaced: bool  # a space (or an apostrophe) before it
+    value: Decimal | None = None
 
 
-MINUS = Number(Decimal(0), "-")
+@dataclass(frozen=True)
+class _Item:
+    kind: Literal["word", "digits", "ordinal", "token", "break"]
+    word: str = ""
+    value: Decimal | None = None
+    token: Token | None = None  # kind "token": a finished token (a minus, an exponent)
 
 
-@functools.cache
-def _number_table(lang: str) -> tuple[dict[tuple[str, ...], tuple[int, str]], int]:
-    """Normalised words of every number below 1000 and ordinal up to 1000, with their
-    usual variants, mapped to ``(value, kind)``; and the longest key's length."""
-    table: dict[tuple[str, ...], tuple[int, str]] = {}
-
-    def add(words: str, value: int, kind: str = "") -> None:
-        table.setdefault(tuple(normalise(words, lang)), (value, kind))
-
-    for n in range(1000):
-        words = number_words(n, lang)
-        add(words, n)
-        if lang == "fr":
-            add(words.replace("cents", "cent").replace("vingts", "vingt"), n)
-        else:
-            add(words.replace("hundred ", "hundred and "), n)
-            if 100 <= n < 200:
-                add("a" + words.removeprefix("one"), n)
-                add("a" + words.removeprefix("one").replace("hundred ", "hundred and "), n)
-    for n in range(1, 1001):
-        words = ordinal_words(n, lang)
-        add(words, n, "ord")
-        if lang == "fr":
-            add(words + "s", n, "ord")
-            if n == 1:
-                add("première", 1, "ord")
-                add("premières", 1, "ord")
-    if lang == "en":
-        add("a", 1)
-    return table, max(map(len, table))
+_BREAK = _Item("break")
 
 
-def _together(tokens: list[_Token], i: int, j: int) -> bool:
-    """Whether token ``j`` can belong to the number starting at ``i``: same clause,
-    and same digit group (or both written), so "20 et 1" is two numbers."""
-    return j < len(tokens) and (tokens[i].group, tokens[i].clause) == (
-        tokens[j].group, tokens[j].clause
-    )
+def _lexer(language: _Language) -> re.Pattern:
+    return re.compile(rf"""
+        (?P<space>\s+|['’ʼ‘`´])
+        |(?P<ordinal>[0-9]+(?:{language.ordinal})(?![^\W_])(?![{_DASHES}+][0-9]))
+        |(?P<number>{language.digits})
+        |(?P<sup>⁻?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)
+        |(?P<dash>[{_DASHES}])
+        |(?P<greek>[α-ωΑ-Ω])
+        |(?P<word>(?:(?![α-ωΑ-Ω⁰¹²³⁴⁵⁶⁷⁸⁹⁻])[^\W\d_])+)
+        |(?P<sym>[{re.escape(''.join(language.symbols))}])
+        |(?P<other>.)
+    """, re.VERBOSE)
 
 
-def _same_clause(tokens: list[_Token], i: int, j: int) -> bool:
-    return j < len(tokens) and tokens[i].clause == tokens[j].clause
+_LEXERS = {lang: _lexer(language) for lang, language in _LANGUAGES.items()}
 
 
-def _scale(tokens: list[_Token], i: int, j: int, lang: str) -> int | None:
-    """The scale (mille, million...) at ``j`` that multiplies the number at ``i``: in
-    its clause, from its digits or written ("1 million")."""
-    if not _same_clause(tokens, i, j) or tokens[j].group not in (tokens[i].group, None):
-        return None
-    return _PHRASES[lang]["scales"].get(tokens[j].word)
-
-
-def _match(tokens: list[_Token], i: int, lang: str) -> tuple[int, str, int] | None:
-    """The number word run starting at ``i`` below 1000 (or an ordinal):
-    ``(value, kind, end)``, longest first."""
-    table, longest = _number_table(lang)
-    end = i
-    while end < i + longest and _together(tokens, i, end):
-        end += 1
-    for end in range(end, i, -1):
-        found = table.get(tuple(token.word for token in tokens[i:end]))
-        if found:
-            return found[0], found[1], end
-    if tokens[i].word.isdigit():  # left as digits: beyond the speller's range
-        return int(tokens[i].word), "", i + 1
-    return None
-
-
-def _cardinal(
-    tokens: list[_Token], i: int, lang: str, below: int = 10**9
-) -> tuple[int, str, int] | None:
-    """The number (or ordinal) whose words start at ``i``, with scales under ``below``:
-    "deux millions cinq cent mille" is 2 500 000, "mille" alone 1000."""
-    found = _match(tokens, i, lang)
-    if found and found[1] == "ord":
-        return found
-    total, k, last = 0, i, below
-    while True:
-        value, end = (found[0], found[2]) if found and found[1] == "" else (None, k)
-        scale = _scale(tokens, i, end, lang)
-        if scale and scale < last and (value is not None or tokens[end].word == "mille"):
-            total += (1 if value is None else value) * scale
-            last, k = scale, end + 1
-            found = _match(tokens, k, lang) if _together(tokens, end, k) else None
+def _lex(text: str, lang: str) -> list[_Lexeme]:
+    """``text`` cut into lexemes, case kept, accents folded, ``⁺`` and spaces dropped."""
+    text = _fold(text.translate(_SPACES).translate(_SUBSCRIPTS)).replace("⁺", "")
+    text = _BARS.sub(f" {_LANGUAGES[lang].bar} ", text)
+    found: list[_Lexeme] = []
+    spaced = True
+    for m in _LEXERS[lang].finditer(text):
+        kind, raw = m.lastgroup, m.group()
+        if kind == "space":
+            spaced = True
             continue
-        if value is None:
-            return (total, "", k) if k > i else None
-        return total + value, "", end
-
-
-def numbers(text: str, lang: str, *, power: bool = False) -> list[Number]:
-    """The numbers said in ``text``, in order (digits only, for other languages);
-    ``power`` as in ``normalise``."""
-    tokens = _tokens(text, lang, power=power)
-    words = [token.word for token in tokens]
-    if lang not in _PHRASES:
-        return [Number(Decimal(word)) for word in words if word.isdigit()]
-    phrases = _PHRASES[lang]
-    found: list[Number] = []
-    i = 0
-    while i < len(words):
-        if words[i] == phrases["minus"] and _same_clause(tokens, i, i + 1) and (
-            _cardinal(tokens, i + 1, lang)
-        ):
-            found.append(MINUS)
-            i += 1
-            continue
-        start = i
-        parsed = _cardinal(tokens, start, lang)
-        if parsed is None:
-            i += 1
-            continue
-        whole, kind, end = parsed
-        value = Decimal(whole)
-        if kind == "" and _together(tokens, start, end) and words[end] == phrases["point"]:
-            digits, k = "", end + 1
-            while (
-                _together(tokens, start, k)
-                and (part := _cardinal(tokens, k, lang, below=10**6)) and part[1] == ""
-            ):
-                digits, k = digits + str(part[0]), part[2]
-            if digits:
-                value, end = Decimal(f"{whole}.{digits}"), k
-                scale = _scale(tokens, start, end, lang)
-                if scale:  # "2,5 millions"
-                    value, end = value * scale, end + 1
-        if kind == "":
-            for phrase, unit in phrases["units"]:
-                after = tokens[end:end + len(phrase)]
-                if tuple(t.word for t in after) == phrase and all(
-                    t.clause == tokens[start].clause for t in after
-                ):
-                    kind, end = unit, end + len(phrase)
-                    break
-        article = (
-            end == start + 1 and kind == "" and value == 1 and words[start] in phrases["ones"]
-            and tokens[start].group is None and not (found and found[-1] is MINUS)
-            and _same_clause(tokens, start, end) and words[end] not in phrases["links"]
-        )
-        found.append(Number(value, kind, optional=article))
-        i = end
+        value = None
+        if kind == "number":
+            value = _digits_value(raw, lang)
+        elif kind == "ordinal":
+            value = Decimal(re.match(r"[0-9]+", raw).group())
+        found.append(_Lexeme(kind, raw, spaced, value))
+        spaced = False
     return found
 
 
-def same_numbers(a: list[Number], b: list[Number]) -> bool:
-    """Whether ``a`` and ``b`` say the same numbers in the same order; an optional 1
-    matches a 1 on the other side, or nothing."""
+def _digits_value(raw: str, lang: str) -> Decimal:
+    """The value of digits as written: "1 000,5" (French) or "1,000.5" (English)."""
+    whole, part = re.fullmatch(_LANGUAGES[lang].digits, raw).groups()
+    whole = re.sub("[^0-9]", "", whole)
+    return Decimal(f"{whole}.{part}" if part else whole)
 
-    @functools.cache
-    def match(i: int, j: int) -> bool:
-        if i == len(a) and j == len(b):
-            return True
-        if i < len(a) and a[i].optional and match(i + 1, j):
-            return True
-        if j < len(b) and b[j].optional and match(i, j + 1):
-            return True
-        return (
-            i < len(a) and j < len(b) and (a[i].value, a[i].kind) == (b[j].value, b[j].kind)
-            and match(i + 1, j + 1)
+
+def _symbols(lexemes: list[_Lexeme], lang: str) -> list[_Item]:
+    """The lexemes as items: symbols read in words, dashes resolved, Roman ordinals."""
+    language = _LANGUAGES[lang]
+    items: list[_Item] = []
+    for k, lexeme in enumerate(lexemes):
+        kind, text = lexeme.kind, lexeme.text
+        if kind == "word":
+            roman = _roman(lexemes, k) if lang == "fr" else None
+            items.append(
+                _Item("ordinal", value=Decimal(roman)) if roman else _Item("word", text.lower())
+            )
+        elif kind == "greek":
+            name = _GREEK.get(text.lower(), text.lower())
+            items.append(_Item("word", "khi" if name == "chi" and lang == "fr" else name))
+        elif kind in ("number", "ordinal"):
+            items.append(_Item("digits" if kind == "number" else "ordinal", value=lexeme.value))
+        elif kind == "sup":
+            items.append(_Item("word", language.symbols["^"]))
+            if text.startswith("⁻"):
+                items.append(_Item("token", token=MINUS))
+            items.append(_Item("token", token=_num(text.lstrip("⁻").translate(_FROM_SUPERSCRIPT))))
+        elif kind == "dash":
+            items += _dash(lexemes, k, language)
+        elif kind == "sym" and text == "·" and not _between_operands(lexemes, k):
+            items.append(_BREAK)
+        elif kind == "sym":
+            items += [_Item("word", w) for w in language.symbols[text].split()]
+        else:
+            items.append(_BREAK)
+    return items
+
+
+def _operand(lexemes: list[_Lexeme], k: int, side: Literal["left", "right"]) -> bool:
+    """Whether lexeme ``k`` can stand on that side of an operator in a formula: a
+    number, a single letter, a Greek letter or name, a closing (left) or opening (right)
+    bracket, or on the right a function applied ("exp(")."""
+    if not 0 <= k < len(lexemes):
+        return False
+    lexeme = lexemes[k]
+    if lexeme.kind in ("number", "greek") or (side == "left" and lexeme.kind in ("sup", "ordinal")):
+        return True
+    if lexeme.kind == "word":
+        applied = side == "right" and k + 1 < len(lexemes) and lexemes[k + 1].text == "(" and (
+            not lexemes[k + 1].spaced
         )
-
-    return match(0, 0)
-
-
-def _show(found: list[Number], lang: str) -> str:
-    if not found:
-        return "none"
-    labels, sign = [], ""
-    for number in found:
-        if number.kind == "-":
-            sign = "-"
-            continue
-        label = sign + f"{number.value.normalize():f}"
-        sign = ""
-        if lang == "fr":
-            label = label.replace(".", ",")
-        if number.kind in ("%", "‰"):
-            label += f" {number.kind}"
-        elif number.kind == "ord":
-            label += _ordinal_suffix(int(number.value), lang)
-        labels.append(label)
-    return ", ".join(labels)
+        return len(lexeme.text) == 1 or lexeme.text.lower() in _GREEK_NAMES or applied
+    return lexeme.kind == "other" and lexeme.text in (")]" if side == "left" else "([")
 
 
-def _ordinal_suffix(n: int, lang: str) -> str:
-    if lang == "fr":
-        return "er" if n == 1 else "e"
-    if n % 100 in (11, 12, 13):
-        return "th"
-    return {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+def _between_operands(lexemes: list[_Lexeme], k: int) -> bool:
+    return _operand(lexemes, k - 1, "left") and _operand(lexemes, k + 1, "right")
 
 
-# --- numbers in words, 0 to 999 999 999 ---------------------------------------------
+def _dash(lexemes: list[_Lexeme], k: int, language: _Language) -> list[_Item]:
+    """A dash read by its neighbours: a range, a separator or a minus."""
+    dash = lexemes[k]
+    left = lexemes[k - 1] if k else None
+    right = lexemes[k + 1] if k + 1 < len(lexemes) else None
+    glued_left = left is not None and not dash.spaced
+    glued_right = right is not None and not right.spaced
+    if glued_left and glued_right and left.kind == right.kind == "number":  # 12-15
+        return [_Item("word", language.range)]
+    if glued_left and glued_right and left.kind == "word" and len(left.text) >= 2 and (
+        right.kind == "number"
+    ):  # Covid-19
+        return []
+    after = [lexeme.text.lower() for lexeme in lexemes[k + 1:k + 4] if lexeme.kind != "dash"]
+    euphonic = after[:1] == ["t"] and after[1:2] in (["il"], ["ils"], ["elle"], ["elles"], ["on"])
+    if glued_right and not euphonic and (  # euphonic: the t of a-t-il, a-t'il, va-t-on
+        right.kind in ("number", "greek")
+        or (right.kind == "word" and (len(right.text) == 1 or right.text.lower() in _GREEK_NAMES))
+    ) and (
+        left is None or dash.spaced or left.kind == "sym" or _operand(lexemes, k - 1, "left")
+        or (left.kind == "other" and left.text in "([{")
+    ):  # -1,96  n-1  e^-2  (-λx)  x-μ
+        return [_Item("token", token=MINUS)]
+    if dash.spaced and right is not None and right.spaced and _operand(lexemes, k - 1, "left") and (
+        _operand(lexemes, k + 1, "right")
+    ):  # n - 1  x - μ  1 - exp(
+        return [_Item("token", token=MINUS)]
+    return [] if glued_left and glued_right else [_BREAK]
+
+
+_ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100, "D": 500, "M": 1000}
+
+
+def _roman(lexemes: list[_Lexeme], k: int) -> int | None:
+    """The value of a Roman ordinal: two numerals or more with an ordinal suffix ("XIXe",
+    "IIe"), or a century before "siècle" ("Ve siècle", "XIX siècle"; not "Le siècle")."""
+    m = re.fullmatch(r"([IVXLCDM]+)((?:ere|er|re|eme|e)s?)?", lexemes[k].text)
+    if not m:
+        return None
+    digits = [_ROMAN[c] for c in m.group(1)]
+    value = sum(-d if d < e else d for d, e in zip(digits, digits[1:] + [0]))
+    if _to_roman(value) != m.group(1):
+        return None
+    century = value <= 30 and k + 1 < len(lexemes) and lexemes[k + 1].text.lower() in (
+        "siecle", "siecles",
+    )
+    return value if century or (m.group(2) and len(m.group(1)) >= 2) else None
+
+
+def _to_roman(n: int) -> str:
+    out = ""
+    for value, numeral in (
+        (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"),
+        (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I"),
+    ):
+        count, n = divmod(n, value)
+        out += numeral * count
+    return out
+
+
+def _canonical(items: list[_Item], lang: str) -> list[_Item]:
+    """Words in one spelling, and the language's phrases replaced (longest first at each
+    place, never across punctuation): "au carré" is "puissance 2", "moins" a minus."""
+    language = _LANGUAGES[lang]
+    items = [
+        _Item("word", language.same.get(item.word, item.word)) if item.kind == "word" else item
+        for item in items
+    ]
+    longest = max(map(len, language.phrases))
+    out: list[_Item] = []
+    i = 0
+    while i < len(items):
+        for size in range(longest, 0, -1):
+            words = tuple(item.word for item in items[i:i + size] if item.kind == "word")
+            if len(words) == size and words in language.phrases:
+                out += [
+                    _Item("word", part) if isinstance(part, str) else _Item("token", token=part)
+                    for part in language.phrases[words]
+                ]
+                i += size
+                break
+        else:
+            out.append(items[i])
+            i += 1
+    return out
+
+
+# --- 2. numbers ------------------------------------------------------------------------
+
+
+class _Reader:
+    """Reads the number words and digits of one text's items into numbers.
+
+    A number word stands for its cardinal ("dix-neuvième": dix, neuf), and an ordinal
+    word ("neuvième", "ninth") ends the number it is in, which is then an ordinal.
+    """
+
+    def __init__(self, items: list[_Item], lang: str):
+        self.items = items
+        self.lang = lang
+        self.language = _LANGUAGES[lang]
+        self.bases = [self._base(item.word) if item.kind == "word" else None for item in items]
+
+    # The item at ``i``: its word, the number word it stands for, whether it is an ordinal.
+
+    def word(self, i: int) -> str | None:
+        return self.items[i].word if i < len(self.items) and self.items[i].kind == "word" else None
+
+    def base(self, i: int) -> str | None:
+        return self.bases[i][0] if i < len(self.bases) and self.bases[i] else None
+
+    def ordinal(self, i: int) -> bool:
+        return i < len(self.bases) and self.bases[i] is not None and self.bases[i][1]
+
+    def multiplies(self, count: tuple[int, int] | None, scale: frozenset[str] | set[str]) -> bool:
+        """Whether the scale word after ``count`` multiplies it: "deux cents", "dix-neuf
+        cent", "deux centième" (200th), but not the plural ordinal of "deux centièmes"
+        (a fraction: 2 sur 100)."""
+        if not count or self.ordinal(count[1] - 1) or self.base(count[1]) not in scale:
+            return False
+        return not (self.ordinal(count[1]) and self.word(count[1]).endswith("s"))
+
+    def _base(self, word: str) -> tuple[str, bool] | None:
+        """The number word ``word`` is ("dix-neuvième": "neuf", True), if any."""
+        lang = self.language
+        numbers = lang.vocabulary
+        if word in numbers:
+            return word, False
+        if word in lang.ordinals:
+            return lang.ordinals[word], True
+        if self.lang == "fr":
+            if word.endswith(("ieme", "iemes")):
+                stem = word[:word.rindex("ieme")]
+                for base in (stem, stem + "e", {"cinqu": "cinq", "neuv": "neuf"}.get(stem)):
+                    if base in numbers:
+                        return base, True
+            return None
+        singular = word[:-1] if word.endswith("s") and word != "seconds" else word
+        for w in (word, singular):
+            if w in lang.ordinals:
+                return lang.ordinals[w], True
+            if w.endswith("ieth") and w[:-4] + "y" in lang.tens:
+                return w[:-4] + "y", True
+            if w.endswith("th") and w[:-2] in numbers:
+                return w[:-2], True
+        return None
+
+    # Cardinals in words: (value, end), the parse ending after its last item.
+
+    def below_20(self, i: int) -> tuple[int, int] | None:
+        units = self.language.units
+        if self.base(i) == "dix" and not self.ordinal(i) and self.base(i + 1) in ("sept", "huit", "neuf"):
+            return 10 + units[self.base(i + 1)], i + 2
+        if self.base(i) in units:
+            return units[self.base(i)], i + 1
+        return None
+
+    def below_100(self, i: int) -> tuple[int, int] | None:
+        word, tens = self.base(i), self.language.tens
+        if self.lang == "fr" and word == "quatre" and not self.ordinal(i) and (
+            self.base(i + 1) in ("vingt", "vingts")
+        ):
+            value, j, most = 80, i + 2, 19
+        elif word in tens:
+            value, j, most = tens[word], i + 1, 19 if word == "soixante" else 9
+        else:
+            return self.below_20(i)
+        if self.ordinal(j - 1):
+            return value, j
+        # "vingt et un", "soixante et onze"
+        k = j + 1 if self.word(j) == "et" and self.base(j + 1) in ("un", "une", "onze") else j
+        rest = self.below_20(k)
+        if rest and 0 < rest[0] <= most and (k == j or rest[0] in (1, 11)):
+            return value + rest[0], rest[1]
+        return value, j
+
+    def _plus(
+        self, value: int, j: int, part, scale: frozenset[str]
+    ) -> tuple[int, int]:
+        """``value`` plus the number ``part`` reads at ``j`` (after "and" in English,
+        unless that number is followed by the same ``scale``: "one hundred and two
+        hundred" is two numbers)."""
+        if self.ordinal(j - 1):
+            return value, j
+        k = j + 1 if self.lang == "en" and self.word(j) == "and" else j
+        rest = part(k)
+        if rest and not (k > j and self.base(rest[1]) in scale):
+            return value + rest[0], rest[1]
+        return value, j
+
+    def below_1000(self, i: int) -> tuple[int, int] | None:
+        hundred = self.language.hundred
+        if self.lang == "fr" and self.base(i) in hundred:  # cent
+            value, j = 100, i + 1
+        elif self.lang == "en" and self.word(i) in ("a", "an") and self.base(i + 1) in hundred:
+            value, j = 100, i + 2
+        else:
+            count = self.below_100(i)
+            # "deux cents", "dix-neuf cent" (French years), "one hundred"
+            if not self.multiplies(count, hundred) or not (
+                (2 if self.lang == "fr" else 1) <= count[0] <= 99
+            ):
+                return count
+            value, j = count[0] * 100, count[1] + 1
+        return self._plus(value, j, self.below_100, hundred)
+
+    def below_million(self, i: int) -> tuple[int, int] | None:
+        thousand = self.language.thousand
+        if self.lang == "fr" and self.base(i) in thousand:  # mille
+            value, j = 1000, i + 1
+        elif self.lang == "en" and self.word(i) in ("a", "an") and self.base(i + 1) in thousand:
+            value, j = 1000, i + 2
+        else:
+            count = self.below_1000(i)
+            if not self.multiplies(count, thousand) or count[0] < (2 if self.lang == "fr" else 1):
+                return count
+            value, j = count[0] * 1000, count[1] + 1
+        return self._plus(value, j, self.below_1000, thousand)
+
+    def cardinal(self, i: int) -> tuple[int, int] | None:
+        """The number whose words start at ``i``: "deux millions cinq cent mille"."""
+        total, j = 0, i
+        for scale in sorted(set(self.language.scales.values()), reverse=True):
+            names = {w for w, v in self.language.scales.items() if v == scale}
+            if self.lang == "en" and self.word(j) in ("a", "an") and self.base(j + 1) in names:
+                count = (1, j + 1)
+            else:
+                count = self.below_1000(j)
+            if self.multiplies(count, names):
+                total, j = total + count[0] * scale, count[1] + 1
+                if self.ordinal(j - 1):
+                    return total, j
+        if j > i:
+            return self._plus(total, j, self.below_million, frozenset(self.language.scales))
+        return self.below_million(i)
+
+    # Numbers: cardinals with a decimal part or a scale, fractions, ordinals.
+
+    def scale(self, j: int) -> int | None:
+        """The multiplier a scale word at ``j`` gives a number: "2,5 millions"."""
+        if self.ordinal(j):
+            return None
+        word = self.base(j)
+        if word in self.language.thousand:
+            return 1000
+        return self.language.scales.get(word)
+
+    def number(self, i: int) -> tuple[Decimal, int, bool] | None:
+        """The number starting at ``i``: (value, end, whether it is an ordinal)."""
+        item = self.items[i]
+        if item.kind == "ordinal":
+            return item.value, i + 1, True
+        if item.kind == "digits":
+            value, end, scalable = item.value, i + 1, True
+        else:
+            found = self.cardinal(i)
+            if found is None:
+                return None
+            value, end, scalable = Decimal(found[0]), found[1], False
+            if self.ordinal(end - 1):
+                return value, end, True
+        if value == value.to_integral_value() and self.word(end) == self.language.point:
+            digits, k = "", end + 1
+            while (part := self.decimal_part(k)) is not None:
+                digits, k = digits + part[0], part[1]
+            if digits:
+                value, end, scalable = Decimal(f"{int(value)}.{digits}"), k, True
+        if scalable and value < 1000 and (scale := self.scale(end)):
+            value, end = value * scale, end + 1
+        return value, end, False
+
+    def decimal_part(self, k: int) -> tuple[str, int] | None:
+        """Digits of a decimal part at ``k``: a cardinal said as one number ("quarante-
+        cinq": "45") or a digit ("quatre", "cinq"), or digits."""
+        if k < len(self.items) and self.items[k].kind == "digits":
+            value = self.items[k].value
+            return (str(value), k + 1) if value == value.to_integral_value() else None
+        found = self.below_1000(k)
+        if found and not self.ordinal(found[1] - 1):
+            return str(found[0]), found[1]
+        return None
+
+    def denominator(self, j: int) -> tuple[int, int] | None:
+        """The denominator of a fraction whose numerator ends at ``j``: "tiers",
+        "sixièmes", "5e", "halves"."""
+        if self.word(j) in self.language.denominators:
+            return self.language.denominators[self.word(j)], j + 1
+        found = self.number(j) if j < len(self.items) else None
+        if found and found[2] and found[0] >= self.language.least_denominator:
+            return int(found[0]), found[1]
+        return None
+
+    def read(self) -> list[Token]:
+        out: list[Token] = []
+        over = self.language.symbols["/"]
+        i = 0
+        while i < len(self.items):
+            item = self.items[i]
+            if item.kind == "break":
+                i += 1
+                continue
+            if item.kind == "token":
+                out.append(item.token)
+                i += 1
+                continue
+            found = self.number(i)
+            if found is None and self.lang == "en" and self.word(i) in ("a", "an"):
+                found = (Decimal(1), i + 1, False) if self.denominator(i + 1) else None
+            if found is None:
+                out.append(_word(item.word))
+                i += 1
+                continue
+            value, end, ordinal = found
+            fraction = None if ordinal or value != int(value) else self.denominator(end)
+            if fraction:  # trois quarts, 3/4: 3 sur 4
+                out += [_num(value), _word(over), _num(fraction[0])]
+                end = fraction[1]
+            else:
+                out.append(_num(value))
+            i = end
+        return out
+
+
+# --- other languages, and letters said -------------------------------------------------
+
+
+def _digits_and_words(text: str) -> list[Token]:
+    """Words, and digits as numbers: the reading of a language without number words."""
+    text = _fold(unicodedata.normalize("NFKC", text)).lower()
+    return [
+        _num(part) if part.isdigit() else _word(part)
+        for part in re.findall(r"[0-9]+|[^\W\d_]+", text)
+    ]
+
+
+def _letters(token: Token, lang: str) -> int:
+    """How many letters a token is said with."""
+    if token.kind == "word":
+        return len(token.word)
+    if lang not in _SPELLERS:
+        return len(f"{abs(token.value):f}") if token.kind == "num" else 1
+    if token.kind == "minus":
+        return len(_LANGUAGES[lang].minus)
+    whole, _, part = f"{abs(token.value.normalize()):f}".partition(".")
+    said = number_words(int(whole), lang) if int(whole) <= _LIMIT else whole
+    if part:
+        said += " " + _LANGUAGES[lang].point + " " + " ".join(number_words(int(d), lang) for d in part)
+    return sum(c.isalpha() for c in said)
+
+
+# --- numbers in words, 0 to 999 999 999 (the speaking rate's letters) --------------------
 
 _FR_UNITS = (
     "zéro un deux trois quatre cinq six sept huit neuf dix onze douze treize "
     "quatorze quinze seize"
 ).split()
 _FR_TENS = {2: "vingt", 3: "trente", 4: "quarante", 5: "cinquante", 6: "soixante"}
+_LIMIT = 999_999_999
 
 
 def _fr_below_100(n: int, last: bool) -> str:
@@ -586,28 +908,3 @@ def number_words(n: int, lang: str) -> str:
     if not 0 <= n <= _LIMIT:
         raise ValueError(f"{n} is outside 0..999999999")
     return _SPELLERS[lang](n)
-
-
-_EN_ORDINALS = {
-    "one": "first", "two": "second", "three": "third", "five": "fifth", "eight": "eighth",
-    "nine": "ninth", "twelve": "twelfth",
-}
-
-
-def ordinal_words(n: int, lang: str, *, feminine: bool = False) -> str:
-    """The ordinal of ``n`` (1 to 999 999 999) in words; ``feminine`` only changes
-    French 1."""
-    words = number_words(n, lang)
-    if lang == "en":
-        head, last = re.fullmatch(r"(.*?)([a-z]+)", words).groups()
-        if last in _EN_ORDINALS:
-            return head + _EN_ORDINALS[last]
-        return head + (last[:-1] + "ieth" if last.endswith("y") else last + "th")
-    if n == 1:
-        return "première" if feminine else "premier"
-    words = words.removesuffix("s") if words.endswith(("cents", "vingts", "millions")) else words
-    if words.endswith("cinq"):
-        return words + "uième"
-    if words.endswith("neuf"):
-        return words[:-1] + "vième"
-    return (words[:-1] if words.endswith("e") else words) + "ième"

@@ -3,7 +3,8 @@
     audio/clips/<key>.wav   an accepted sentence clip, 48 kHz mono 16-bit
     audio/raw/<key>.wav     the engine's output; <key>.trim.wav is the finished take
                             under check (kept there when it fails)
-    audio/qc.json           per clip key: the seed used, the WER, the heard text
+    audio/qc.json           per clip key: the seed used, the WER, the heard text, and
+                            ``accepted`` for a transcript listed in ``qc_accept``
     audio/scenes.json       per scene: the clip keys and pauses its audio holds
     audio/<id>.wav          scene audio: its clips, the pauses, the closing pause
     timings.json            sentence times per scene (``forge.video.spec.Timings``)
@@ -26,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from forge.video.engines import run_worker, transcribe
-from forge.video.qc import check_clip, speaking_rate
+from forge.video.qc import check_clip, speaking_rate, tokens
 from forge.video.setup import voice_paths
 from forge.video.spec import (
     SceneTiming, SentenceTiming, Timings, VideoSpec, load_spec, split_sentences,
@@ -99,19 +100,19 @@ def _worker_voice(spec: VideoSpec) -> str | None:
 
 
 _PIPER_VOICE = re.compile(r"([a-z]{2,3})_[A-Z]{2}-")
+_LANGUAGE_TAG = re.compile(r"[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*")
 
 
 def narration_language(spec: VideoSpec) -> str:
     """The language the transcript check listens for: ``lang`` (its primary subtag,
     lowercase: "fr-FR" is "fr"), else the voice's locale."""
-    if spec.lang:
-        primary = re.split(r"[-_]", spec.lang.strip(), maxsplit=1)[0].lower()
-        if not re.fullmatch(r"[a-z]{2,3}", primary):
+    if spec.lang is not None:
+        if not _LANGUAGE_TAG.fullmatch(spec.lang):
             raise SystemExit(
                 f"`lang: {spec.lang}` in video.yaml is not a language code: give one such "
                 "as `lang: fr` or `lang: en-US`"
             )
-        return primary
+        return re.split(r"[-_]", spec.lang, maxsplit=1)[0].lower()
     match = _PIPER_VOICE.match(spec.voice)
     if not match:
         raise SystemExit(
@@ -127,8 +128,9 @@ class _Clips:
 
     ``records`` (``audio/qc.json``) holds, per checked clip key, the seed used, the
     WER and the heard text, plus ``failed`` (the reason) for a clip that failed every
-    try and so is not cached. A cached clip without a passing record has not been
-    checked.
+    try and so is not cached, or ``accepted`` for a clip whose transcript failed the
+    comparison but is listed for its sentence in ``qc_accept``. A cached clip without a
+    passing record has not been checked.
     """
 
     def __init__(self, spec: VideoSpec, voice: str, audio: Path):
@@ -155,6 +157,14 @@ class _Clips:
 
     def take(self, key: str) -> Path:
         return self.raw / f"{key}.trim.wav"
+
+    def listed(self, s: _Sentence, heard: str, lang: str) -> bool:
+        """Whether ``heard`` is listed in ``qc_accept`` for ``s``: same sentence as
+        written, same transcript once read into tokens."""
+        return any(
+            entry.text.strip() == s.text and tokens(entry.heard, lang) == tokens(heard, lang)
+            for entry in self.spec.qc_accept
+        )
 
     def make(self, todo: list[_Sentence], seed: int) -> None:
         """Synthesise ``todo`` with ``seed`` (one worker call) and finish each take."""
@@ -211,13 +221,19 @@ class _Clips:
             heard = transcribe(lang, [self.take(s.key) for s in todo])
             failed = {}
             for s, text in zip(todo, heard):
-                error, reason = check_clip(
-                    [s.text, s.spoken], text, lang, max_wer=self.spec.qc_max_wer,
+                checks = dict(
+                    lang=lang, max_wer=self.spec.qc_max_wer,
                     rate=rate(s, self.take(s.key)), median_rate=median_rate,
                 )
+                error, reason = check_clip([s.text, s.spoken], text, **checks)
+                listed = reason is not None and self.listed(s, text, lang)
+                if listed:  # the comparison no longer counts; the speaking rate does
+                    _, reason = check_clip([text], text, **checks)
                 if reason is None:
                     self.accept(s)
                     self.records[s.key] = {"seed": seed, "wer": round(error, 3), "heard": text}
+                    if listed:
+                        self.records[s.key]["accepted"] = "listed in qc_accept"
                 else:
                     failed[s.key] = (text, reason, error)
             todo = [s for s in todo if s.key in failed]
@@ -260,6 +276,13 @@ def tts(project: Path, qc: bool = True) -> int:
         for number, text in enumerate(split_sentences(scene.narration), 1):
             spoken = spoken_text(text, spec.pronunciation)
             sentences.append(_Sentence(scene.id, number, text, spoken, clip_key(spec, spoken)))
+    written = {s.text for s in sentences}
+    for entry in spec.qc_accept:
+        if entry.text.strip() not in written:
+            print(
+                f"tts: unused qc_accept entry: no sentence reads \"{entry.text}\"",
+                file=sys.stderr,
+            )
     audio = project / "audio"
     clips = _Clips(spec, voice, audio)
     unique = list({s.key: s for s in sentences}.values())
@@ -286,6 +309,7 @@ def tts(project: Path, qc: bool = True) -> int:
                 f"are not cached (last takes in {clips.raw}):",
                 file=sys.stderr,
             )
+            entries = {}
             for s in sentences:
                 if s.key in failed:
                     heard, reason = failed[s.key]
@@ -294,6 +318,20 @@ def tts(project: Path, qc: bool = True) -> int:
                         f"heard \"{heard}\" ({reason})",
                         file=sys.stderr,
                     )
+                    entries[s.text] = heard
+            print(
+                "tts: qc_accept is for a take that says its sentence right but that the "
+                "transcriber wrote another way (digits, symbols), never for a different word "
+                "or number. Listen to the last take; if it is right, add to video.yaml:\n"
+                "qc_accept:",
+                file=sys.stderr,
+            )
+            for text, heard in entries.items():
+                print(
+                    f"  - text: {json.dumps(text, ensure_ascii=False)}\n"
+                    f"    heard: {json.dumps(heard, ensure_ascii=False)}",
+                    file=sys.stderr,
+                )
             return 1
     _build_scenes(project, spec, sentences, clips)
     (project / "durations.json").unlink(missing_ok=True)
