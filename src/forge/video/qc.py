@@ -3,12 +3,13 @@
 The narration is written the way it is spoken ("trente pour cent", "n moins un", "sigma
 au carré"); the transcriber writes much of it as digits and symbols ("30 %", "n-1",
 "σ²"). In French and English both texts go through the same ``tokens``, which reads a
-text into words, numbers (exact values) and minus signs, in three steps:
+text into words, numbers (exact values), minus signs and power signs, in three steps:
 
-1. symbols, on the raw text. "²" and "carré" are both "puissance 2" ("power 2"), "%"
-   is "pour cent", "≤" is "inférieur ou égal à", "=" and "égal à" are "égal", "/" is
-   "sur", Greek letters are their names, and a dash is a range ("12-15": 12 à 15), a
-   separator ("Covid-19", "écart-type") or a minus ("-1,96", "n-1", "x - μ") by what
+1. symbols, on the raw text. "²", "au carré" and "puissance deux" are all a power sign
+   and 2 ("x²": x ^ 2), "%" is "pour cent", "±" and "+/-" are "plus ou moins", "≤" is
+   "inférieur ou égal à", "=" and "égal à" are "égal", "/" is "sur", Greek letters are
+   their names, and a dash is a range ("12-15": 12 à 15), a separator ("Covid-19",
+   "écart-type") or a minus ("-1,96", "n-1", "x - μ", "x̄ - μ", "(a+b) - c") by what
    stands on either side of it;
 2. numbers, in words or digits, become their value: "deux cent quatre-vingt-onze" and
    "291", "zéro virgule quarante-cinq" or "zéro virgule quatre cinq" and "0,45",
@@ -17,7 +18,8 @@ text into words, numbers (exact values) and minus signs, in three steps:
    a minus;
 3. everything else is a word: lowercase, without accents or punctuation.
 
-A clip passes when the numbers and minus signs of both texts are the same, in order, and
+A clip passes when the numbers, minus and power signs of both texts are the same, in
+order (so "sigma au carré" is not "σ2", nor "dix puissance moins trois" "10 - 3"), and
 the word error rate over all tokens is within bounds (see ``check_clip``). Other
 languages compare digits as digits: write such a number in digits in the narration and
 give its spoken form in ``pronunciation``.
@@ -36,16 +38,18 @@ from typing import Literal
 
 @dataclass(frozen=True)
 class Token:
-    """A word, a number (``value``, exact) or a minus sign. ``unit`` only changes how a
-    number shows in a message: the 100 of "pour cent" shows as "%"."""
+    """A word, a number (``value``, exact), a minus sign or a power sign (before its
+    exponent). ``unit`` only changes how a number shows in a message: the 100 of "pour
+    cent" shows as "%"."""
 
-    kind: Literal["word", "num", "minus"]
+    kind: Literal["word", "num", "minus", "power"]
     word: str = ""
     value: Decimal | None = None
     unit: str = field(default="", compare=False)
 
 
 MINUS = Token("minus")
+POWER = Token("power")
 
 
 def _word(word: str) -> Token:
@@ -99,7 +103,7 @@ def check_clip(
 
     ``expected`` holds the texts the clip may be heard as: the written sentence and the
     spoken form its pronunciation rules give; the closest one counts. A clip fails when
-    its numbers and minus signs differ from that text's, in value or in order (whatever
+    its numbers, minus and power signs differ from that text's, in value or in order (whatever
     the WER), when its WER is above ``max_wer``, when a sentence of at most three tokens
     is not heard exactly, or when its speaking ``rate`` is outside 0.5x-1.8x
     ``median_rate`` (a ``median_rate`` of 0, with no clip measured, skips that rule).
@@ -127,25 +131,28 @@ def _numbers(found: list[Token]) -> list[Token]:
 
 
 def _show(found: list[Token], lang: str) -> str:
-    """Numbers for a message: "-1,96", "30 %", "minus" for a sign before no number."""
+    """Numbers for a message: "-1,96", "30 %", "^-3" for a power, "minus" for a sign
+    before no number."""
     labels: list[str] = []
-    sign = False
+    signs = ""  # the signs before the next number: "-", "^", "^-"
     for token in found:
-        if token.kind == "minus":
-            if sign:
-                labels.append("minus")
-            sign = True
+        if token.kind != "num":
+            sign = "-" if token.kind == "minus" else "^"
+            if sign in signs:
+                labels.append({"-": "minus"}.get(signs, signs))
+                signs = ""
+            signs += sign
             continue
         label = f"{token.value.normalize():f}"
         if lang == "fr":
             label = label.replace(".", ",")
-        if token.unit and labels and not sign:
+        if token.unit and labels and not signs:
             labels[-1] += f" {token.unit}"
             continue
-        labels.append(("-" if sign else "") + (token.unit or label))
-        sign = False
-    if sign:
-        labels.append("minus")
+        labels.append(signs + (token.unit or label))
+        signs = ""
+    if signs:
+        labels.append({"-": "minus"}.get(signs, signs))
     return ", ".join(labels) or "none"
 
 
@@ -160,6 +167,8 @@ class _Language:
     symbols: dict[str, str]  # how a symbol reads
     range: str  # the word between the two numbers of "12-15"
     bar: str  # how the bar of "x̄" reads
+    hat: str  # how the hat of "θ̂" reads
+    marks: frozenset[str]  # words that end a letter as an operand: "x barre", "theta hat"
     same: dict[str, str]  # spellings of one word: "égale" is "égal"
     phrases: dict[tuple[str, ...], tuple[str | Token, ...]]  # longest first at each place
     point: str  # the decimal word
@@ -192,8 +201,8 @@ class _Language:
         )
 
 
-def _power(word: str, n: int) -> tuple[str | Token, ...]:
-    return (word, _num(n))
+def _power(n: int) -> tuple[Token, ...]:
+    return (POWER, _num(n))
 
 
 _FRENCH = _Language(
@@ -208,6 +217,8 @@ _FRENCH = _Language(
     },
     range="a",
     bar="barre",
+    hat="chapeau",
+    marks=frozenset({"barre", "chapeau", "tilde", "prime", "etoile"}),
     same={
         "inferieure": "inferieur", "inferieurs": "inferieur", "inferieures": "inferieur",
         "superieure": "superieur", "superieurs": "superieur", "superieures": "superieur",
@@ -222,11 +233,18 @@ _FRENCH = _Language(
         ("plus", "grand", "que"): ("superieur", "a"),
         ("est", "egal", "a"): ("egal",),
         ("egal", "a"): ("egal",),
-        ("au", "carre"): _power("puissance", 2),
-        ("carre",): _power("puissance", 2),
-        ("au", "cube"): _power("puissance", 3),
-        ("cube",): _power("puissance", 3),
-        ("a", "la", "puissance"): ("puissance",),
+        ("au", "carre"): _power(2),
+        ("carre",): _power(2),
+        ("au", "cube"): _power(3),
+        ("cube",): _power(3),
+        ("a", "la", "puissance"): (POWER,),
+        ("puissance",): (POWER,),
+        ("exponentielle", "de"): ("e", POWER),  # exp(x) is e^x
+        ("exp",): ("e", POWER),
+        # The khi-deux test: its 2 is part of the name, also written χ² and khi carré.
+        ("khi", "au", "carre"): ("khi", _num(2)),
+        ("khi", "carre"): ("khi", _num(2)),
+        ("khi", "puissance"): ("khi",),
         ("pour", "cent"): ("pour", _num(100, "%")),
         ("pourcent",): ("pour", _num(100, "%")),
         ("pour", "mille"): ("pour", _num(1000, "‰")),
@@ -269,6 +287,8 @@ _ENGLISH = _Language(
     },
     range="to",
     bar="bar",
+    hat="hat",
+    marks=frozenset({"bar", "hat", "tilde", "prime", "star"}),
     same={},
     phrases={
         ("less", "than", "or", "equal", "to"): ("less", "than", "or", "equal", "to"),
@@ -279,12 +299,16 @@ _ENGLISH = _Language(
         ("larger", "than"): ("greater", "than"),
         ("is", "equal", "to"): ("equals",),
         ("equal", "to"): ("equals",),
-        ("squared",): _power("power", 2),
-        ("cubed",): _power("power", 3),
-        ("raised", "to", "the", "power", "of"): ("power",),
-        ("raised", "to", "the", "power"): ("power",),
-        ("to", "the", "power", "of"): ("power",),
-        ("to", "the", "power"): ("power",),
+        ("squared",): _power(2),
+        ("cubed",): _power(3),
+        ("raised", "to", "the", "power", "of"): (POWER,),
+        ("raised", "to", "the", "power"): (POWER,),
+        ("to", "the", "power", "of"): (POWER,),
+        ("to", "the", "power"): (POWER,),
+        ("power",): (POWER,),
+        ("exponential", "of"): ("e", POWER),
+        ("exp",): ("e", POWER),
+        ("chi", "square"): ("chi", *_power(2)),  # the chi-squared test
         ("percent",): ("per", _num(100, "%")),
         ("per", "cent"): ("per", _num(100, "%")),
         ("per", "mille"): ("per", _num(1000, "‰")),
@@ -335,14 +359,20 @@ _SPACES = str.maketrans(dict.fromkeys(
 _SUBSCRIPTS = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
 _FROM_SUPERSCRIPT = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
 _LIGATURES = str.maketrans({"œ": "oe", "Œ": "OE", "æ": "ae", "Æ": "AE", "ß": "ss", "µ": "μ"})
-_BARS = re.compile("[\u0304\u0305]")  # the combining bar of x̄
+_BAR, _HAT = "\u0304\u0305", "\u0302"  # combining marks: the bar of x̄, the hat of θ̂
 _DASHES = "-−–‐‑‒"
+_PLUS_MINUS = re.compile("[+]/?[-\u2212]")  # +/- and +- are ±
 
 
 def _fold(text: str) -> str:
-    """``text`` without accents (a bar over a letter is kept, as U+0304)."""
-    text = unicodedata.normalize("NFD", text.translate(_LIGATURES))
-    return "".join(c for c in text if not unicodedata.combining(c) or _BARS.match(c))
+    """``text`` without accents, but for a bar over a letter and a hat over a letter
+    that takes no circumflex in French ("ŷ", "θ̂", not "ê"): those are kept."""
+    kept: list[str] = []
+    for c in unicodedata.normalize("NFD", text.translate(_LIGATURES)):
+        hat = c == _HAT and kept and kept[-1].lower() not in "aeiou"
+        if not unicodedata.combining(c) or c in _BAR or hat:
+            kept.append(c)
+    return "".join(kept)
 
 
 @dataclass(frozen=True)
@@ -383,8 +413,12 @@ _LEXERS = {lang: _lexer(language) for lang, language in _LANGUAGES.items()}
 
 def _lex(text: str, lang: str) -> list[_Lexeme]:
     """``text`` cut into lexemes, case kept, accents folded, ``⁺`` and spaces dropped."""
-    text = _fold(text.translate(_SPACES).translate(_SUBSCRIPTS)).replace("⁺", "")
-    text = _BARS.sub(f" {_LANGUAGES[lang].bar} ", text)
+    text = _PLUS_MINUS.sub("±", text.translate(_SPACES).translate(_SUBSCRIPTS))
+    text = _fold(text).replace("⁺", "")
+    language = _LANGUAGES[lang]
+    text = re.sub(
+        f"[{_BAR}{_HAT}]", lambda m: f" {language.hat if m.group() == _HAT else language.bar} ", text
+    )
     found: list[_Lexeme] = []
     spaced = True
     for m in _LEXERS[lang].finditer(text):
@@ -417,9 +451,12 @@ def _symbols(lexemes: list[_Lexeme], lang: str) -> list[_Item]:
         kind, text = lexeme.kind, lexeme.text
         if kind == "word":
             roman = _roman(lexemes, k) if lang == "fr" else None
-            items.append(
-                _Item("ordinal", value=Decimal(roman)) if roman else _Item("word", text.lower())
-            )
+            if roman:
+                items.append(_Item("ordinal", value=Decimal(roman)))
+            elif _INDEXED.fullmatch(text.lower()):  # a letter and its index read apart: yt, y t
+                items += [_Item("word", text[0].lower()), _Item("word", text[1].lower())]
+            else:
+                items.append(_Item("word", text.lower()))
         elif kind == "greek":
             name = _GREEK.get(text.lower(), text.lower())
             items.append(_Item("word", "khi" if name == "chi" and lang == "fr" else name))
@@ -432,7 +469,7 @@ def _symbols(lexemes: list[_Lexeme], lang: str) -> list[_Item]:
             items.append(_Item("token", token=_num(text.lstrip("⁻").translate(_FROM_SUPERSCRIPT))))
         elif kind == "dash":
             items += _dash(lexemes, k, language)
-        elif kind == "sym" and text == "·" and not _between_operands(lexemes, k):
+        elif kind == "sym" and text == "·" and not _between_operands(lexemes, k, language):
             items.append(_BREAK)
         elif kind == "sym":
             items += [_Item("word", w) for w in language.symbols[text].split()]
@@ -441,25 +478,33 @@ def _symbols(lexemes: list[_Lexeme], lang: str) -> list[_Item]:
     return items
 
 
-def _operand(lexemes: list[_Lexeme], k: int, side: Literal["left", "right"]) -> bool:
+_INDEXED = re.compile("[xyz][ijknt]")  # a variable and its index: "yi", "xn"
+
+
+def _operand(
+    lexemes: list[_Lexeme], k: int, side: Literal["left", "right"], language: _Language
+) -> bool:
     """Whether lexeme ``k`` can stand on that side of an operator in a formula: a
-    number, a single letter, a Greek letter or name, a closing (left) or opening (right)
-    bracket, or on the right a function applied ("exp(")."""
+    number, a single letter or one with its index ("yi"), a Greek letter or name, a
+    closing (left) or opening (right) bracket, on the left a mark after a letter ("x
+    barre", "theta hat"), on the right a function applied ("exp(")."""
     if not 0 <= k < len(lexemes):
         return False
     lexeme = lexemes[k]
     if lexeme.kind in ("number", "greek") or (side == "left" and lexeme.kind in ("sup", "ordinal")):
         return True
     if lexeme.kind == "word":
-        applied = side == "right" and k + 1 < len(lexemes) and lexemes[k + 1].text == "(" and (
-            not lexemes[k + 1].spaced
-        )
-        return len(lexeme.text) == 1 or lexeme.text.lower() in _GREEK_NAMES or applied
+        word = lexeme.text.lower()
+        if side == "left":
+            marked = word in language.marks
+        else:
+            marked = k + 1 < len(lexemes) and lexemes[k + 1].text == "(" and not lexemes[k + 1].spaced
+        return len(word) == 1 or word in _GREEK_NAMES or bool(_INDEXED.fullmatch(word)) or marked
     return lexeme.kind == "other" and lexeme.text in (")]" if side == "left" else "([")
 
 
-def _between_operands(lexemes: list[_Lexeme], k: int) -> bool:
-    return _operand(lexemes, k - 1, "left") and _operand(lexemes, k + 1, "right")
+def _between_operands(lexemes: list[_Lexeme], k: int, language: _Language) -> bool:
+    return _operand(lexemes, k - 1, "left", language) and _operand(lexemes, k + 1, "right", language)
 
 
 def _dash(lexemes: list[_Lexeme], k: int, language: _Language) -> list[_Item]:
@@ -472,22 +517,19 @@ def _dash(lexemes: list[_Lexeme], k: int, language: _Language) -> list[_Item]:
     if glued_left and glued_right and left.kind == right.kind == "number":  # 12-15
         return [_Item("word", language.range)]
     if glued_left and glued_right and left.kind == "word" and len(left.text) >= 2 and (
-        right.kind == "number"
-    ):  # Covid-19
+        right.kind == "number" and not _INDEXED.fullmatch(left.text.lower())
+    ):  # Covid-19, but not yt-1
         return []
     after = [lexeme.text.lower() for lexeme in lexemes[k + 1:k + 4] if lexeme.kind != "dash"]
     euphonic = after[:1] == ["t"] and after[1:2] in (["il"], ["ils"], ["elle"], ["elles"], ["on"])
-    if glued_right and not euphonic and (  # euphonic: the t of a-t-il, a-t'il, va-t-on
-        right.kind in ("number", "greek")
-        or (right.kind == "word" and (len(right.text) == 1 or right.text.lower() in _GREEK_NAMES))
-    ) and (
-        left is None or dash.spaced or left.kind == "sym" or _operand(lexemes, k - 1, "left")
-        or (left.kind == "other" and left.text in "([{")
-    ):  # -1,96  n-1  e^-2  (-λx)  x-μ
+    if glued_right and not euphonic and _operand(lexemes, k + 1, "right", language) and (
+        left is None or dash.spaced or left.kind == "sym"
+        or _operand(lexemes, k - 1, "left", language) or (left.kind == "other" and left.text in "([{")
+    ):  # -1,96  n-1  e^-2  (-λx)  x-μ  x barre-μ  x-(y)  (euphonic: the t of a-t-il)
         return [_Item("token", token=MINUS)]
-    if dash.spaced and right is not None and right.spaced and _operand(lexemes, k - 1, "left") and (
-        _operand(lexemes, k + 1, "right")
-    ):  # n - 1  x - μ  1 - exp(
+    if dash.spaced and right is not None and right.spaced and (
+        _operand(lexemes, k - 1, "left", language) and _operand(lexemes, k + 1, "right", language)
+    ):  # n - 1  x - μ  1 - exp(  x̄ - μ  (a+b) - c
         return [_Item("token", token=MINUS)]
     return [] if glued_left and glued_right else [_BREAK]
 
@@ -805,6 +847,8 @@ def _letters(token: Token, lang: str) -> int:
         return len(f"{abs(token.value):f}") if token.kind == "num" else 1
     if token.kind == "minus":
         return len(_LANGUAGES[lang].minus)
+    if token.kind == "power":
+        return len(_LANGUAGES[lang].symbols["^"])
     whole, _, part = f"{abs(token.value.normalize()):f}".partition(".")
     said = number_words(int(whole), lang) if int(whole) <= _LIMIT else whole
     if part:

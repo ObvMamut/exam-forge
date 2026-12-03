@@ -105,9 +105,9 @@ def _words(text: str, lang: str = "fr") -> list[str]:
 
 
 def _values(text: str, lang: str = "fr") -> list[str]:
-    """The numbers and minus signs of ``text``: "-" or the value."""
+    """The numbers, minus signs and powers of ``text``: "-", "^" or the value."""
     return [
-        "-" if t.kind == "minus" else f"{t.value.normalize():f}"
+        {"minus": "-", "power": "^"}.get(t.kind) or f"{t.value.normalize():f}"
         for t in qc.tokens(text, lang) if t.kind != "word"
     ]
 
@@ -118,6 +118,7 @@ def test_tokens_fold_case_accents_punctuation_apostrophes_and_hyphens():
     assert _words("Y a-t-il des biais ?") == ["y", "a", "t", "il", "des", "biais"]
     assert _words("Y a-t'il des biais ?") == ["y", "a", "t", "il", "des", "biais"]
     assert _words("Va-t-on y arriver ?") == ["va", "t", "on", "y", "arriver"]
+    assert _words("yt, Xn, xi, ξ, si") == ["y", "t", "x", "n", "x", "i", "xi", "si"]
 
 
 @pytest.mark.parametrize("n, words", [
@@ -271,7 +272,17 @@ _QUANTILE = "Le quantile vaut moins un virgule quatre-vingt-seize."
     ("fr", "plus ou moins deux écarts types", "Plus ou moins 2 écarts types", None),
     ("en", "We divide by n minus one.", "We divide by n-1.", None),
     ("en", "Plus or minus two standard deviations.", "± 2 standard deviations.", None),
-    # Superscripts: ² and carré are both "puissance 2", ³ and cube "puissance 3".
+    ("fr", "plus ou moins un virgule quatre-vingt-seize", "+/- 1,96", None),
+    ("fr", "plus ou moins un virgule quatre-vingt-seize", "+-1,96", None),
+    ("en", "plus or minus two", "+/- 2", None),
+    # A dash after a bracket or an accented letter (x barre, theta hat) is a minus.
+    ("fr", "x barre moins mu", "x̄ - μ", None),
+    ("fr", "x barre moins mu", "(X barre - mu)", None),
+    ("fr", "thêta chapeau moins thêta", "θ chapeau - θ", None),
+    ("fr", "On calcule y i moins y chapeau i pour chaque observation.",
+     "On calcule yi - ŷi pour chaque observation.", None),
+    ("en", "theta hat minus theta", "theta hat - theta", None),
+    # A power is its own element: ² and « au carré » are [^, 2], ³ and « cube » [^, 3].
     ("fr", "R carré vaut zéro virgule neuf", "R² vaut 0,9", None),
     ("fr", "sigma carré", "σ²", None),
     ("fr", "x au carré", "x²", None),
@@ -280,7 +291,18 @@ _QUANTILE = "Le quantile vaut moins un virgule quatre-vingt-seize."
     ("fr", "dix puissance moins trois", "10⁻³", None),
     ("fr", "dix puissance six", "10⁶", None),
     ("fr", "On trouve dix puissance quatre.", "On trouve 10³.",
-     "numbers differ: expected 10, 4, heard 10, 3"),
+     "numbers differ: expected 10, ^4, heard 10, ^3"),
+    ("fr", "dix puissance moins trois", "dix moins trois",
+     "numbers differ: expected 10, ^-3, heard 10, -3"),
+    ("fr", "dix puissance moins trois", "10 - 3", "numbers differ: expected 10, ^-3, heard 10, -3"),
+    ("fr", "dix puissance trois", "10 3", "numbers differ: expected 10, ^3, heard 10, 3"),
+    ("fr", "sigma au carré", "σ2", "numbers differ: expected ^2, heard 2"),
+    ("fr", "sigma deux", "σ²", "numbers differ: expected 2, heard ^2"),
+    # The khi-deux (chi-squared) test: its 2 is part of the name, written χ² or χ2.
+    ("fr", "le test du khi deux", "le test du χ²", None),
+    ("fr", "le test du khi carré", "le test du χ2", None),
+    ("en", "the chi-squared test", "the χ² test", None),
+    ("en", "the chi square test", "the χ² test", None),
     ("fr", "Soit z égal x moins mu.", "Soit z égal x mu.",
      "numbers differ: expected minus, heard none"),
     ("en", "Then x squared and y cubed.", "Then x² and y³.", None),
@@ -341,15 +363,26 @@ def test_number_words_stop_below_a_billion():
     ("fr", "12-15, 2015–2019", ["12", "15", "2015", "2019"]),
     ("fr", "Covid-19, GPT-4", ["19", "4"]),
     ("fr", "3 - 2, n-1, x−4, -5, (n-1)/n, e^-2, -λx, x - μ, 1-p, 1 - exp(-x)",
-     ["3", "-", "2", "-", "1", "-", "4", "-", "5", "-", "1", "-", "2", "-", "-", "1", "-", "1", "-", "-"]),
+     ["3", "-", "2", "-", "1", "-", "4", "-", "5", "-", "1", "^", "-", "2", "-", "-", "1", "-", "1", "-", "^", "-"]),
+    # An operand ends with a letter, a bracket or an accent word (barre, chapeau...).
+    ("fr", "x̄ - μ, x barre-μ, (X barre - mu), μ chapeau - μ, yi - ŷi, (a+b) - c, x - (y), x-(y)",
+     ["-"] * 8),
+    ("fr", "θ̂ - θ, ŷi, être, Hôpital", ["-"]),
+    ("fr", "yt-1, xn-1, Covid-19, si-1", ["-", "1", "-", "1", "19", "1"]),
+    ("fr", "x tilde - y, x prime - y, x étoile - y, une prime - un bonus", ["-", "-", "-", "1", "1"]),
+    ("en", "theta hat - theta, x bar - mu, x star - y, x-bar", ["-", "-", "-"]),
+    ("fr", "+/- 2, +-2, ± 2", ["-", "2", "-", "2", "-", "2"]),
     ("fr", "Quatre-vingt-dix, l'écart-type, peut-être x-barre, a-t-il.", ["90"]),
     # Millions, in words or digits, and a decimal before "millions".
     ("fr", "Deux millions cinq cent mille, 2 500 000, 1 million, 2,5 millions.",
      ["2500000", "2500000", "1000000", "2500000"]),
     ("fr", "Trois milliards, 3 000 000 000.", ["3000000000", "3000000000"]),
     ("en", "A million and 1.5 million.", ["1000000", "1500000"]),
-    # Superscripts and powers: the exponent is a number.
-    ("fr", "10³ et x⁻¹, dix à la puissance trois", ["10", "3", "-", "1", "10", "3"]),
+    # Powers: a power sign, then the exponent.
+    ("fr", "10³ et x⁻¹, dix à la puissance trois", ["10", "^", "3", "^", "-", "1", "10", "^", "3"]),
+    ("fr", "x au carré, x², x puissance deux, x^2, le carré, x au cube", ["^", "2"] * 5 + ["^", "3"]),
+    ("fr", "khi deux, χ², khi carré, χ2, khi-deux, khi au carré", ["2"] * 6),
+    ("en", "x squared, x², x to the power of 2, chi-squared, chi square", ["^", "2"] * 5),
     # Fractions: numerator, "sur", denominator; a plural ordinal after a cardinal.
     ("fr", "Trois quarts, 3/4, un treizième, deux centièmes, le deux centième.",
      ["3", "4", "3", "4", "1", "13", "2", "100", "200"]),

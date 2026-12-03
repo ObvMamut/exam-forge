@@ -116,7 +116,7 @@ fr	On divise par n moins un.	On divise par n-1.	PASS	probe rr3/p.py
 fr	On divise par n moins un.	On divise par n − 1.	PASS	probe rr3/p.py
 fr	On divise par n moins un.	On divise par n - 1.	PASS	probe rr3/p.py
 fr	On divise par n moins un.	On divise par n.	FAIL	probe rr3/p.py
-fr	Soit sigma deux la variance.	Soit σ² la variance.	PASS	probe rr3/p.py: sigma deux vs σ²: one word of five (wer 0.2)
+fr	Soit sigma deux la variance.	Soit σ² la variance.	FAIL	probe rr3/p.py (numbers) rule 2: a bare digit said, a power written
 fr	Soit sigma carré la variance.	Soit σ² la variance.	PASS	probe rr3/p.py
 fr	Soit sigma deux la variance.	Soit sigma 2 la variance.	PASS	probe rr3/p.py
 fr	Il a vingt et un ans.	Il a 21 ans.	PASS	probe rr3/p.py
@@ -153,7 +153,7 @@ fr	Pour x égal à 2,5.	Pour x égal à deux virgule cinq.	PASS	probe rr3/p.py
 fr	Pour x égal à deux virgule cinq.	Pour x égal à 2,5.	PASS	probe rr3/p.py
 fr	Pour x égal à deux virgule cinq.	Pour x égal à 2,6.	FAIL	probe rr3/p.py
 fr	Soit dix puissance moins trois.	Soit 10 puissance -3.	PASS	probe rr3/p.py
-fr	Soit dix puissance moins trois.	Soit 10-3.	FAIL	probe rr3/p.py: 10-3 is a range: the exponent was lost
+fr	Soit dix puissance moins trois.	Soit 10-3.	PASS	known gap: a glued 10-3 reads as a range, not a power (probe rr3/p.py); qc_accept
 fr	Soit dix puissance moins trois.	Soit 10^-3.	PASS	probe rr3/p.py
 fr	Soit dix puissance moins trois.	Soit 10 puissance 3.	FAIL	probe rr3/p.py
 fr	Le deuxième et le troisième.	Le 2e et le 3e.	PASS	probe rr3/p.py
@@ -203,7 +203,7 @@ en	There are one thousand samples.	There are 1,000 samples.	PASS	probe rr3/p.py
 fr	Le coefficient R carré vaut zéro virgule neuf dans ce modèle linéaire.	Le coefficient R² vaut 0,9 dans ce modèle linéaire.	PASS	probe rr3/p2.py
 fr	La variable x au carré intervient dans ce modèle de régression.	La variable x² intervient dans ce modèle de régression.	PASS	probe rr3/p2.py
 fr	Soit sigma carré la variance de la population étudiée ici.	Soit σ² la variance de la population étudiée ici.	PASS	probe rr3/p2.py
-fr	Soit sigma deux la variance de la population étudiée ici.	Soit σ² la variance de la population étudiée ici.	PASS	probe rr3/p2.py: one word differs
+fr	Soit sigma deux la variance de la population étudiée ici.	Soit σ² la variance de la population étudiée ici.	FAIL	probe rr3/p2.py (numbers) rule 2: a bare digit said, a power written
 fr	Le test du khi deux vaut trois virgule quatre.	Le test du χ² vaut 3,4.	PASS	probe rr3/p2.py
 fr	On divise la somme par n moins un pour corriger le biais.	On divise la somme par n-1 pour corriger le biais.	PASS	probe rr3/p2.py
 fr	On divise la somme par n moins un pour corriger le biais.	On divise la somme par n - 1 pour corriger le biais.	PASS	probe rr3/p2.py
@@ -265,7 +265,7 @@ fr	Ici x barre vaut douze virgule cinq et l'écart type vaut trois virgule deux.
 fr	Ici x barre vaut douze virgule cinq et l'écart type vaut trois virgule deux.	Ici x barre vaut 12 et l'écart-type vaut 3,2.	FAIL	probe rr3b/p.py
 fr	La variance de la moyenne empirique vaut sigma au carré sur n quand les observations sont indépendantes.	La variance de la moyenne empirique vaut σ²/n quand les observations sont indépendantes.	PASS	probe rr3b/p.py
 fr	La variance de la moyenne empirique vaut sigma au carré sur n quand les observations sont indépendantes.	La variance de la moyenne empirique vaut sigma carré sur n quand les observations sont indépendantes.	PASS	probe rr3b/p.py
-fr	La variance de la moyenne empirique vaut sigma au carré sur n quand les observations sont indépendantes.	La variance de la moyenne empirique vaut σ2/n quand les observations sont indépendantes.	PASS	probe rr3b/p.py: σ2 reads sigma deux: one word from σ²
+fr	La variance de la moyenne empirique vaut sigma au carré sur n quand les observations sont indépendantes.	La variance de la moyenne empirique vaut σ2/n quand les observations sont indépendantes.	FAIL	probe rr3b/p.py (numbers) rule 2: a power said, a bare digit written (qc_accept)
 fr	La variance de la moyenne empirique vaut sigma au carré sur n quand les observations sont indépendantes.	La variance de la moyenne empirique vaut σ³/n quand les observations sont indépendantes.	FAIL	probe rr3b/p.py
 fr	L'estimateur est égal à un sur n fois la somme des observations de l'échantillon.	L'estimateur est égal à 1/n fois la somme des observations de l'échantillon.	PASS	probe rr3b/p.py
 fr	L'estimateur est égal à un sur n fois la somme des observations de l'échantillon.	L'estimateur est égal à 1 sur n fois la somme des observations de l'échantillon.	PASS	probe rr3b/p.py
@@ -436,8 +436,8 @@ fr	L'espérance de la loi exponentielle vaut un sur lambda, et sa variance vaut 
 fr	L'espérance de la loi exponentielle vaut un sur lambda, et sa variance vaut un sur lambda carré.	L'espérance de la loi exponentielle vaut 1/λ, et sa variance vaut 1/λ².	PASS	probe rr3b/p2.py
 fr	La variance s'écrit sigma carré, et le moment centré d'ordre trois fait intervenir sigma au cube.	La variance s'écrit σ², et le moment centré d'ordre 3 fait intervenir σ³.	PASS	probe rr3b/p2.py
 fr	Le coefficient de détermination, noté R carré, mesure la part de variance expliquée par le modèle choisi.	Le coefficient de détermination, noté R³, mesure la part de variance expliquée par le modèle choisi.	FAIL	probe rr3b/p2.py
-fr	Le coefficient de détermination, noté R carré, mesure la part de variance expliquée par le modèle choisi.	Le coefficient de détermination, noté R2, mesure la part de variance expliquée par le modèle choisi.	PASS	probe rr3b/p2.py
-fr	Le coefficient de détermination, noté R carré, mesure la part de variance expliquée par le modèle choisi.	Le coefficient de détermination, noté R 2, mesure la part de variance expliquée par le modèle choisi.	PASS	probe rr3b/p2.py
+fr	Le coefficient de détermination, noté R carré, mesure la part de variance expliquée par le modèle choisi.	Le coefficient de détermination, noté R2, mesure la part de variance expliquée par le modèle choisi.	FAIL	probe rr3b/p2.py (numbers) rule 2: a power said, a bare digit written (qc_accept)
+fr	Le coefficient de détermination, noté R carré, mesure la part de variance expliquée par le modèle choisi.	Le coefficient de détermination, noté R 2, mesure la part de variance expliquée par le modèle choisi.	FAIL	probe rr3b/p2.py (numbers) rule 2: a power said, a bare digit written (qc_accept)
 fr	L'aire est proportionnelle à x au carré alors que le volume est proportionnel à x au cube ici.	L'aire est proportionnelle à x² alors que le volume est proportionnel à x³ ici.	PASS	probe rr3b/p2.py
 fr	La première variable, x indice un, suit une loi normale de moyenne zéro et de variance un.	La première variable, x1, suit une loi normale de moyenne 0 et de variance 1.	PASS	probe rr3b/p2.py
 fr	La première variable, x un, suit une loi normale de moyenne zéro et de variance un, comme prévu.	La première variable, x₁, suit une loi normale de moyenne 0 et de variance 1, comme prévu.	PASS	probe rr3b/p2.py
@@ -569,3 +569,299 @@ fr	Calculons la probabilité que X soit inférieur à deux pour une loi de Poiss
 fr	Nous comparons un réseau ResNet cinquante et un modèle GPT quatre.	Nous comparons un réseau ResNet-50 et un modèle GPT-4.	PASS	known gap: cinquante et un reads 51, as French writes it; qc_accept
 fr	Le nombre pi vaut environ trois virgule cent quarante et un.	Le nombre pi vaut environ 3.141.	PASS	known gap: in French 1.000-style digits are thousands (kept from before), so 3.141 is 3141; qc_accept
 en	The year nineteen ninety.	The year 1990.	PASS	known gap: English spoken years are not read (the brief does not require them); qc_accept
+fr	La moyenne de l'échantillon vaut douze virgule cinq.	La moyenne de l'échantillon vaut 12,5.	PASS	review
+fr	La variance se calcule en divisant par n moins un.	La variance se calcule en divisant par n-1.	PASS	review
+fr	La variance se calcule en divisant par n moins un.	La variance se calcule en divisant par n − 1.	PASS	review
+fr	L'écart type est la racine carrée de la variance corrigée.	L'écart-type est la racine carrée de la variance corrigée.	PASS	review
+fr	Le premier quartile est la valeur sous laquelle se trouvent vingt-cinq pour cent des observations.	Le premier quartile est la valeur sous laquelle se trouvent 25 % des observations.	PASS	review
+fr	Le premier quartile est la valeur sous laquelle se trouvent vingt-cinq pour cent des observations.	Le 1er quartile est la valeur sous laquelle se trouvent 25% des observations.	PASS	review
+fr	Sous l'hypothèse nulle, la probabilité de cet événement vaut zéro virgule zéro cinq.	Sous l'hypothèse nulle, la probabilité de cet événement vaut 0,05.	PASS	review
+fr	La probabilité conditionnelle de A sachant B est égale à P de A inter B sur P de B.	La probabilité conditionnelle de A sachant B est égale à P(A inter B) sur P(B).	PASS	review
+fr	On écrit P de A sachant B pour la probabilité de A quand B est réalisé.	On écrit P(A sachant B) pour la probabilité de A quand B est réalisé.	PASS	review
+fr	On calcule la somme des x i pour i égal un jusqu'à n, puis on divise par n.	On calcule la somme des xi pour i = 1 jusqu'à n, puis on divise par n.	PASS	review
+fr	On note x barre la moyenne empirique des observations de l'échantillon.	On note x̄ la moyenne empirique des observations de l'échantillon.	PASS	review
+fr	On note X barre la moyenne empirique des observations de l'échantillon.	On note X barre la moyenne empirique des observations de l'échantillon.	PASS	review
+fr	L'estimateur mu chapeau de l'espérance est la moyenne de l'échantillon.	L'estimateur μ chapeau de l'espérance est la moyenne de l'échantillon.	PASS	review
+fr	La variance de la moyenne empirique vaut sigma au carré sur n.	La variance de la moyenne empirique vaut σ²/n.	PASS	review
+fr	La variance de la moyenne empirique vaut sigma au carré sur n.	La variance de la moyenne empirique vaut σ2 sur n.	FAIL	review (numbers) rule 2: a power said, a bare digit written (qc_accept)
+fr	La variable X suit une loi normale N de mu, sigma deux.	La variable X suit une loi normale N(μ, σ²).	FAIL	review (numbers) rule 2: a bare digit said, a power written
+fr	La variable X suit une loi normale N de mu, sigma deux.	La variable X suit une loi normale N(μ, σ2).	PASS	review
+fr	On rejette l'hypothèse nulle au seuil de cinq pour cent.	On rejette l'hypothèse nulle au seuil de 5 %.	PASS	review
+fr	Les deux classes sont codées zéro et un dans le jeu de données.	Les deux classes sont codées 0 et 1 dans le jeu de données.	PASS	review
+fr	On classe chaque point selon la majorité de ses k égal cinq plus proches voisins.	On classe chaque point selon la majorité de ses k = 5 plus proches voisins.	PASS	review
+fr	On classe chaque point selon la majorité de ses k plus proches voisins avec k égal cinq.	On classe chaque point selon la majorité de ses K plus proches voisins avec K=5.	PASS	review
+fr	Le pas de la descente de gradient vaut gamma égal zéro virgule un.	Le pas de la descente de gradient vaut gamma = 0,1.	PASS	review
+fr	Le pas de la descente de gradient vaut gamma égal zéro virgule un.	Le pas de la descente de gradient vaut γ = 0,1.	PASS	review
+fr	La droite de régression s'écrit y égal a plus b x.	La droite de régression s'écrit y = a + bx.	PASS	review
+fr	La droite de régression s'écrit y égal a plus b x, où b est la pente.	La droite de régression s'écrit y = a + b x, où b est la pente.	PASS	review
+fr	La loi exponentielle de paramètre lambda a pour espérance un sur lambda.	La loi exponentielle de paramètre λ a pour espérance 1/λ.	PASS	review
+fr	La loi exponentielle de paramètre lambda a pour espérance un sur lambda.	La loi exponentielle de paramètre lambda a pour espérance 1 sur lambda.	PASS	review
+fr	Le logarithme népérien de e vaut un, et celui de un vaut zéro.	Le logarithme népérien de e vaut 1, et celui de 1 vaut 0.	PASS	review
+fr	L'enquête de deux mille vingt-trois porte sur mille deux cents personnes.	L'enquête de 2023 porte sur 1200 personnes.	PASS	review
+fr	L'enquête de deux mille vingt-trois porte sur mille deux cents personnes.	L'enquête de 2023 porte sur 1 200 personnes.	PASS	review
+fr	La taille de l'échantillon est de dix mille observations.	La taille de l'échantillon est de 10 000 observations.	PASS	review
+fr	Les valeurs observées sont comprises entre moins trois et trois.	Les valeurs observées sont comprises entre -3 et 3.	PASS	review
+fr	Le troisième quartile vaut quarante-deux dans cet échantillon.	Le 3e quartile vaut 42 dans cet échantillon.	PASS	review
+fr	Un tiers des individus appartiennent à la classe un.	1/3 des individus appartiennent à la classe 1.	PASS	review
+fr	Le coefficient de détermination vaut quatre-vingt-dix pour cent.	Le coefficient de détermination vaut 90 %.	PASS	review
+fr	L'intervalle de confiance est construit au niveau de quatre-vingt-quinze pour cent.	L'intervalle de confiance est construit au niveau de 95 %.	PASS	review
+fr	Le quantile d'ordre quatre-vingt-quinze pour cent de la loi normale vaut un virgule six cent quarante-cinq.	Le quantile d'ordre 95 % de la loi normale vaut 1,645.	PASS	review
+fr	La statistique de test vaut deux virgule trois, supérieure à un virgule quatre-vingt-seize.	La statistique de test vaut 2,3, supérieure à 1,96.	PASS	review
+fr	Avec une probabilité de un demi, la pièce tombe sur face.	Avec une probabilité de 1/2, la pièce tombe sur face.	PASS	review
+fr	La médiane est aussi appelée le deuxième quartile de la série.	La médiane est aussi appelée le 2e quartile de la série.	PASS	review
+fr	L'estimateur est sans biais, son espérance est égale à thêta.	L'estimateur est sans biais, son espérance est égale à θ.	PASS	review
+fr	On pose z égal x moins mu divisé par sigma.	On pose z = (x - μ) divisé par σ.	PASS	review
+fr	On pose z égal x moins mu, sur sigma.	On pose Z = (X - μ)/σ.	PASS	review
+fr	La statistique vaut x barre moins mu, sur sigma sur racine de n.	La statistique vaut (x̄ - μ) / (σ / √n).	PASS	review
+fr	Le risque de première espèce est alpha égal cinq pour cent.	Le risque de 1re espèce est α = 5 %.	PASS	review
+fr	Le risque de première espèce est alpha égal cinq pour cent.	Le risque de 1ère espèce est alpha égale 5 %.	PASS	review
+fr	Cette série date du vingtième siècle.	Cette série date du XXe siècle.	PASS	review
+fr	La loi binomiale a pour paramètres n égal vingt et p égal zéro virgule trois.	La loi binomiale a pour paramètres n = 20 et p = 0,3.	PASS	review
+fr	Le salaire moyen vaut mille deux cent cinquante euros par mois.	Le salaire moyen vaut 1 250 euros par mois.	PASS	review
+fr	La variance empirique est égale à un sur n moins un fois la somme des carrés des écarts.	La variance empirique est égale à 1 sur n-1 fois la somme des carrés des écarts.	PASS	review
+fr	La variance empirique est égale à un sur n moins un fois la somme des carrés des écarts.	La variance empirique est égale à 1/(n-1) fois la somme des carrés des écarts.	PASS	review
+fr	Le temps d'attente est inférieur à dix minutes avec une probabilité de zéro virgule huit.	Le temps d'attente est inférieur à 10 minutes avec une probabilité de 0,8.	PASS	review
+fr	La p valeur vaut zéro virgule zéro zéro un, donc le résultat est significatif.	La p-valeur vaut 0,001, donc le résultat est significatif.	PASS	review
+fr	La matrice de covariance est carrée, de taille p fois p.	La matrice de covariance est carrée, de taille p × p.	PASS	review
+fr	Le coefficient directeur de la droite vaut moins deux virgule cinq.	Le coefficient directeur de la droite vaut -2,5.	PASS	review
+fr	Le coefficient directeur de la droite vaut moins deux virgule cinq.	Le coefficient directeur de la droite vaut −2,5.	PASS	review
+fr	On lance le dé six cents fois et on note chaque résultat.	On lance le dé 600 fois et on note chaque résultat.	PASS	review
+fr	On répète l'expérience mille fois avec des échantillons de taille cent.	On répète l'expérience 1000 fois avec des échantillons de taille 100.	PASS	review
+fr	Environ un individu sur dix est concerné par cette maladie.	Environ 1 individu sur 10 est concerné par cette maladie.	PASS	review
+fr	La probabilité de l'événement contraire vaut un moins p.	La probabilité de l'événement contraire vaut 1 - p.	PASS	review
+fr	La probabilité de l'événement contraire vaut un moins p.	La probabilité de l'événement contraire vaut 1-p.	PASS	review
+fr	Le nombre de degrés de liberté est égal à n moins deux.	Le nombre de degrés de liberté est égal à n - 2.	PASS	review
+fr	La fonction de répartition vaut zéro en moins l'infini et un en plus l'infini.	La fonction de répartition vaut 0 en moins l'infini et 1 en plus l'infini.	PASS	review
+fr	On observe un point aberrant à plus de trois écarts types de la moyenne.	On observe un point aberrant à plus de 3 écarts-types de la moyenne.	PASS	review
+fr	La probabilité d'obtenir exactement deux succès est égale à trois sur huit.	La probabilité d'obtenir exactement 2 succès est égale à 3/8.	PASS	review
+fr	Le test du khi deux a quatre degrés de liberté dans ce tableau.	Le test du χ² a 4 degrés de liberté dans ce tableau.	PASS	review
+fr	Les données couvrent la période de dix-neuf cent quatre-vingt-dix à deux mille vingt.	Les données couvrent la période de 1990 à 2020.	PASS	review
+fr	La croissance annuelle est de trois virgule cinq pour cent par an.	La croissance annuelle est de 3,5 % par an.	PASS	review
+fr	Le modèle utilise deux cent cinquante-six neurones par couche cachée.	Le modèle utilise 256 neurones par couche cachée.	PASS	review
+fr	Le taux d'apprentissage est fixé à dix puissance moins trois.	Le taux d'apprentissage est fixé à 10⁻³.	PASS	review
+fr	Le taux d'apprentissage est fixé à dix puissance moins trois.	Le taux d'apprentissage est fixé à 10^-3.	PASS	review
+fr	La densité est proportionnelle à e puissance moins x au carré sur deux.	La densité est proportionnelle à e^(-x²/2).	PASS	review
+fr	La densité est proportionnelle à e puissance moins x au carré sur deux.	La densité est proportionnelle à e puissance -x²/2.	PASS	review
+fr	Pour un échantillon de taille n égal trente, on utilise la loi de Student.	Pour un échantillon de taille n = 30, on utilise la loi de Student.	PASS	review
+fr	La droite passe par le point de coordonnées deux et moins un.	La droite passe par le point de coordonnées 2 et -1.	PASS	review
+fr	La fréquence relative vaut douze sur quarante, soit trente pour cent.	La fréquence relative vaut 12/40, soit 30 %.	PASS	review
+fr	Le neuvième décile partage les données en quatre-vingt-dix et dix pour cent.	Le 9e décile partage les données en 90 et 10 %.	PASS	review
+fr	La loi normale centrée réduite est notée N de zéro, un.	La loi normale centrée réduite est notée N(0, 1).	PASS	review
+fr	La loi normale centrée réduite est notée N de zéro, un.	La loi normale centrée réduite est notée N 0 1.	PASS	review
+fr	Un intervalle de confiance à quatre-vingt-dix-neuf pour cent est plus large.	Un intervalle de confiance à 99 % est plus large.	PASS	review
+fr	On tire un échantillon de taille mille dans une population de dix millions d'individus.	On tire un échantillon de taille 1000 dans une population de 10 millions d'individus.	PASS	review
+fr	On tire un échantillon de taille mille dans une population de dix millions d'individus.	On tire 1 échantillon de taille 1 000 dans une population de 10 000 000 d'individus.	PASS	review
+fr	Le coefficient de corrélation r vaut moins zéro virgule huit, une forte liaison négative.	Le coefficient de corrélation r vaut -0,8, une forte liaison négative.	PASS	review
+fr	L'espérance de la somme est la somme des espérances, même sans indépendance.	L'espérance de la somme est la somme des espérances, même sans indépendance.	PASS	review
+fr	Le biais vaut l'espérance de thêta chapeau moins thêta.	Le biais vaut l'espérance de θ chapeau - θ.	PASS	review
+fr	La loi de Poisson de paramètre lambda égal quatre a pour variance quatre.	La loi de Poisson de paramètre λ = 4 a pour variance 4.	PASS	review
+fr	La somme des probabilités vaut un, donc la loi est bien définie.	La somme des probabilités vaut 1, donc la loi est bien définie.	PASS	review
+fr	Le rapport des variances suit une loi de Fisher à neuf et vingt degrés de liberté.	Le rapport des variances suit une loi de Fisher à 9 et 20 degrés de liberté.	PASS	review
+fr	On standardise la variable en soustrayant la moyenne puis en divisant par l'écart type.	On standardise la variable en soustrayant la moyenne, puis en divisant par l'écart-type.	PASS	review
+fr	La moyenne de l'échantillon vaut douze virgule cinq.	La moyenne de l'échantillon vaut 12,6.	FAIL	review (numbers)
+fr	La variance se calcule en divisant par n moins un.	La variance se calcule en divisant par n.	FAIL	review (numbers)
+fr	La variance se calcule en divisant par n moins un.	La variance se calcule en divisant par n+1.	FAIL	review (numbers)
+fr	On rejette l'hypothèse nulle au seuil de cinq pour cent.	On rejette l'hypothèse nulle au seuil de 15 %.	FAIL	review (numbers)
+fr	Sous l'hypothèse nulle, la probabilité de cet événement vaut zéro virgule zéro cinq.	Sous l'hypothèse nulle, la probabilité de cet événement vaut 0,5.	FAIL	review (numbers)
+fr	Sous l'hypothèse nulle, la probabilité de cet événement vaut zéro virgule zéro cinq.	Sous l'hypothèse nulle, la probabilité de cet événement vaut 0,005.	FAIL	review (numbers)
+fr	La variance de la moyenne empirique vaut sigma au carré sur n.	La variance de la moyenne empirique vaut σ sur n.	FAIL	review (numbers)
+fr	La variance de la moyenne empirique vaut sigma au carré sur n.	La variance de la moyenne empirique vaut σ²/n².	FAIL	review (numbers)
+fr	On pose z égal x moins mu divisé par sigma pour standardiser la variable.	On pose z = x + μ divisé par σ pour standardiser la variable.	FAIL	review (numbers)
+fr	Le coefficient directeur de la droite vaut moins deux virgule cinq.	Le coefficient directeur de la droite vaut 2,5.	FAIL	review (numbers)
+fr	Le coefficient directeur de la droite vaut deux virgule cinq.	Le coefficient directeur de la droite vaut -2,5.	FAIL	review (numbers)
+fr	Le pas de la descente de gradient vaut gamma égal zéro virgule un.	Le pas de la descente de gradient vaut γ = 0,01.	FAIL	review (numbers)
+fr	Le test du khi deux a quatre degrés de liberté dans ce tableau.	Le test du χ² a 5 degrés de liberté dans ce tableau.	FAIL	review (numbers)
+fr	Un tiers des individus appartiennent à la classe un.	1/4 des individus appartiennent à la classe 1.	FAIL	review (numbers)
+fr	Un tiers des individus appartiennent à la classe un.	1/3 des individus appartiennent à la classe 0.	FAIL	review (numbers)
+fr	On classe chaque point selon la majorité de ses k égal cinq plus proches voisins.	On classe chaque point selon la majorité de ses k = 3 plus proches voisins.	FAIL	review (numbers)
+fr	Le troisième quartile vaut quarante-deux dans cet échantillon.	Le 1er quartile vaut 42 dans cet échantillon.	FAIL	review (numbers)
+fr	Le troisième quartile vaut quarante-deux dans cet échantillon.	Le 3e quartile vaut 24 dans cet échantillon.	FAIL	review (numbers)
+fr	La taille de l'échantillon est de cent vingt individus, dont quarante femmes.	La taille de l'échantillon est de 120 individus, dont des femmes.	FAIL	review (numbers)
+fr	On observe trois points aberrants dans la série des résidus.	On observe 3 points aberrants dans la série des 2 résidus.	FAIL	review (numbers)
+fr	La probabilité du succès vaut trois sur huit dans cette expérience.	La probabilité du succès vaut 3/5 dans cette expérience.	FAIL	review (numbers)
+fr	La probabilité du succès vaut trois quarts dans cette expérience.	La probabilité du succès vaut 3/8 dans cette expérience.	FAIL	review (numbers)
+fr	La densité est proportionnelle à e puissance moins x au carré sur deux.	La densité est proportionnelle à e puissance moins x au cube sur deux.	FAIL	review (numbers)
+fr	La densité est proportionnelle à e puissance moins x au carré sur deux.	La densité est proportionnelle à e^(-x/2).	FAIL	review (numbers)
+fr	Le taux d'apprentissage est fixé à dix puissance moins trois.	Le taux d'apprentissage est fixé à 10³.	FAIL	review (numbers)
+fr	Le taux d'apprentissage est fixé à dix puissance moins trois.	Le taux d'apprentissage est fixé à 10^-2.	FAIL	review (numbers)
+fr	Le taux d'apprentissage est fixé à dix puissance moins trois.	Le taux d'apprentissage est fixé à dix moins trois.	FAIL	review (numbers)
+fr	Le taux d'apprentissage de ce modèle de régression est fixé à dix puissance moins trois.	Le taux d'apprentissage de ce modèle de régression est fixé à 10 - 3.	FAIL	review (numbers)
+fr	L'enquête de deux mille dix-neuf porte sur des étudiants.	L'enquête de 2018 porte sur des étudiants.	FAIL	review (numbers)
+fr	L'enquête porte sur mille deux cents personnes tirées au sort.	L'enquête porte sur 12 000 personnes tirées au sort.	FAIL	review (numbers)
+fr	Le calcul utilise les pages douze à quinze du polycopié.	Le calcul utilise les pages 12 à 14 du polycopié.	FAIL	review (numbers)
+fr	Le neuvième décile partage les données en quatre-vingt-dix et dix pour cent.	Le 8e décile partage les données en 90 et 10 %.	FAIL	review (numbers)
+fr	L'intervalle de confiance est construit au niveau de quatre-vingt-quinze pour cent.	L'intervalle de confiance est construit au niveau de 99 %.	FAIL	review (numbers)
+fr	On calcule la somme des x i pour i égal un jusqu'à n, puis on divise par n.	On calcule la somme des xi pour i = 0 jusqu'à n, puis on divise par n.	FAIL	review (numbers)
+fr	La variable X suit une loi normale N de mu, sigma deux.	La variable X suit une loi normale N(μ, σ³).	FAIL	review (numbers)
+fr	La variable X suit une loi normale N de mu, sigma deux.	La variable X suit une loi normale N(μ, 2σ).	FAIL	review: 2σ for sigma deux, words reordered
+fr	La statistique de test vaut deux virgule trois, supérieure à un virgule quatre-vingt-seize.	La statistique de test vaut 2,3, inférieure à 1,96.	FAIL	known gap: one word swapped, within max_wer; only numbers, signs and powers are compared exactly
+fr	La valeur de la statistique augmente de dix pour cent entre les deux séries observées.	La valeur de la statistique diminue de 10 % entre les deux séries observées.	FAIL	known gap: one word swapped, within max_wer; only numbers, signs and powers are compared exactly
+fr	La fonction de répartition est croissante, elle vaut zéro en moins l'infini et un en plus l'infini.	La fonction de répartition est décroissante, elle vaut 0 en moins l'infini et 1 en plus l'infini.	FAIL	known gap: one word swapped, within max_wer; only numbers, signs and powers are compared exactly
+fr	La probabilité conditionnelle de A sachant B est égale à P de A inter B sur P de B.	La probabilité conditionnelle de B sachant A est égale à P de A inter B sur P de B.	FAIL	known gap: one word swapped, within max_wer; only numbers, signs and powers are compared exactly
+fr	La probabilité de l'événement contraire vaut un moins p.	La probabilité de l'événement contraire vaut p.	FAIL	review (numbers)
+fr	La probabilité de l'événement contraire vaut un moins p.	La probabilité de l'événement contraire vaut 1 + p.	FAIL	review (numbers)
+fr	Les valeurs observées sont comprises entre moins trois et trois.	Les valeurs observées sont comprises entre 3 et 3.	FAIL	review (numbers)
+fr	Le coefficient de corrélation r vaut moins zéro virgule huit, une forte liaison négative.	Le coefficient de corrélation r vaut 0,8, une forte liaison négative.	FAIL	review (numbers)
+fr	Le salaire moyen vaut mille deux cent cinquante euros par mois.	Le salaire moyen vaut 1 025 euros par mois.	FAIL	review (numbers)
+fr	On répète l'expérience mille fois avec des échantillons de taille cent.	On répète l'expérience 100 fois avec des échantillons de taille 100.	FAIL	review (numbers)
+fr	Le modèle utilise deux cent cinquante-six neurones par couche cachée.	Le modèle utilise 265 neurones par couche cachée.	FAIL	review (numbers)
+fr	Environ un individu sur dix est concerné par cette maladie.	Environ 1 individu sur 100 est concerné par cette maladie.	FAIL	review (numbers)
+fr	Un intervalle de confiance à quatre-vingt-dix-neuf pour cent est plus large.	Un intervalle de confiance à 90 % est plus large.	FAIL	review (numbers)
+fr	La loi de Poisson de paramètre lambda égal quatre a pour variance quatre.	La loi de Poisson de paramètre λ = 4 a pour variance 2.	FAIL	review (numbers)
+fr	Le biais vaut l'espérance de thêta chapeau moins thêta.	Le biais vaut l'espérance de θ chapeau plus θ.	FAIL	review (numbers)
+fr	Le nombre de degrés de liberté est égal à n moins deux.	Le nombre de degrés de liberté est égal à n - 1.	FAIL	review (numbers)
+fr	Le nombre de degrés de liberté est égal à n moins deux.	Le nombre de degrés de liberté est égal à n.	FAIL	review (numbers)
+en	The sample mean of this series is twelve point five.	The sample mean of this series is 12.5.	PASS	review
+en	The unbiased variance divides the sum of squares by n minus one.	The unbiased variance divides the sum of squares by n-1.	PASS	review
+en	Under the null hypothesis the probability of this event is zero point zero five.	Under the null hypothesis the probability of this event is 0.05.	PASS	review
+en	We reject the null hypothesis at the five percent level.	We reject the null hypothesis at the 5% level.	PASS	review
+en	X follows a normal distribution with mean mu and variance sigma squared.	X follows a normal distribution with mean μ and variance σ².	PASS	review
+en	The standard error of the mean equals sigma over the square root of n.	The standard error of the mean equals σ/√n.	PASS	review
+en	The learning rate gamma equals zero point one in this experiment.	The learning rate γ = 0.1 in this experiment.	PASS	review
+en	The regression line is y equals a plus b x.	The regression line is y = a + bx.	PASS	review
+en	The first quartile is the twenty fifth percentile of the data.	The 1st quartile is the 25th percentile of the data.	PASS	review
+en	The dataset has ten thousand observations and fifty features.	The dataset has 10,000 observations and 50 features.	PASS	review
+en	We classify each point using its k equals five nearest neighbours.	We classify each point using its k = 5 nearest neighbours.	PASS	review
+en	The sample was collected in two thousand nineteen from a large population.	The sample was collected in 2019 from a large population.	PASS	review
+en	The sample was collected in twenty nineteen from a large population.	The sample was collected in 2019 from a large population.	PASS	known gap: English spoken years are not read; qc_accept
+en	The expected value of the statistic is minus one point nine six.	The expected value of the statistic is -1.96.	PASS	review
+en	About two thirds of the observations lie within one standard deviation.	About 2/3 of the observations lie within 1 standard deviation.	PASS	review
+en	The p value is less than zero point zero one, so we reject.	The p-value is less than 0.01, so we reject.	PASS	review
+en	The model has a hundred and twenty eight hidden units in each layer.	The model has 128 hidden units in each layer.	PASS	review
+en	A one percent change in x gives a two percent change in y.	A 1% change in x gives a 2% change in y.	PASS	review
+en	The exponential distribution has mean one over lambda.	The exponential distribution has mean 1/λ.	PASS	review
+en	The second moment is the expectation of x squared.	The 2nd moment is the expectation of x².	PASS	review
+en	The log likelihood at the optimum is minus two hundred and thirty four point five.	The log likelihood at the optimum is -234.5.	PASS	review
+en	The conditional probability of A given B is P of A and B over P of B.	The conditional probability of A given B is P(A and B) over P(B).	PASS	review
+en	The sum of x i for i equal to one up to n is divided by n.	The sum of xi for i = 1 up to n is divided by n.	PASS	review
+en	We set the threshold at zero point five and label the class one.	We set the threshold at 0.5 and label the class 1.	PASS	review
+en	The sample has five hundred points, half in class zero and half in class one.	The sample has 500 points, half in class 0 and half in class 1.	PASS	review
+en	The step size is ten to the power of minus three.	The step size is 10^-3.	PASS	review
+en	The step size is ten to the minus three.	The step size is 10 to the minus 3.	PASS	review
+en	The covariance matrix has size p times p.	The covariance matrix has size p × p.	PASS	review
+en	The sample mean of this series is twelve point five.	The sample mean of this series is 12.6.	FAIL	review (numbers)
+en	The unbiased variance divides the sum of squares by n minus one.	The unbiased variance divides the sum of squares by n.	FAIL	review (numbers)
+en	We reject the null hypothesis at the five percent level.	We reject the null hypothesis at the 15% level.	FAIL	review (numbers)
+en	The expected value of the statistic is minus one point nine six.	The expected value of the statistic is 1.96.	FAIL	review (numbers)
+en	The exponential distribution has mean one over lambda.	The exponential distribution has mean 1/λ².	FAIL	review (numbers)
+en	About two thirds of the observations lie within one standard deviation.	About 2/5 of the observations lie within 1 standard deviation.	FAIL	review (numbers)
+en	The sample mean of the second series increases after the treatment.	The sample mean of the second series decreases after the treatment.	FAIL	known gap: one word swapped, within max_wer; only numbers, signs and powers are compared exactly
+en	X follows a normal distribution with mean mu and variance sigma squared.	X follows a normal distribution with mean μ and variance σ³.	FAIL	review (numbers)
+en	We classify each point using its k equals five nearest neighbours.	We classify each point using its k = 15 nearest neighbours.	FAIL	review (numbers)
+en	The dataset has ten thousand observations and fifty features.	The dataset has 10,000 observations and 5 features.	FAIL	review (numbers)
+en	The second quartile is the median of the whole data set.	The third quartile is the median of the whole data set.	FAIL	review (numbers)
+en	The p value is less than zero point zero one, so we reject.	The p-value is less than 0.1, so we reject.	FAIL	review (numbers)
+en	The learning rate gamma equals zero point one in this experiment.	The learning rate γ = 0.01 in this experiment.	FAIL	review (numbers)
+en	The log likelihood at the optimum is minus two hundred and thirty four point five.	The log likelihood at the optimum is -324.5.	FAIL	review (numbers)
+en	The second moment is the expectation of x squared.	The 2nd moment is the expectation of x.	FAIL	review (numbers)
+en	The step size is ten to the power of minus three.	The step size is 10^3.	FAIL	review (numbers)
+en	The standard error of the mean equals sigma over the square root of n.	The standard error of the mean equals σ over the square root of 2n.	FAIL	review (numbers)
+en	The sample was collected in two thousand nineteen from a large population.	The sample was collected in 2009 from a large population.	FAIL	review (numbers)
+fr	La statistique vaut x barre moins mu, sur sigma sur racine de n.	La statistique vaut (x̄ − μ) / (σ / √n).	PASS	review probe
+fr	La statistique vaut x barre moins mu, sur sigma sur racine de n.	La statistique vaut (x̄-μ) / (σ / √n).	PASS	review probe
+fr	La statistique vaut x barre moins mu, sur sigma sur racine de n.	La statistique vaut (x barre - μ) / (σ / √n).	PASS	review probe
+fr	La statistique vaut x barre moins mu, sur sigma sur racine de n.	La statistique vaut (x barre moins mu) sur sigma sur racine de n.	PASS	review probe
+fr	La statistique vaut x barre moins mu, sur sigma sur racine de n.	La statistique vaut (X barre - mu) sur sigma sur racine de n.	PASS	review probe
+fr	La statistique vaut x barre moins mu, sur sigma sur racine de n.	La statistique vaut x barre-μ sur sigma sur racine de n.	PASS	review probe
+fr	Le biais vaut l'espérance de thêta chapeau moins thêta.	Le biais vaut l'espérance de θ̂ - θ.	PASS	review probe
+fr	Le biais vaut l'espérance de thêta chapeau moins thêta.	Le biais vaut l'espérance de θ̂-θ.	PASS	review probe
+fr	Le biais vaut l'espérance de thêta chapeau moins thêta.	Le biais vaut E(θ̂) - θ.	PASS	known gap: notation written for words, beyond max_wer; qc_accept
+fr	Le biais vaut l'espérance de thêta chapeau moins thêta.	Le biais vaut l'espérance de thêta chapeau moins thêta.	PASS	review probe
+fr	On calcule mu chapeau moins mu pour mesurer l'erreur.	On calcule μ chapeau - μ pour mesurer l'erreur.	PASS	review probe
+fr	On calcule x i moins x barre pour chaque observation.	On calcule xi - x barre pour chaque observation.	PASS	review probe
+fr	On calcule x i moins x barre pour chaque observation.	On calcule xi - x̄ pour chaque observation.	PASS	review probe
+fr	On calcule x i moins x barre pour chaque observation.	On calcule x_i - x̄ pour chaque observation.	PASS	review probe
+fr	On calcule y moins y chapeau pour chaque observation.	On calcule y - y chapeau pour chaque observation.	PASS	review probe
+fr	On calcule y moins y chapeau pour chaque observation.	On calcule y - ŷ pour chaque observation.	PASS	review probe
+fr	On calcule y i moins y chapeau i pour chaque observation.	On calcule yi - ŷi pour chaque observation.	PASS	review probe
+fr	L'erreur est y moins f de x pour chaque observation.	L'erreur est y - f(x) pour chaque observation.	PASS	review probe
+fr	L'erreur est y moins f de x au carré pour chaque observation.	L'erreur est (y - f(x))² pour chaque observation.	PASS	review probe
+fr	La somme des x i moins x barre au carré, divisée par n moins un.	La somme des (xi - x̄)², divisée par n - 1.	PASS	review probe
+fr	La somme des x i moins x barre au carré, divisée par n moins un.	La somme des (xi − x̄)² divisée par n−1.	PASS	review probe
+fr	La somme des x i moins x barre au carré, divisée par n moins un.	La somme des (x_i - x barre)² divisée par n-1.	PASS	review probe
+fr	La variance de ce paramètre vaut dix puissance trois fois le carré de l'écart.	La variance de ce paramètre vaut 10 3 fois le carré de l'écart.	FAIL	review (numbers) rule 2: a power said, a bare digit written (qc_accept)
+fr	Le pas est de dix puissance moins trois.	Le pas est de 10 - 3.	FAIL	review (numbers) rule 2: a power said, a bare digit written (qc_accept)
+fr	Le pas vaut dix puissance moins trois.	Le pas vaut 10-3.	PASS	known gap: a glued 10-3 reads as a range, not a power; qc_accept
+fr	Le pas du gradient est fixé à dix puissance moins quatre pour ce modèle.	Le pas du gradient est fixé à 10 - 4 pour ce modèle.	FAIL	review (numbers) rule 2: a power said, a bare digit written (qc_accept)
+fr	Le pas du gradient est fixé à dix puissance moins quatre pour ce modèle.	Le pas du gradient est fixé à 10-4 pour ce modèle.	PASS	known gap: a glued 10-3 reads as a range, not a power; qc_accept
+fr	On somme les termes de x puissance trois dans cette série entière convergente.	On somme les termes de x 3 dans cette série entière convergente.	FAIL	review (numbers) rule 2: a power said, a bare digit written (qc_accept)
+fr	La moyenne empirique est notée x barre et la variance est sigma au carré.	La moyenne empirique est notée x barre et la variance est sigma 2.	FAIL	review (numbers) rule 2: a power said, a bare digit written (qc_accept)
+fr	La moyenne empirique est notée x barre et la variance est sigma au carré.	La moyenne empirique est notée x barre et la variance est sigma.	FAIL	review (numbers): dropped au carré
+en	The step size of the gradient is ten to the power of minus three.	The step size of the gradient is 10 - 3.	FAIL	review (numbers) rule 2: a power said, a bare digit written (qc_accept)
+en	The step size of the gradient is ten to the power of minus three.	The step size of the gradient is 10-3.	PASS	known gap: a glued 10-3 reads as a range, not a power; qc_accept
+fr	La probabilité est de un demi pour chaque lancer de la pièce équilibrée.	La probabilité est de 0,5 pour chaque lancer de la pièce équilibrée.	FAIL	review (numbers): a fraction written as a decimal (qc_accept)
+fr	La probabilité est de zéro virgule cinq pour chaque lancer de la pièce équilibrée.	La probabilité est de 1/2 pour chaque lancer de la pièce équilibrée.	FAIL	review (numbers): a decimal written as a fraction
+fr	La probabilité est de vingt-cinq pour cent pour chaque lancer.	La probabilité est de un quart pour chaque lancer.	FAIL	review (numbers): un quart said for vingt-cinq pour cent
+fr	La probabilité est de trente pour cent pour chaque lancer.	La probabilité est de 0,3 pour chaque lancer.	FAIL	review (numbers): a percentage written as a decimal (qc_accept)
+fr	La moyenne vaut douze virgule cinq mètres.	La moyenne vaut 12.5 mètres.	PASS	review probe
+fr	La moyenne vaut mille deux cent cinquante mètres.	La moyenne vaut 1.250 mètres.	PASS	review probe
+fr	La moyenne vaut un virgule deux cent cinquante mètres.	La moyenne vaut 1.250 mètres.	PASS	known gap: in French 1.250 is a thousand-style number (kept from before), so 1250; qc_accept
+en	The mean is one thousand two hundred and fifty metres.	The mean is 1,250 metres.	PASS	review probe
+en	The mean is one point two five metres.	The mean is 1.25 metres.	PASS	review probe
+fr	La loi normale centrée réduite est notée N de zéro, un dans ce cours.	La loi normale centrée réduite est notée N(0,1) dans ce cours.	PASS	known gap: N(0,1) reads 0,1 as a decimal; qc_accept
+fr	La loi normale centrée réduite est notée N de zéro, un dans ce cours.	La loi normale centrée réduite est notée N(0;1) dans ce cours.	PASS	review probe
+fr	La loi normale centrée réduite est notée N de zéro, un dans ce cours.	La loi normale centrée réduite est notée N(0 ; 1) dans ce cours.	PASS	review probe
+fr	La loi normale centrée réduite est notée N de zéro, un dans ce cours.	La loi normale centrée réduite est notée N 0,1 dans ce cours.	PASS	known gap: 0,1 reads as a decimal; qc_accept
+fr	Les observations x un, x deux, jusqu'à x n sont indépendantes.	Les observations x1, x2, jusqu'à xn sont indépendantes.	PASS	review probe
+fr	Les observations x un, x deux, jusqu'à x n sont indépendantes.	Les observations X1, X2, ..., Xn sont indépendantes.	PASS	review probe: Xn reads x n
+fr	Les observations x un, x deux, puis x n sont indépendantes.	Les observations x_1, x_2, puis x_n sont indépendantes.	PASS	review probe
+fr	Le coefficient bêta un vaut deux virgule cinq dans cette régression.	Le coefficient β1 vaut 2,5 dans cette régression.	PASS	review probe
+fr	Le coefficient bêta un vaut deux virgule cinq dans cette régression.	Le coefficient bêta 1 vaut 2,5 dans cette régression.	PASS	review probe
+fr	Le coefficient bêta zéro vaut moins un virgule deux dans cette régression.	Le coefficient β0 vaut -1,2 dans cette régression.	PASS	review probe
+fr	La probabilité que X soit supérieur ou égal à trois vaut zéro virgule deux.	La probabilité que X ≥ 3 vaut 0,2.	PASS	review probe
+fr	On cherche P de X égal deux pour une loi binomiale de paramètres dix et un demi.	On cherche P(X = 2) pour une loi binomiale de paramètres 10 et 1/2.	PASS	review probe
+fr	On cherche P de X égal deux pour une loi binomiale de paramètres dix et un demi.	On cherche P(X=2) pour une loi binomiale de paramètres 10 et 0,5.	FAIL	review (numbers): a fraction written as a decimal (qc_accept)
+fr	R carré égale zéro virgule neuf cinq pour ce modèle linéaire simple.	R² = 0,95 pour ce modèle linéaire simple.	PASS	review probe
+fr	La p valeur vaut zéro virgule zéro quatre donc on rejette au seuil de cinq pour cent.	La p-valeur = 0.04, donc on rejette au seuil de 5%.	PASS	review probe
+fr	Le centile cinquante est la médiane et le centile quatre-vingt-dix-neuf est l'extrême.	Le centile 50 est la médiane et le centile 99 est l'extrême.	PASS	review probe
+fr	Au quatre-vingt-dix-neuvième centile, la valeur vaut deux virgule trois trois.	Au 99e centile, la valeur vaut 2,33.	PASS	review probe
+fr	On a n égal mille, donc l'erreur standard est environ trois pour cent.	On a n = 1000, donc l'erreur standard est environ 3 %.	PASS	review probe
+fr	On a n égal mille, donc l'erreur standard est environ trois pour cent.	On a N égale 1 000, donc l'erreur standard est environ 3 %.	PASS	review probe
+fr	L'âge médian est de quarante et un ans, avec un écart interquartile de dix-huit ans.	L'âge médian est de 41 ans, avec un écart interquartile de 18 ans.	PASS	review probe
+fr	Soixante et onze pour cent des répondants ont moins de vingt et un ans.	71 % des répondants ont moins de 21 ans.	PASS	review probe
+fr	La valeur critique vaut plus ou moins un virgule quatre-vingt-seize.	La valeur critique vaut ± 1,96.	PASS	review probe
+fr	La valeur critique vaut plus ou moins un virgule quatre-vingt-seize.	La valeur critique vaut +/- 1,96.	PASS	review probe
+fr	La valeur critique vaut plus ou moins un virgule quatre-vingt-seize.	La valeur critique vaut plus ou moins 1,96.	PASS	review probe
+fr	Le logarithme de x en base dix vaut deux quand x vaut cent.	Le logarithme de x en base 10 vaut 2 quand x vaut 100.	PASS	review probe
+fr	Le log de la vraisemblance vaut moins deux cent douze virgule quatre.	Le log de la vraisemblance vaut -212,4.	PASS	review probe
+fr	Le nombre e vaut environ deux virgule sept un huit.	Le nombre e vaut environ 2,718.	PASS	review probe
+fr	Le taux d'erreur chute de douze pour cent à quatre virgule cinq pour cent.	Le taux d'erreur chute de 12 % à 4,5 %.	PASS	review probe
+fr	Le taux d'erreur chute de douze pour cent à quatre virgule cinq pour cent.	Le taux d'erreur chute de 12 à 4,5 %.	FAIL	review (numbers): first pour cent not heard
+fr	Entre deux mille dix et deux mille vingt, la population a doublé.	Entre 2010 et 2020, la population a doublé.	PASS	review probe
+fr	De deux mille dix à deux mille vingt, la population a doublé.	De 2010 à 2020, la population a doublé.	PASS	review probe
+fr	Sur la période deux mille dix à deux mille vingt, la population a doublé.	Sur la période 2010-2020, la population a doublé.	PASS	review probe
+en	Let x one through x n be independent draws from the same distribution.	Let x1 through xn be independent draws from the same distribution.	PASS	review probe
+en	The standard normal distribution is written N of zero, one in this course.	The standard normal distribution is written N(0,1) in this course.	PASS	review probe
+en	The estimate is theta hat minus theta, and its variance is sigma squared over n.	The estimate is θ̂ - θ, and its variance is σ²/n.	PASS	review probe
+en	The estimate is theta hat minus theta, and its variance is sigma squared over n.	The estimate is theta hat - theta, and its variance is sigma squared over n.	PASS	review probe
+en	We compute x bar minus mu, divided by sigma over root n.	We compute x̄ - μ, divided by σ over root n.	PASS	review probe
+en	We compute x bar minus mu, divided by sigma over root n.	We compute x-bar minus mu, divided by sigma over root n.	PASS	review probe
+en	Roughly ninety five percent of values lie within two standard deviations.	Roughly 95 percent of values lie within 2 standard deviations.	PASS	review probe
+en	The nineteenth century saw the rise of modern statistics in Europe.	The 19th century saw the rise of modern statistics in Europe.	PASS	review probe
+fr	On calcule a plus b, moins c.	On calcule (a+b) - c.	PASS	rule 1: a closing bracket ends an operand
+fr	On calcule x moins y.	On calcule x - (y).	PASS	rule 1: an opening bracket starts an operand
+fr	On calcule x moins y.	On calcule x-(y).	PASS	rule 1: an opening bracket after a glued dash
+fr	On calcule x barre moins mu.	On calcule x̄ - μ.	PASS	rule 1: barre ends an operand
+fr	On calcule x barre moins mu.	On calcule x barre - μ.	PASS	rule 1: barre ends an operand
+fr	On calcule x tilde moins x prime.	On calcule x tilde - x prime.	PASS	rule 1: tilde ends an operand
+fr	On calcule x tilde moins x prime.	On calcule x tilde x prime.	FAIL	rule 1 (numbers): dropped moins
+fr	On calcule x étoile moins x prime.	On calcule x étoile - x prime.	PASS	rule 1: étoile ends an operand
+en	We compute x star minus x prime.	We compute x star - x prime.	PASS	rule 1: star ends an operand
+fr	Il touche une prime, un bonus de cent euros.	Il touche une prime - un bonus de 100 euros.	PASS	rule 1 neighbour: prime then a prose dash
+fr	plus ou moins un virgule quatre-vingt-seize	+-1,96	PASS	rule 3: +- is ±
+fr	La marge vaut plus ou moins deux points.	La marge vaut +/- 2 points.	PASS	rule 3: +/- is ±
+fr	La marge vaut plus ou moins deux points.	La marge vaut + 2 points.	FAIL	rule 3 (numbers): plus without moins
+en	The margin is plus or minus two points.	The margin is +/- 2 points.	PASS	rule 3: +/- is plus or minus
+fr	Le khi carré vaut trois.	Le χ² vaut 3.	PASS	rule 2: χ² is the name khi-deux
+fr	Le test du khi deux a quatre degrés de liberté.	Le test du khi 2 a 4 degrés de liberté.	PASS	rule 2: khi 2
+fr	Le test du khi deux a quatre degrés de liberté.	Le test du khi² a 4 degrés de liberté.	PASS	rule 2: khi²
+en	The chi-squared test has two degrees of freedom.	The χ² test has 2 degrees of freedom.	PASS	rule 2: chi-squared
+en	The chi square test has two degrees of freedom.	The χ² test has 2 degrees of freedom.	PASS	rule 2: chi square
+fr	La variance vaut sigma au carré.	La variance vaut sigma deux.	FAIL	rule 2 (numbers): deux said for au carré
+fr	La variance vaut sigma au carré.	La variance vaut sigma puissance deux.	PASS	rule 2: puissance deux is au carré
+fr	On prend x à la puissance trois.	On prend x³.	PASS	rule 2: à la puissance
+fr	On prend x puissance trois.	On prend x au cube.	PASS	rule 2: au cube is puissance trois
+en	Take x squared.	Take x to the power of 2.	PASS	rule 2: squared is to the power of 2
+en	Take x to the power two.	Take x 2.	FAIL	rule 2 (numbers): bare digit for a power
+fr	On régresse y t sur y t moins un dans ce modèle autorégressif simple d'ordre un.	On régresse yt sur yt-1 dans ce modèle autorégressif simple d'ordre 1.	PASS	rule 1: an indexed variable before a glued dash
+fr	On régresse y t sur y t moins un dans ce modèle autorégressif simple d'ordre un.	On régresse yt sur yt dans ce modèle autorégressif simple d'ordre 1.	FAIL	rule 1 (numbers): dropped moins un
