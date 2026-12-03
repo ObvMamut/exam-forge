@@ -2,7 +2,8 @@
 
 For each job it writes a 440 Hz tone lasting 0.06 s per character of the text, at
 22.05 kHz; stores ``{"text", "seed"}`` next to the WAV (``<out stem>.json``) for the
-fake transcriber; and appends one JSON line per job to ``$FAKE_ENGINE_LOG`` when set.
+fake transcriber; and appends one JSON line per job (text, seed, voice, speed, lang) to
+``$FAKE_ENGINE_LOG`` when set.
 ``FAKE_ENGINE_FAIL=1`` makes it exit 3 before writing anything.
 """
 
@@ -22,6 +23,7 @@ def main() -> int:
     parser.add_argument("--voice", required=True)
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--speed", type=float, required=True)
+    parser.add_argument("--lang")
     parser.add_argument("jobs")
     args = parser.parse_args()
     if os.environ.get("FAKE_ENGINE_FAIL") == "1":
@@ -50,7 +52,7 @@ def main() -> int:
             with open(log, "a", encoding="utf-8") as f:
                 f.write(json.dumps({
                     "text": job["text"], "seed": seed,
-                    "voice": args.voice, "speed": args.speed,
+                    "voice": args.voice, "speed": args.speed, "lang": args.lang,
                 }) + "\n")
         print(json.dumps({"out": job["out"], "seconds": n / RATE}), flush=True)
     return 0

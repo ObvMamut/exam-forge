@@ -464,11 +464,15 @@ def test_engine_path_env_registers_and_overrides(monkeypatch):
 
 def test_run_worker_follows_the_contract(fake, tmp_path):
     out = tmp_path / "a.wav"
-    results = engines.run_worker("fake", "fr_FR-fake", 7, 1.25, [{"text": "abcde", "out": str(out)}])
+    results = engines.run_worker(
+        "fake", "fr_FR-fake", 7, 1.25, [{"text": "abcde", "out": str(out)}], lang="fr",
+    )
     assert results == [{"out": str(out), "seconds": pytest.approx(0.3)}]
     with wave.open(str(out), "rb") as w:
         assert (w.getnchannels(), w.getsampwidth()) == (1, 2)
-    assert _jobs(fake) == [{"text": "abcde", "seed": 7, "voice": "fr_FR-fake", "speed": 1.25}]
+    assert _jobs(fake) == [
+        {"text": "abcde", "seed": 7, "voice": "fr_FR-fake", "speed": 1.25, "lang": "fr"},
+    ]
 
 
 def test_run_worker_failure_names_the_engine(fake, tmp_path, monkeypatch):

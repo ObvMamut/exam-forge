@@ -2,8 +2,9 @@
 
 It runs with the Python of its own venv, where ``piper-tts`` is installed, and so never
 imports ``forge``. ``--voice`` is the path of the voice's ``.onnx``; its config is the
-``.onnx.json`` next to it. ``--seed`` (and a job's ``seed``) has no effect: piper draws
-its noise inside the ONNX model, so a retry is a fresh draw anyway.
+``.onnx.json`` next to it, and the voice sets the language, so ``--lang`` is ignored.
+``--seed`` (and a job's ``seed``) has no effect: piper draws its noise inside the ONNX
+model, so a retry is a fresh draw anyway.
 """
 
 import argparse
@@ -23,6 +24,7 @@ def main() -> int:
     parser.add_argument("--voice", required=True, help="path of the voice .onnx")
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--speed", type=float, required=True, help="higher is faster")
+    parser.add_argument("--lang", help="ignored: the voice sets the language")
     parser.add_argument("jobs", help="JSON list of {text, out, seed?}")
     args = parser.parse_args()
     # stdout carries the result lines only: whatever else writes to fd 1 (the
