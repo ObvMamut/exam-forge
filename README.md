@@ -256,6 +256,8 @@ subscription's usage limits. `forge run` removes the variables that would switch
 to API billing or another provider (`ANTHROPIC_*`, `CLAUDE_CODE_USE_*`,
 `CLAUDE_CODE_API_KEY_*`), so a key left in your shell is not used. It cannot change your
 settings files: if they set an `apiKeyHelper` or an API key, Claude Code uses it.
+`forge exam sit` also runs `claude -p` on your subscription, the same way: one call per
+sit.
 
 Everything else is free and runs on your machine: the checks, XeLaTeX, the lecture
 build, manim and piper.

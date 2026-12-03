@@ -24,7 +24,8 @@ from forge.exam.render import (
     render_exam,
     sujet_page_count,
 )
-from forge.exam.verify import VerifyReport, run_build, source_hashes, verify_exam, write_log, write_state
+from forge.exam.selfcheck import PREDATES_MARKING
+from forge.exam.verify import verify_exam, write_log
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -674,8 +675,8 @@ def test_cli_render_writes_the_hints_sheet(exam, course_dir):
 
 
 @needs_latex
-def test_exam_verified_before_marking_and_hints_still_renders(exam, course_dir, capsys):
-    """An exam on disk from before marking, hint and answer: its verify state still holds."""
+def test_exam_written_before_marking_and_hints_verifies_and_renders(exam, course_dir, capsys):
+    """An exam from before marking, hint and answer: one warning at verify, then sujet and corrigé."""
     def strip(spec):
         for ex in spec["exercises"]:
             for item in ex["body"]:
@@ -683,8 +684,10 @@ def test_exam_verified_before_marking_and_hints_still_renders(exam, course_dir, 
                     item.pop(key, None)
 
     edit_spec(exam, strip)
-    write_state(exam, source_hashes(exam, course_dir), course_dir, run_build(exam))  # as an older verify did
-    write_log(exam, VerifyReport(ok=True))
+    report = verify_exam(exam, load_course(course_dir))
+    assert report.ok, report.text()
+    assert PREDATES_MARKING in report.warnings
+    write_log(exam, report)
     assert main(["render", str(exam), "--course", str(course_dir)]) == 0
     assert (exam / "sujet.pdf").is_file() and (exam / "corrige.pdf").is_file()
     assert not (exam / "indices.pdf").exists()

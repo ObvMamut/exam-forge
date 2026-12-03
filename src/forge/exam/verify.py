@@ -28,11 +28,12 @@ import pickle
 import re
 import signal
 import sys
+import tempfile
 import time
 import traceback
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Iterator, Set
+from contextlib import chdir, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import FrameType, ModuleType
@@ -414,18 +415,22 @@ def _check_figures(exam_dir: Path, spec: ExamSpec, before: dict[str, int | None]
 def _selfcheck(exam_dir: Path, spec: ExamSpec, course: Course) -> list[str]:
     """The exam skill's static rules (``forge exam selfcheck``), as errors: verify OK implies them.
 
+    But for an exam that ``predates_marking``: its missing markings, hints and answers
+    are one warning (``_selfcheck_warnings``), so that it still verifies and renders.
     The out-of-scope rule needs the blueprint; without one ``_check_patterns`` reports it.
     """
-    from forge.exam.selfcheck import check_exam_py, check_spec
+    from forge.exam.selfcheck import check_exam_py, check_spec, predates_marking
 
-    problems = check_exam_py(exam_dir, spec.seed) + check_spec(spec, course.blueprint)
+    problems = check_exam_py(exam_dir, spec.seed)
+    problems += check_spec(spec, course.blueprint, presence=not predates_marking(spec))
     return [f"selfcheck: {p}" for p in problems]
 
 
 def _selfcheck_warnings(spec: ExamSpec) -> list[str]:
-    from forge.exam.selfcheck import integer_warnings
+    from forge.exam.selfcheck import PREDATES_MARKING, integer_warnings, predates_marking
 
-    return [f"selfcheck: {w}" for w in integer_warnings(spec)]
+    old = [PREDATES_MARKING] if predates_marking(spec) else []
+    return old + [f"selfcheck: {w}" for w in integer_warnings(spec)]
 
 
 def _check_points(spec: ExamSpec, course: Course) -> list[str]:
@@ -662,11 +667,16 @@ def _item_checks(
     v: dict[str, Any],
     libs: dict[str, Any],
     expected: dict[tuple[str, int], tuple[Any, str | None]],
+    own: Set[str] = frozenset(),
+    functions: Set[str] = frozenset(),
 ) -> list[str]:
     """Run ``item``'s checks, each after ``code`` (a Code item's) in the same fresh namespace.
 
     ``code`` is the item's reference code at verify and a solver's code in ``forge exam
-    sit``: both run under the same limits. The errors, in check order.
+    sit``: both run under the same limits. For a solver's code, ``own`` names what the
+    reference code defines, taken out of each namespace before ``code`` runs (``build()``
+    may export the same names), and ``functions`` are those of them ``code`` must define.
+    The errors, in check order.
     """
     modules = _watched(libs)
     errors: list[str] = []
@@ -676,9 +686,14 @@ def _item_checks(
         code_err = err = None
         try:
             ns = _fresh(v, libs)
+            for name in own:
+                ns.pop(name, None)
             if code is not None:
                 timeout = max(c.timeout for c in item.checks)
                 _, code_err = _run(code, "exec", ns, timeout, label, "code")
+            missing = sorted(f for f in functions if f not in ns)
+            if code_err is None and missing:
+                code_err = f"{label}: function{'s' if len(missing) > 1 else ''} {', '.join(missing)} not defined"
             if code_err is None:
                 got, err = _run(check.expr, "eval", ns, check.timeout, label, f"check {k} `{check.expr}`")
             if code_err is None and err is None:  # watched: pickling runs exam code
@@ -705,13 +720,24 @@ def run_solver_code(spec: ExamSpec, v: dict[str, Any], codes: dict[str, str]) ->
 
     ``forge exam sit`` scores a solver's code this way: the runner and the limits of
     ``_run_checks``, and every expected value computed and frozen before any of this
-    code runs. Code items missing from ``codes`` are skipped. The errors per item
-    number; an empty list means every check passed.
+    code runs. What an item's reference code defines is out of its namespace, so that a
+    function the solver did not write (or misnamed) is not found in the values of
+    ``build()``; a later item still sees the reference one there. Everything runs in a
+    new temporary working directory, removed after: a relative path (``plt.savefig("x.png")``)
+    writes nothing into the workspace. Code items missing from ``codes`` are skipped.
+    The errors per item number; an empty list means every check passed.
     """
+    from forge.exam.selfcheck import defined
+
     libs = _libs()
     items = [(n, f"Code {n}", item) for n, item in item_numbers(spec) if isinstance(item, Code) and n in codes]
-    expected = _expected_values([(label, item) for _, label, item in items], v, libs)
-    return {n: _item_checks(label, item, codes[n], v, libs, expected) for n, label, item in items}
+    with tempfile.TemporaryDirectory(prefix="forge-sit-code-") as tmp, chdir(tmp):
+        expected = _expected_values([(label, item) for _, label, item in items], v, libs)
+        failures: dict[str, list[str]] = {}
+        for n, label, item in items:
+            functions, own, _ = defined(item.code)
+            failures[n] = _item_checks(label, item, codes[n], v, libs, expected, own, functions)
+    return failures
 
 
 def evaluate_answers(

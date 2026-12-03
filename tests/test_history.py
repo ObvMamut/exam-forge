@@ -1,12 +1,13 @@
 import json
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from forge.cli import main
 from forge.course import load_course
-from forge.exam import history
+from forge.exam import history, sit
 from forge.exam.history import HistoryEntry, recent, record
 from forge.exam.spec import load_spec
 from forge.exam.verify import verify_exam
@@ -144,10 +145,11 @@ def test_old_entries_load_unsat(tmp_path):
     assert recent(history)[0].sat is False
 
 
-def test_cli_history_add_records_whether_the_verified_exam_was_sat(tmp_path, capsys):
+def test_cli_history_add_records_whether_the_verified_exam_was_sat(tmp_path, monkeypatch, capsys):
     exam_dir = verified_exam(tmp_path / "exams" / "x")
     course = FIXTURES / "course_min"
     history_file = tmp_path / "exams" / "history.json"
+    answers = json.dumps({"1.1": {"value": 4.92, "text": "", "code": None}})
 
     def sat() -> bool:
         assert main(["history", "add", str(exam_dir)]) == 0
@@ -155,8 +157,19 @@ def test_cli_history_add_records_whether_the_verified_exam_was_sat(tmp_path, cap
 
     assert sat() is False  # no sit.json
     reply = tmp_path / "reply.txt"
-    reply.write_text(json.dumps({"1.1": {"value": 4.92, "text": "", "code": None}}), encoding="utf-8")
+    reply.write_text(answers, encoding="utf-8")
     assert main(["exam", "sit", str(exam_dir), "--course", str(course), "--reply", str(reply)]) == 0
+    assert sat() is False  # a reply file is not the solver's sit
+
+    real_run = subprocess.run
+
+    def fake_claude(argv, **kwargs):  # the solver, answering without a real claude
+        if argv[0] != "claude":
+            return real_run(argv, **kwargs)
+        return subprocess.CompletedProcess(argv, 0, stdout=answers, stderr="")
+
+    monkeypatch.setattr(sit.subprocess, "run", fake_claude)
+    assert main(["exam", "sit", str(exam_dir), "--course", str(course)]) == 0
     assert sat() is True
 
     # Edited and verified again: the sit was of another spec.

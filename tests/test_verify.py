@@ -20,6 +20,7 @@ from forge.cli import main
 from forge.course import load_course
 from forge.exam import verify
 from forge.exam.compare import close
+from forge.exam.selfcheck import PREDATES_MARKING, selfcheck
 from forge.exam.verify import verify_exam
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -953,21 +954,71 @@ def strip_new_keys(spec) -> None:
                 item.pop(key, None)
 
 
-def test_spec_without_marking_hint_or_answer_fails_naming_each_item(exam, course):
+PRESENCE_ERRORS = [
+    "Question 1.1: no marking (one line per point a marker awards)",
+    "Question 1.1: no hint",
+    "Question 1.1: numeric but no answer (the final number, an expression over the build values)",
+    "Code 1.2: no marking (one line per point a marker awards)",
+    "Code 1.2: no hint",
+    "Question 2.1: no marking (one line per point a marker awards)",
+    "Question 2.1: no hint",
+    "Question 2.1: numeric but no answer (the final number, an expression over the build values)",
+]
+
+
+def test_exam_written_before_marking_and_hints_passes_with_one_warning(exam, course, capsys):
     edit_spec(exam, strip_new_keys)
     report = verify_exam(exam, course)
+    assert report.ok, report.text()
+    assert report.warnings == [PREDATES_MARKING]
+    assert main(["verify", str(exam), "--course", str(COURSE)]) == 0
+    log = (exam / "verify.log").read_text(encoding="utf-8")
+    assert log.splitlines()[:2] == ["OK: 0 errors, 1 warning", f"warning: {PREDATES_MARKING}"]
+    assert [e for e in PRESENCE_ERRORS if e in log] == []
+
+
+def test_selfcheck_keeps_the_presence_rules_for_an_old_exam(exam):
+    edit_spec(exam, strip_new_keys)
+    assert selfcheck(exam) == PRESENCE_ERRORS
+
+
+def test_one_new_key_makes_every_missing_one_an_error(exam, course):
+    """As soon as one item has a marking, a hint or an answer, every item needs all three."""
+    def one_hint(spec):
+        strip_new_keys(spec)
+        body(spec, 0, 1)["hint"] = "Calculer d'abord la moyenne."
+
+    edit_spec(exam, one_hint)
+    report = verify_exam(exam, course)
     assert not report.ok
-    assert [e for e in report.errors if not e.startswith("selfcheck: ")] == []
+    assert report.errors == [f"selfcheck: {e}" for e in PRESENCE_ERRORS if e != "Question 1.1: no hint"]
+    assert PREDATES_MARKING not in report.warnings
+
+
+def test_empty_marking_list_is_a_new_key(exam, course):
+    def empty_marking(spec):
+        strip_new_keys(spec)
+        body(spec, 1, 1)["marking"] = []
+
+    edit_spec(exam, empty_marking)
+    errors = verify_exam(exam, course).errors
+    assert "selfcheck: Question 2.1: no marking (one line per point a marker awards)" in errors
+    assert len(errors) == len(PRESENCE_ERRORS)
+
+
+def test_out_of_scope_pattern_fails_an_old_exam_too(exam, tmp_path):
+    course_dir = tmp_path / "course"
+    shutil.copytree(COURSE, course_dir)
+    path = course_dir / "blueprint.json"
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        '"id": "confidence-interval",', '"id": "confidence-interval", "out_of_scope": true,'), encoding="utf-8")
+    edit_spec(exam, strip_new_keys)
+    report = verify_exam(exam, load_course(course_dir))
     assert report.errors == [
-        "selfcheck: Question 1.1: no marking (one line per point a marker awards)",
-        "selfcheck: Question 1.1: no hint",
-        "selfcheck: Question 1.1: numeric but no answer (the final number, an expression over the build values)",
-        "selfcheck: Code 1.2: no marking (one line per point a marker awards)",
-        "selfcheck: Code 1.2: no hint",
-        "selfcheck: Question 2.1: no marking (one line per point a marker awards)",
-        "selfcheck: Question 2.1: no hint",
-        "selfcheck: Question 2.1: numeric but no answer (the final number, an expression over the build values)",
+        "selfcheck: Question 2.1: pattern 'confidence-interval' is out of scope in the blueprint "
+        "(the course no longer covers it)"
     ]
+    assert report.warnings == [PREDATES_MARKING]
 
 
 def test_marking_must_sum_to_the_item_points(exam, course):

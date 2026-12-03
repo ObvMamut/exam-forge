@@ -4,8 +4,9 @@ The exam skill runs ``forge history recent`` before planning an exam and
 ``forge history add <exam_dir>`` once the exam is verified and rendered (``add``
 refuses an exam whose ``verify.log`` is missing, failing or stale). The
 history is a JSON list in file order, oldest first; it normally lives at
-``exams/history.json``, next to the exam directories. ``sat`` says whether a
-``forge exam sit`` of the exam as verified was scored (its ``sit.json``).
+``exams/history.json``, next to the exam directories. ``sat`` says whether the
+solver (``claude -p``) sat the exam as verified: its ``sit.json``, not one scored from
+a ``--reply`` file.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ class HistoryEntry(BaseModel):
     context_summary: str
     patterns: list[str]  # one pattern id per gradable item, in exam order
     created: str  # local time, ISO 8601 with offset
-    sat: bool = False  # a sit.json bound to the recorded spec existed (older entries: false)
+    sat: bool = False  # the solver's sit.json bound to the recorded spec existed (older entries: false)
 
 
 def _load(history_path: Path) -> list[HistoryEntry]:

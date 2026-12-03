@@ -26,7 +26,8 @@ It reads ``spec.yaml`` and ``exam.py`` and runs nothing; it reports:
 - a Code item defining a function without a check on the exam data and a check on
   hand-made literal inputs, or defining no function with fewer than two checks;
 - a gradable item without a ``trap``, a ``marking`` or a ``hint``, a ``numeric: true``
-  Question without an ``answer``;
+  Question without an ``answer`` (``forge verify`` lets an exam written before these
+  three keys existed pass with one warning: see ``predates_marking``);
 - with the course's blueprint, an item whose pattern is ``out_of_scope``.
 
 The ``hint`` and each ``marking[].for`` are templated text like the prompt: every rule
@@ -56,6 +57,11 @@ if TYPE_CHECKING:
     from forge.blueprint import Blueprint
 
 LIBS = frozenset({"np", "pd", "plt", "v"})
+MARKING_KEYS = frozenset({"marking", "hint", "answer"})
+PREDATES_MARKING = (
+    "exam written before marking schemes and hints: no marking, hint or answer; "
+    "`forge exam sit` unavailable"
+)
 BUILTINS = frozenset(dir(builtins))
 _INTERP = re.compile(r"<<(.*?)>>", re.DOTALL)
 _TEMPLATE = re.compile(r"<<(.*?)>>|<%(.*?)%>", re.DOTALL)
@@ -344,8 +350,18 @@ def _varying(text: str) -> list[tuple[int, str]]:
     return sorted(set(found))
 
 
-def check_spec(spec: ExamSpec, blueprint: Blueprint | None = None) -> list[str]:
-    """The rules on ``spec``; with ``blueprint``, also no pattern it marks ``out_of_scope``."""
+def predates_marking(spec: ExamSpec) -> bool:
+    """True when no item of ``spec`` sets ``marking``, ``hint`` or ``answer``: an exam
+    written before they existed. As soon as one item sets one, every item needs them."""
+    return not any(MARKING_KEYS & it.model_fields_set for _, it in item_numbers(spec))
+
+
+def check_spec(spec: ExamSpec, blueprint: Blueprint | None = None, *, presence: bool = True) -> list[str]:
+    """The rules on ``spec``; with ``blueprint``, also no pattern it marks ``out_of_scope``.
+
+    ``presence=False`` leaves out the rules that each item has a marking, a hint and,
+    numeric, an answer (``forge verify`` on an exam that ``predates_marking``).
+    """
     problems: list[str] = []
     labelled = [(f"{it.kind.capitalize()} {n}", int(n.split(".")[0]), it) for n, it in item_numbers(spec)]
     if blueprint is not None:
@@ -366,7 +382,7 @@ def check_spec(spec: ExamSpec, blueprint: Blueprint | None = None) -> list[str]:
 
     covered: dict[int, set[str]] = {i: set() for i in range(1, len(spec.exercises) + 1)}
     for label, i, it in labelled:
-        problems += _check_item(label, it, code_funcs, covered[i])
+        problems += _check_item(label, it, code_funcs, covered[i], presence)
 
     for i, ex in enumerate(spec.exercises, start=1):
         fields = [(f"Exercise {i} title", ex.title), (f"Exercise {i} intro", ex.intro)]
@@ -384,7 +400,9 @@ def check_spec(spec: ExamSpec, blueprint: Blueprint | None = None) -> list[str]:
     return problems
 
 
-def _check_item(label: str, it: Question | Code, code_funcs: dict[str, str], covered: set[str]) -> list[str]:
+def _check_item(
+    label: str, it: Question | Code, code_funcs: dict[str, str], covered: set[str], presence: bool = True
+) -> list[str]:
     problems: list[str] = []
     texts = {"prompt": it.prompt, "solution": it.solution, "ref": it.ref, "trap": it.trap, "hint": it.hint}
     texts |= {f"marking {k}": m.for_ for k, m in enumerate(it.marking, start=1)}
@@ -393,11 +411,11 @@ def _check_item(label: str, it: Question | Code, code_funcs: dict[str, str], cov
         problems += _typed_problems(f"{label} {name}", text)
     if not (it.trap or "").strip():
         problems.append(f"{label}: no trap")
-    if not it.marking:
+    if presence and not it.marking:
         problems.append(f"{label}: no marking (one line per point a marker awards)")
-    if not (it.hint or "").strip():
+    if presence and not (it.hint or "").strip():
         problems.append(f"{label}: no hint")
-    if isinstance(it, Question) and it.numeric and not (it.answer or "").strip():
+    if presence and isinstance(it, Question) and it.numeric and not (it.answer or "").strip():
         problems.append(f"{label}: numeric but no answer (the final number, an expression over the build values)")
 
     funcs: set[str] = set()

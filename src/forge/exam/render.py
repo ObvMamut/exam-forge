@@ -301,6 +301,12 @@ def verified_build(exam_dir: Path, course_dir: Path) -> tuple[dict[str, Any], Co
     return state, course, values
 
 
+def refcard_pdf(course: Course) -> Path | None:
+    """The reference card students get with the paper (``forge split`` writes it), if any."""
+    card = course.dir / REFCARD
+    return card if card.is_file() else None
+
+
 def render_exam(
     exam_dir: Path,
     course: Course,
@@ -329,9 +335,9 @@ def render_exam(
     (exam_dir / f"{which}.pdf").unlink(missing_ok=True)  # a failed render leaves no old PDF
     build = exam_dir / "build"
     build.mkdir(exist_ok=True)
-    card_src = course.dir / REFCARD
+    card_src = refcard_pdf(course)
     card_name = None
-    if card_src.is_file() and which != "indices":
+    if card_src is not None and which != "indices":
         shutil.copyfile(card_src, build / REFCARD)
         card_name = REFCARD
     source = build_tex(

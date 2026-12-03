@@ -4,18 +4,21 @@ The solver must never see the correction. ``prepare_paper`` fills a new temporar
 folder, outside the exam directory, the other exams and the course workspace, with
 ``paper.md`` (from the same templated text as ``sujet.pdf``: per exercise its title,
 intro, text items, figure captions, then each item's head and prompt), the figures as
-PNG (``pdftoppm``), the course's ``refcard.txt`` when it has one, and
-``ANSWER_FORMAT.md``. ``claude -p`` runs there on the subscription login
-(``forge.run.child_env``) with the Read and Glob tools only, confined to that folder
-(``--restricted``), with no MCP server, no skill and no settings file, and replies with
-one JSON object ``{"<n.m>": {"value": number|null, "text": str, "code": str|null}}``.
+PNG (``pdftoppm``), ``refcard.txt`` (the text of the reference card ``forge render``
+appends to the paper, when the course has one) and ``ANSWER_FORMAT.md``. ``claude -p``
+runs there on the subscription login (``forge.run.child_env``) with the Read and Glob
+tools only, confined to that folder (``--restricted``), with no MCP server, no skill and
+no settings file, and replies with one JSON object
+``{"<n.m>": {"value": number|null, "text": str, "code": str|null}}``.
 
 ``score`` compares the answers with the verified exam: a Question with an ``answer``
 matches when ``value`` is within ``REL`` or ``ABS`` of it; a Code item matches when every
 one of its checks passes with the solver's ``code`` in place of the reference code
 (``verify.run_solver_code``: verify's runner, under verify's limits); anything else is
 left for review. ``sit.json`` and ``sit.log`` carry the hashes of the verify state they
-were scored against, so ``forge history add`` knows whether the exam as verified was sat.
+were scored against, and ``sit.json`` who answered (``claude``, or ``reply`` for a file
+given with ``--reply``), so ``forge history add`` knows whether the exam as verified was
+sat by the solver. An exam that ``selfcheck.predates_marking`` cannot be sat.
 """
 
 from __future__ import annotations
@@ -29,8 +32,9 @@ import sys
 import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
+from forge.exam.selfcheck import predates_marking
 from forge.exam.spec import Code, ExamSpec, Question, item_numbers, load_spec
 from forge.exam.textfmt import render_text
 from forge.exam.verify import BuildError, evaluate_answers, run_solver_code
@@ -39,6 +43,7 @@ from forge.run import child_env
 if TYPE_CHECKING:
     from forge.course import Course
 
+Source = Literal["claude", "reply"]  # who answered: the solver, or a file given with --reply
 SIT_JSON = "sit.json"
 SIT_LOG = "sit.log"
 REPLY_NAME = "sit.reply.txt"  # the solver's raw reply, for reading and re-scoring
@@ -141,15 +146,30 @@ def prepare_paper(exam_dir: Path, course: Course, spec: ExamSpec, values: dict[s
         (dest / "figures").mkdir()
     for k, path in enumerate(figures, start=1):
         _copy_figure(Path(exam_dir) / path, dest / _figure_name(k, path))
-    cards = []
-    for doc in course.manifest.docs:
-        if doc.kind == "refcard":
-            text = course.dir / "sources" / "docs" / f"{doc.id}.txt"
-            if not text.is_file():
-                raise SitError(f"{text} not found: run forge split {course.dir} first")
-            cards.append(text.read_text(encoding="utf-8"))
-    if cards:
-        (dest / "refcard.txt").write_text("\n\n".join(cards), encoding="utf-8")
+    card = refcard_text(course)
+    if card is not None:
+        (dest / "refcard.txt").write_text(card, encoding="utf-8")
+
+
+def refcard_text(course: Course) -> str | None:
+    """The text of the reference card the students get (``render.refcard_pdf``), if any.
+
+    Extracted like every course PDF (``forge.sources.pdfsplit``: ``pdftotext -layout``),
+    one page after the other.
+    """
+    from pypdf.errors import PyPdfError
+
+    from forge.exam.render import refcard_pdf
+    from forge.sources.pdfsplit import _page_texts
+
+    pdf = refcard_pdf(course)
+    if pdf is None:
+        return None
+    try:
+        pages = _page_texts(pdf)
+    except (RuntimeError, subprocess.CalledProcessError, PyPdfError) as exc:
+        raise SitError(f"{pdf}: cannot extract the reference card's text ({exc})") from exc
+    return "\n\n".join(page.strip("\n") for page in pages) + "\n"
 
 
 def _copy_figure(src: Path, dest: Path) -> None:
@@ -375,10 +395,20 @@ def sit_log(exam_dir: Path, spec: ExamSpec, values: dict[str, Any], hashes: dict
 
 
 def write_results(
-    exam_dir: Path, spec: ExamSpec, values: dict[str, Any], hashes: dict[str, str | None], scores: list[ItemScore]
+    exam_dir: Path,
+    spec: ExamSpec,
+    values: dict[str, Any],
+    hashes: dict[str, str | None],
+    scores: list[ItemScore],
+    source: Source,
 ) -> str:
-    """Write ``sit.json`` and ``sit.log``, both bound to the verified sources by ``hashes``; the log."""
+    """Write ``sit.json`` and ``sit.log``, both bound to the verified sources by ``hashes``; the log.
+
+    ``source`` says who answered: ``claude`` (the solver) or ``reply`` (a file given with
+    ``--reply``). Only a ``claude`` sit counts as sat in the history.
+    """
     data = {
+        "source": source,
         "hashes": hashes,
         "counts": {k: sum(1 for s in scores if s.status == k) for k in ("match", "mismatch", "review")},
         "items": [asdict(s) for s in scores],
@@ -390,12 +420,13 @@ def write_results(
 
 
 def sit_matches(exam_dir: Path, hashes: dict[str, str | None]) -> bool:
-    """True when ``exam_dir`` holds a ``sit.json`` scored against these verify ``hashes``."""
-    path = Path(exam_dir) / SIT_JSON
-    if not path.is_file():
+    """True when ``exam_dir`` holds the ``sit.json`` of a ``claude`` sit scored against
+    these verify ``hashes``; false when it is missing or unreadable."""
+    try:
+        data = json.loads((Path(exam_dir) / SIT_JSON).read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # missing, unreadable, not UTF-8 or not JSON: not sat
         return False
-    data = json.loads(path.read_text(encoding="utf-8"))
-    return isinstance(data, dict) and data.get("hashes") == hashes
+    return isinstance(data, dict) and data.get("source") == "claude" and data.get("hashes") == hashes
 
 
 # --- CLI -------------------------------------------------------------------------------
@@ -411,23 +442,31 @@ def run_sit(exam_dir: Path, course_dir: Path, reply: Path | None = None) -> int:
     if not exam_dir.is_dir():
         print(f"error: {exam_dir} is not a directory", file=sys.stderr)
         return 1
+    saved = exam_dir / REPLY_NAME
     for name in (SIT_JSON, SIT_LOG):  # a failed sit must not leave an old result behind
         (exam_dir / name).unlink(missing_ok=True)
     try:
+        # Read before the last sit's reply goes: --reply may name it, to score it again.
+        given = None if reply is None else Path(reply).read_text(encoding="utf-8")
+        saved.unlink(missing_ok=True)
         state, course, values = verified_build(exam_dir, course_dir)
         spec = load_spec(exam_dir / "spec.yaml")
-        if reply is None:
-            text = ask_solver(exam_dir, course, spec, values)
-        else:
-            text = Path(reply).read_text(encoding="utf-8")
+        if predates_marking(spec):
+            raise SitError(
+                "spec.yaml was written before marking schemes and hints: no item has a marking, "
+                "a hint or an answer to score against; add them to every item, run forge verify, "
+                "then sit it"
+            )
+        text = ask_solver(exam_dir, course, spec, values) if given is None else given
     except (OSError, ValueError, yaml.YAMLError, BuildError, RenderError, SitError) as exc:
+        saved.unlink(missing_ok=True)
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    saved = exam_dir / REPLY_NAME
     saved.write_text(text, encoding="utf-8")
     answers = parse_reply(text, [n for n, _ in item_numbers(spec)])
     if answers is None:
         print(f"error: no JSON object of answers in the solver's reply (saved in {saved})", file=sys.stderr)
         return 1
-    print(write_results(exam_dir, spec, values, state["hashes"], score(spec, values, answers)), end="")
+    source: Source = "claude" if given is None else "reply"
+    print(write_results(exam_dir, spec, values, state["hashes"], score(spec, values, answers), source), end="")
     return 0

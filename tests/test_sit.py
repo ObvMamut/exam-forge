@@ -1,13 +1,19 @@
 """``forge exam sit``: the solver's folder, the claude call, and the scoring (from ``--reply``)."""
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
+import matplotlib
 import pytest
 import yaml
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+from matplotlib.backends.backend_pdf import PdfPages  # noqa: E402
 
 from forge.cli import main
 from forge.course import load_course
@@ -109,6 +115,35 @@ def statuses(exam: Path) -> dict[str, str]:
     return {item["item"]: item["status"] for item in sit_json(exam)["items"]}
 
 
+def items_of(exam: Path) -> dict[str, dict]:
+    return {item["item"]: item for item in sit_json(exam)["items"]}
+
+
+def sit_with(exam: Path, course_dir: Path, tmp_path: Path, answers: dict) -> int:
+    return main(["exam", "sit", str(exam), "--course", str(course_dir), "--reply",
+                 str(reply_file(tmp_path, json.dumps(answers)))])
+
+
+def fake_claude(monkeypatch, reply: str) -> None:
+    """``claude -p`` answers ``reply``; every other command (pdftoppm, pdftotext) runs."""
+    real_run = subprocess.run
+
+    def fake_run(argv, **kwargs):
+        if argv[0] != "claude":
+            return real_run(argv, **kwargs)
+        return subprocess.CompletedProcess(argv, 0, stdout=reply, stderr="")
+
+    monkeypatch.setattr(sit.subprocess, "run", fake_run)
+
+
+def strip_new_keys(spec: dict) -> None:
+    """The spec as written before marking, hint and answer existed."""
+    for ex in spec["exercises"]:
+        for item in ex["body"]:
+            for key in ("marking", "hint", "answer"):
+                item.pop(key, None)
+
+
 # --- scoring from --reply ----------------------------------------------------------------
 
 
@@ -182,14 +217,39 @@ def test_unparsable_reply_fails_and_keeps_it(exam, course_dir, tmp_path, capsys)
     assert not (exam / "sit.json").exists() and not (exam / "sit.log").exists()
 
 
-def test_sit_is_bound_to_the_verified_spec(exam, course_dir, tmp_path):
-    assert main(["exam", "sit", str(exam), "--course", str(course_dir), "--reply",
-                 str(reply_file(tmp_path, json.dumps(ANSWERS)))]) == 0
+def test_sit_is_bound_to_the_verified_spec(exam, course_dir, monkeypatch):
+    fake_claude(monkeypatch, json.dumps(ANSWERS))
+    assert main(["exam", "sit", str(exam), "--course", str(course_dir)]) == 0
     hashes = load_state(exam)["hashes"]
+    assert sit_json(exam)["source"] == "claude"
     assert sit_json(exam)["hashes"] == hashes
     assert f"spec.yaml sha256 {hashes['spec.yaml']}" in (exam / "sit.log").read_text(encoding="utf-8")
     assert sit.sit_matches(exam, hashes)
     assert not sit.sit_matches(exam, hashes | {"spec.yaml": "0" * 64})
+
+
+def test_a_reply_file_is_not_a_sit_by_the_solver(exam, course_dir, tmp_path):
+    assert sit_with(exam, course_dir, tmp_path, ANSWERS) == 0
+    hashes = load_state(exam)["hashes"]
+    assert sit_json(exam)["source"] == "reply" and sit_json(exam)["hashes"] == hashes
+    assert not sit.sit_matches(exam, hashes)
+
+
+@pytest.mark.parametrize("content", [None, b'{"source": "claude", "hashes"', b"\xff\xfe{}", b"[]"],
+                         ids=["missing", "truncated", "not-utf8", "not-an-object"])
+def test_a_missing_or_corrupt_sit_json_is_no_sit(exam, content):
+    if content is not None:
+        (exam / "sit.json").write_bytes(content)
+    assert sit.sit_matches(exam, load_state(exam)["hashes"]) is False
+
+
+def test_the_saved_reply_can_be_scored_again(exam, course_dir, tmp_path):
+    assert sit_with(exam, course_dir, tmp_path, ANSWERS) == 0
+    first = sit_json(exam)
+    saved = exam / "sit.reply.txt"
+    assert main(["exam", "sit", str(exam), "--course", str(course_dir), "--reply", str(saved)]) == 0
+    assert sit_json(exam) == first
+    assert saved.read_text(encoding="utf-8") == json.dumps(ANSWERS)
 
 
 @pytest.mark.parametrize(
@@ -215,13 +275,26 @@ def test_parse_reply(text, expected):
 
 
 def test_stale_verify_refuses(exam, course_dir, tmp_path, capsys):
+    for name in ("sit.json", "sit.log", "sit.reply.txt"):  # from an earlier sit
+        (exam / name).write_text("{}", encoding="utf-8")
     with (exam / "spec.yaml").open("a", encoding="utf-8") as f:
         f.write("\n# edited after verify\n")
     reply = reply_file(tmp_path, json.dumps(ANSWERS))
     assert main(["exam", "sit", str(exam), "--course", str(course_dir), "--reply", str(reply)]) == 1
     err = capsys.readouterr().err
     assert "spec.yaml changed after verify.log" in err and "run forge verify first" in err
-    assert not (exam / "sit.json").exists() and not (exam / "sit.reply.txt").exists()
+    assert [n for n in ("sit.json", "sit.log", "sit.reply.txt") if (exam / n).exists()] == []
+
+
+def test_exam_written_before_marking_and_hints_cannot_be_sat(exam, course_dir, tmp_path, capsys):
+    edit_spec(exam, strip_new_keys)
+    assert verify_exam(exam, load_course(course_dir)).ok
+    (exam / "sit.reply.txt").write_text("{}", encoding="utf-8")  # from an earlier sit
+    assert sit_with(exam, course_dir, tmp_path, ANSWERS) == 1
+    err = capsys.readouterr().err
+    assert "spec.yaml was written before marking schemes and hints" in err
+    assert "add them to every item, run forge verify" in err
+    assert [n for n in ("sit.json", "sit.log", "sit.reply.txt") if (exam / n).exists()] == []
 
 
 def test_unverified_exam_refuses(tmp_path, course_dir, capsys):
@@ -236,12 +309,23 @@ def test_unverified_exam_refuses(tmp_path, course_dir, capsys):
 
 
 def add_refcard(course_dir: Path) -> None:
+    """The course's refcard.pdf (``forge split`` writes it): render appends it to the paper."""
+    with PdfPages(course_dir / "refcard.pdf") as pdf:
+        for page in (1, 2):
+            fig = plt.figure(figsize=(8.27, 11.69))
+            fig.text(0.5, 0.5, f"ZZCARD page {page}")
+            pdf.savefig(fig)
+            plt.close(fig)
+
+
+def add_refcard_doc_text(course_dir: Path) -> None:
+    """A refcard doc's extracted text in the course pack, without refcard.pdf."""
     path = course_dir / "sources" / "manifest.yaml"
     manifest = yaml.safe_load(path.read_text(encoding="utf-8"))
     manifest["docs"].append({"id": "card", "kind": "refcard", "pdf": "sources/card.pdf"})
     path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
     (course_dir / "sources" / "docs").mkdir(parents=True)
-    (course_dir / "sources" / "docs" / "card.txt").write_text("ZZCARD $z_{0.975}$", encoding="utf-8")
+    (course_dir / "sources" / "docs" / "card.txt").write_text("ZZDOCTEXT", encoding="utf-8")
 
 
 def files_in(folder: Path) -> dict[str, bytes]:
@@ -274,9 +358,21 @@ def test_the_sit_folder_holds_only_the_paper(exam, course_dir, tmp_path):
     assert "intervalle de confiance à 95 \\%" in paper
     assert "$z = 1.96$" in paper
     assert "![Histogramme des durées de trajet.](figures/fig1.png)" in paper
-    assert files["refcard.txt"].decode("utf-8") == "ZZCARD $z_{0.975}$"
+    # The card the students get: the text of the course's refcard.pdf, page after page.
+    assert " ".join(files["refcard.txt"].decode("utf-8").split()) == "ZZCARD page 1 ZZCARD page 2"
     answer_format = files["ANSWER_FORMAT.md"].decode("utf-8")
     assert "- `1.2`: code to write" in answer_format and "- `2.2`: question" in answer_format
+
+
+def test_the_solver_gets_no_card_when_the_students_get_none(exam, course_dir, tmp_path):
+    """A refcard doc's text but no refcard.pdf: render appends no card, and the solver gets none."""
+    add_refcard_doc_text(course_dir)
+    _, course, values = verified_build(exam, course_dir)
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    prepare_paper(exam, course, load_spec(exam / "spec.yaml"), values, folder)
+    assert set(files_in(folder)) == {"paper.md", "ANSWER_FORMAT.md", "figures/fig1.png"}
+    assert sit.refcard_text(course) is None
 
 
 def test_sit_runs_claude_in_a_bare_folder(exam, course_dir, monkeypatch, capsys):
@@ -370,3 +466,93 @@ def test_odd_values_are_mismatches(exam, course_dir, tmp_path, value, detail):
                  str(reply_file(tmp_path, json.dumps(answers)))]) == 0
     item = next(i for i in sit_json(exam)["items"] if i["item"] == "1.1")
     assert item["status"] == "mismatch" and item["detail"].startswith(detail)
+
+
+# --- the solver's code -------------------------------------------------------------------
+
+REDUIRE = "def reduire(x):\n    return centrer(x) / np.std(x, ddof=1)\n"
+
+
+def export_centrer(exam: Path, course_dir: Path) -> None:
+    """build() also returns a centrer, and a later Code 2.3 calls it (the reference one)."""
+    path = exam / "exam.py"
+    text = path.read_text(encoding="utf-8").replace(
+        '        "ic_haut": moyenne + marge,\n', '        "ic_haut": moyenne + marge,\n        "centrer": centrer,\n'
+    )
+    path.write_text(text + "\n\ndef centrer(x):\n    return x - np.mean(x)\n", encoding="utf-8")
+
+    def add_code(spec: dict) -> None:
+        body = spec["exercises"][1]["body"]
+        body[1]["points"] = 8
+        body[1]["marking"][2]["points"] = 1
+        body.append({
+            "kind": "code",
+            "points": 1,
+            "pattern": "histogram-code",
+            "prompt": "Écrire une fonction \\texttt{reduire(x)} qui divise \\texttt{centrer(x)} par "
+                      "l'écart-type corrigé de \\texttt{x}.",
+            "solution": "On divise la série centrée par son écart-type corrigé.",
+            "code": REDUIRE,
+            "checks": [
+                {"expr": "reduire(duree)", "expect": "(duree - moyenne) / ecart_type"},
+                {"expr": "reduire(np.array([1.0, 2.0, 6.0]))", "expect": "[-2 / 7 ** 0.5, -1 / 7 ** 0.5, 3 / 7 ** 0.5]"},
+            ],
+            "ref": "TEST101 ch1",
+            "trap": "Diviser par l'écart-type non corrigé.",
+            "space": "M",
+            "marking": [{"points": 1, "for": "la division par l'écart-type corrigé"}],
+            "hint": "Reprendre la fonction de l'exercice 1.",
+        })
+
+    edit_spec(exam, add_code)
+    report = verify_exam(exam, load_course(course_dir))
+    assert report.ok, report.text()
+
+
+def test_misnamed_function_is_a_mismatch_though_build_exports_the_name(exam, course_dir, tmp_path):
+    export_centrer(exam, course_dir)
+    centre = "def centre(x):\n    return x - np.mean(x)\n\nplt.hist(centre(duree), bins=8)\n"
+    answers = ANSWERS | {"1.2": {"value": None, "text": "", "code": centre},
+                         "2.3": {"value": None, "text": "", "code": REDUIRE}}
+    assert sit_with(exam, course_dir, tmp_path, answers) == 0
+    items = items_of(exam)
+    assert (items["1.2"]["status"], items["1.2"]["detail"]) == ("mismatch", "Code 1.2: function centrer not defined")
+    assert items["2.3"]["status"] == "match"
+
+
+def test_correct_function_matches_though_build_exports_the_name(exam, course_dir, tmp_path):
+    export_centrer(exam, course_dir)
+    answers = ANSWERS | {"1.2": {"value": None, "text": "", "code": "def centrer(x):\n    return x - x.mean()\n"},
+                         "2.3": {"value": None, "text": "", "code": REDUIRE}}
+    assert sit_with(exam, course_dir, tmp_path, answers) == 0
+    items = items_of(exam)
+    assert (items["1.2"]["status"], items["1.2"]["detail"]) == ("match", "all 4 checks pass")
+    assert (items["2.3"]["status"], items["2.3"]["detail"]) == ("match", "all 2 checks pass")
+
+
+def test_later_item_calls_the_reference_function_not_the_solvers(exam, course_dir, tmp_path):
+    """The solver's centrer (np.median: wrong) fails 1.2 only: 2.3 calls the reference one."""
+    export_centrer(exam, course_dir)
+    assert sit_with(exam, course_dir, tmp_path, ANSWERS | {"2.3": {"value": None, "text": "", "code": REDUIRE}}) == 0
+    assert statuses(exam) == {"1.1": "match", "1.2": "mismatch", "2.1": "mismatch", "2.2": "review", "2.3": "match"}
+
+
+def test_solver_code_writes_nothing_into_the_workspace(exam, course_dir, tmp_path, monkeypatch):
+    """Relative paths land in a temporary working directory; the cwd is restored, even after an error."""
+    monkeypatch.chdir(tmp_path)
+    writes = (
+        "def centrer(x):\n    return x - x.mean()\n\nplt.hist(centrer(duree))\nplt.savefig('fig.png')\n"
+        "with open('notes.txt', 'w') as f:\n    f.write('z')\n"
+    )
+    reply = reply_file(tmp_path, json.dumps(ANSWERS | {"1.2": {"value": None, "text": "", "code": writes}}))
+    before = set(files_in(tmp_path))
+    assert main(["exam", "sit", str(exam), "--course", str(course_dir), "--reply", str(reply)]) == 0
+    assert statuses(exam)["1.2"] == "match"
+    sat_files = {f"exams/{exam.name}/{name}" for name in ("sit.json", "sit.log", "sit.reply.txt")}
+    assert set(files_in(tmp_path)) - before == sat_files
+    assert Path.cwd() == tmp_path
+
+    moves = "import os\nos.chdir(os.path.expanduser('~'))\nraise ValueError('boom')\n"
+    assert sit_with(exam, course_dir, tmp_path, ANSWERS | {"1.2": {"value": None, "text": "", "code": moves}}) == 0
+    assert "ValueError: boom" in items_of(exam)["1.2"]["detail"]
+    assert Path.cwd() == tmp_path and os.getcwd() == str(tmp_path)

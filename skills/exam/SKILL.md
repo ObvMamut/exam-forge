@@ -497,7 +497,11 @@ the item's own checks, through verify's runner; anything else is left for review
 writes `sit.json` and prints `sit.log`: a table, then for each `mismatch` and `review`
 item the sitter's full answer next to the solution. It takes a few minutes: give the Bash
 call its longest timeout (600000 ms). It refuses a stale verify, as render does. On `no
-JSON object of answers`, the reply is in `sit.reply.txt`: sit once more.
+JSON object of answers`, the reply is in `sit.reply.txt`: sit once more. `--reply FILE`
+scores a saved reply again without calling claude; such a sit does not count as sat in
+the history. An exam written before marking schemes and hints (no item has `marking`,
+`hint` or `answer`) verifies with one warning but cannot be sat: give every item all
+three, verify, then sit.
 
 For every `mismatch` and `review` item, find out which side is wrong, then act:
 
@@ -558,7 +562,7 @@ forge history add <exam_dir>
 It refuses an exam whose `verify.log` is missing or failing, or whose sources changed
 since, so record after the last verify. It appends the exam to `history.json` next
 to the exam directory (re-adding a directory replaces its entry), with `sat`: whether
-the exam as verified was sat.
+the solver sat the exam as verified (a `--reply` sit does not count).
 
 ### 11. Report
 
