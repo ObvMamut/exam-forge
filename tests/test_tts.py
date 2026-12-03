@@ -442,7 +442,7 @@ def test_check_clip_rules():
     # Letters the narration spells out are one word, glued, spaced or dotted.
     for heard in ("Les KNN.", "Les K N N.", "les k.n.n.", "Les k-nn."):
         assert qc.check_clip(["Les k-nn.", "Les ka-ène-ène."], heard, spelt=["knn"], **ok)[1] is None
-    assert "exactly" in qc.check_clip(["Les k-nn."], "Les KNN.", **ok)[1]
+    assert "variables differ" in qc.check_clip(["Les k-nn."], "Les KNN.", **ok)[1]
     assert "exactly" in qc.check_clip(["Les k-nn."], "Les KMN.", spelt=["knn"], **ok)[1]
     # Speaking rate outside 0.5x-1.8x the median.
     assert "speaking rate" in qc.check_clip([sentence], sentence, **{**ok, "rate": 4.9})[1]
@@ -455,6 +455,13 @@ def test_check_clip_rules():
     ("fr", "i, i, dé", "iid"),
     ("fr", "k N N", "knn"),
     ("fr", "i grec, double vé, ixe, zède", "ywxz"),
+    ("fr", "hache té ème el", "html"),
+    ("fr", "ère ème esse e", "rmse"),
+    # The whole alphabet as French speakers spell it.
+    ("fr", "a bé cé dé e effe gé hache i ji ka elle ème ène o pé qu ère esse té u vé "
+           "double vé ixe i grec zède", "abcdefghijklmnopqrstuvwxyz"),
+    ("fr", "a bé cé dé eu ef gé ache i ji ka el emme enne o pé ku erre es té u vé "
+           "doublevé iks igrec zed", "abcdefghijklmnopqrstuvwxyz"),
     ("fr", "Bèze", None),
     ("fr", "dé", None),  # one letter is no abbreviation
     ("fr", "de Bèze", None),
@@ -462,11 +469,80 @@ def test_check_clip_rules():
     ("en", "eye eye dee", "iid"),
     ("en", "kay en en", "knn"),
     ("en", "double u, why", "wy"),
+    ("en", "aitch tee em el", "html"),
+    ("en", "a bee cee dee ee ef gee aitch i jay kay el em en o pee cue ar ess tee u vee "
+           "double u ex wye zed", "abcdefghijklmnopqrstuvwxyz"),
+    ("en", "ay be see dee e eff gee haitch eye jay kay ell em en oh pee queue are es tea "
+           "you vee double you ex why zee", "abcdefghijklmnopqrstuvwxyz"),
     ("en", "x bar", None),
     ("de", "ka en en", None),
 ])
 def test_letter_names(lang, spoken, letters):
     assert qc.letter_names(spoken, lang) == letters
+
+
+def _variables(text: str, lang: str) -> list[str]:
+    return [t.word for t in qc.tokens(text, lang) if t.variable]
+
+
+@pytest.mark.parametrize("lang, text, variables", [
+    ("fr", "Prenons n observations.", ["n"]),
+    ("fr", "Prenons l'observation, il n'y a qu'elle.", []),  # elisions
+    ("fr", "Il y a k voisins. Y a-t-il un biais ?", ["k"]),  # the y of il y a, the t of a-t-il
+    ("fr", "Le score vaut a fois x plus b, à peu près.", ["x", "b"]),  # « a » and « à » are words
+    ("fr", "x barre, y chapeau et les x i", ["x", "y", "x", "i"]),
+    ("fr", "ène, ixe, i grec, ka, zède, double vé", ["n", "x", "y", "k", "z", "w"]),
+    ("fr", "On répète 10 x, 2x3, 20 h 10, 5 m.", []),  # a times sign, units
+    ("fr", "On fait deux n comparaisons, 2n en tout.", ["n", "n"]),
+    ("fr", "Le modèle n°3 et y = a + bx.", ["y", "b", "x"]),
+    ("fr", "Les k-nn et e puissance x.", ["k", "x"]),  # e is the constant
+    ("en", "Take n observations; the model's error is z.", ["n", "z"]),
+    ("en", "I think a sample of size n is fine, e.g. here.", ["n", "g"]),
+    ("en", "The line is y = ax + b, not by 2.", ["y", "x", "b"]),
+    ("fr", "y = -ax et a - bx, une prévision ex-post.", ["y", "x", "b", "x"]),
+])
+def test_one_letter_variables(lang, text, variables):
+    assert _variables(text, lang) == variables
+
+
+def test_variables_must_be_heard_in_order():
+    ok = dict(lang="fr", max_wer=0.2, rate=1.0, median_rate=0.0)
+    sentence = "Pour n assez grand, la moyenne suit une loi normale."
+    for heard in (sentence, "Pour N assez grand, la moyenne suit une loi normale.",
+                  "Pour ène assez grand, la moyenne suit une loi normale.",
+                  "Pour haine assez grand, la moyenne suit une loi normale."):
+        assert qc.check_clip([sentence], heard, **ok)[1] is None, heard
+    error, reason = qc.check_clip([sentence], "Pour assez grand, la moyenne suit une loi normale.", **ok)
+    assert error < 0.2 and reason == "variables differ: expected n, heard none"
+    reason = qc.check_clip([sentence], "Pour l'assez grand, la moyenne suit une loi normale.", **ok)[1]
+    assert reason == "variables differ: expected n, heard none"  # an elided l is no n
+    sentence = "La variable y dépend de x dans ce modèle."
+    reason = qc.check_clip([sentence], "La variable x dépend de y dans ce modèle.", **ok)[1]
+    assert reason == "variables differ: expected y, x, heard x, y"
+    # A word that sounds like a letter's name may stand for an expected variable only.
+    knn, cases = "Les k plus proches voisins votent ici.", "Les cas plus proches voisins votent ici."
+    assert qc.check_clip([knn], cases, **ok)[1] is None
+    assert qc.check_clip([cases], knn, **ok)[1] == "variables differ: expected none, heard k"
+    # Numbers are compared first.
+    assert qc.check_clip([sentence], "La variable 1 dépend de x dans ce modèle.", **ok)[1].startswith(
+        "numbers differ"
+    )
+
+
+def test_a_decimal_tail_is_compared_as_written_or_said():
+    def places(text, lang="fr"):
+        return [(f"{t.value}", t.places) for t in qc.tokens(text, lang) if t.kind == "num"]
+
+    assert places("un virgule vingt, 1,20") == [("1.20", 2), ("1.20", 2)]
+    assert places("un virgule deux, 1,2") == [("1.2", 1), ("1.2", 1)]
+    assert places("trois virgule zéro cinq, 3,05") == [("3.05", 2), ("3.05", 2)]
+    assert places("deux virgule cinq millions, 2,5 millions, 2 500 000") == [("2500000", 0)] * 3
+    assert qc.tokens("1,20", "fr") != qc.tokens("1,2", "fr")
+    assert qc.tokens("1.50", "en") == qc.tokens("one point five zero", "en")
+    ok = dict(lang="fr", max_wer=0.2, rate=1.0, median_rate=0.0)
+    assert qc.check_clip(["La pente vaut un virgule cinq."], "La pente vaut 1,50.", **ok)[1] == (
+        "numbers differ: expected 1,5, heard 1,50"
+    )
 
 
 def test_spelt_letters_come_from_the_pronunciation_entries():
@@ -1000,6 +1076,18 @@ def test_spoken_text_applies_pronunciation_whole_words_longest_first():
     assert spoken_text("Rien.", {}) == "Rien."
 
 
+def test_spoken_text_keeps_the_stop_of_a_key_that_ends_the_sentence():
+    from forge.video.tts import spoken_text
+
+    rules = {"i.i.d.": "i, i, dé", "etc.": "et cetera."}
+    assert spoken_text("Les observations sont i.i.d.", rules) == "Les observations sont i, i, dé."
+    assert spoken_text("Les observations sont i.i.d. ", rules) == "Les observations sont i, i, dé. "
+    # Inside the sentence the stop is the key's own; a value with its own stop keeps one.
+    assert spoken_text("Des i.i.d. tirages.", rules) == "Des i, i, dé tirages."
+    assert spoken_text("Des lois, etc.", rules) == "Des lois, et cetera."
+    assert spoken_text("Sont-elles i.i.d. ?", rules) == "Sont-elles i, i, dé ?"
+
+
 def test_clip_key_formula(fake, monkeypatch):
     import forge.video.tts as tts_module
     from forge.video.spec import VideoSpec
@@ -1379,14 +1467,14 @@ def test_no_qc_still_rejects_a_silent_take(fake, tmp_path, monkeypatch, capsys):
     proj = _project(tmp_path / "b", TWO_SCENES)
     assert _tts(proj, "--no-qc") == 1
     err = capsys.readouterr().err
-    assert "1 clip(s) came out silent 3 times" in err
+    assert "1 clip(s) came out 3 times with no sound, or too quiet to use (peak below about -42" in err
     assert f'scene intro, sentence 1: "{quiet}"' in err
     assert not (proj / "audio" / "clips" / f"{_key(quiet)}.wav").exists()
     assert not (proj / "audio" / "intro.wav").exists() and not (proj / "timings.json").exists()
 
 
 @needs_ffmpeg
-def test_the_check_fails_a_silent_take_whatever_is_heard(fake, tmp_path, monkeypatch):
+def test_the_check_fails_a_silent_take_whatever_is_heard(fake, tmp_path, monkeypatch, capsys):
     quiet = "On commence."
     # The fake transcriber hears the sentence even in silence; the take still fails.
     monkeypatch.setenv("FAKE_ENGINE_SILENT", json.dumps({quiet: [1234]}))
@@ -1395,14 +1483,42 @@ def test_the_check_fails_a_silent_take_whatever_is_heard(fake, tmp_path, monkeyp
     assert json.loads((proj / "audio" / "qc.json").read_text())[_key(quiet)]["seed"] == 1235
     monkeypatch.setenv("FAKE_ENGINE_SILENT", json.dumps({quiet: [1234, 1235, 1236]}))
     proj = _project(tmp_path / "b", TWO_SCENES)
+    capsys.readouterr()
     assert _tts(proj) == 1
     assert json.loads((proj / "audio" / "qc.json").read_text())[_key(quiet)]["failed"] == (
-        "the take is silent"
+        "no sound, or too quiet to use (peak below about -42 dBFS)"
     )
-    # Nor does qc_accept clear it.
+    # qc_accept cannot clear it, so the listing offers no qc_accept entry for it.
+    err = capsys.readouterr().err
+    assert "scene intro, sentence 1: no sound, or too quiet to use" in err
+    assert "qc_accept" not in err
     extra = '"qc_accept": [{"text": "On commence.", "heard": "On commence."}]'
     proj = _project(tmp_path / "c", TWO_SCENES, extra)
     assert _tts(proj) == 1
+
+
+@needs_ffmpeg
+def test_a_take_too_quiet_to_use_is_silent_once_finished(tmp_path):
+    """The trim takes away a take whose peak is below about -42 dBFS (a sine)."""
+    import math
+    import struct
+    import wave
+
+    from forge.video.tts import _silent, finish_clip
+
+    for peak_db, silent in ((-40, False), (-44, True)):
+        raw, out = tmp_path / f"{peak_db}.wav", tmp_path / f"{peak_db}.trim.wav"
+        amplitude = 32767 * 10 ** (peak_db / 20)
+        with wave.open(str(raw), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(24_000)
+            w.writeframes(b"".join(
+                struct.pack("<h", round(amplitude * math.sin(2 * math.pi * 220 * i / 24_000)))
+                for i in range(24_000)
+            ))
+        finish_clip(raw, out)
+        assert _silent(out) == silent, peak_db
 
 
 @needs_ffmpeg

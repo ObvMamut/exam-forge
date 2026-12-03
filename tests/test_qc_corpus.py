@@ -201,7 +201,9 @@ def test_the_test_speller():
 
 
 def _num(value: str | int) -> list[qc.Token]:
-    return [qc.Token("num", value=Decimal(value))]
+    """The number as one token; its decimal places as written ("7.30" has 2)."""
+    value = Decimal(value)
+    return [qc.Token("num", value=value, places=max(0, -value.as_tuple().exponent))]
 
 
 _RANGES = [(0, 20), (21, 99), (100, 999), (1000, 999_999), (10**6, 10**9 - 1), (10**9, 10**12 - 1)]
