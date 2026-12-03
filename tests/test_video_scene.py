@@ -940,6 +940,51 @@ def _frames_project(tmp_path: Path) -> Path:
     return tmp_path
 
 
+def _flat_clip(path: Path, grey: int, seconds: float) -> None:
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+         f"color=black:s=320x180:r=10:d={seconds},format=gray,geq=lum={grey}",
+         "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv420p", str(path)],
+        check=True,
+    )
+
+
+@needs_ffmpeg
+def test_frames_cuts_ranks_the_cuts_and_writes_one_sheet(tmp_path, capsys):
+    """Each scene's last frame beside the next one's first: a continued picture scores
+    about 0 (the very last frame is the one compared), a new one high; d has no render."""
+    pytest.importorskip("PIL")
+    from forge.cli import main
+    from forge.video.frames import CUT_TILE, GAP
+
+    (tmp_path / "video.yaml").write_text(
+        "title: T\nscenes:\n" + "".join(
+            f"  - id: {i}\n    cls: {i.upper()}\n    narration: Un.\n" for i in "abcd"))
+    (tmp_path / "render").mkdir()
+    _numbered_clip(tmp_path / "render" / "a.mp4", 6)  # its last frame: grey 4 * 59
+    _flat_clip(tmp_path / "render" / "b.mp4", 236, 2)
+    _flat_clip(tmp_path / "render" / "c.mp4", 0, 2)
+    assert main(["video", "frames", str(tmp_path), "--cuts"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "d: not rendered, its cuts are left out"
+    assert len(lines) == 3 and lines[1].endswith("b -> c")
+    assert float(lines[1].split()[0]) > 0.8
+    sheet = tmp_path / "frames" / "cuts.png"
+    assert lines[2] == f"1 of 2 cuts differ by more than 0.001: look at {sheet}"
+    assert _size(sheet)[0] == 2 * CUT_TILE + GAP
+    # No sentence sheets: --cuts only looks at the cuts.
+    assert sorted(p.name for p in (tmp_path / "frames").iterdir()) == ["cuts.png"]
+
+
+def test_cut_score_is_the_share_of_pixels_changed_visibly():
+    """Compression noise (a few grey levels) is not a change."""
+    from forge.video.frames import cut_score
+
+    assert cut_score(bytes([10, 20, 30]), bytes([10, 20, 30])) == 0
+    assert cut_score(bytes([0, 0]), bytes([255, 0])) == pytest.approx(0.5)
+    assert cut_score(bytes([0, 100]), bytes([15, 85])) == 0
+
+
 @needs_ffmpeg
 def test_frames_writes_one_tile_per_sentence_and_skips_fresh_sheets(tmp_path):
     from forge.video.frames import GAP, frames

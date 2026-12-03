@@ -22,7 +22,7 @@ from pathlib import Path
 from forge.video import kitdoc
 from forge.video.assemble import assemble, srt_cues
 from forge.video.check import check
-from forge.video.frames import frames
+from forge.video.frames import cuts, frames
 from forge.video.render import render, render_scene
 from forge.video.spec import VideoScene, VideoSpec, load_spec, split_sentences
 from forge.video.tts import tts
@@ -74,10 +74,13 @@ def register(sub: argparse._SubParsersAction) -> None:
     add("assemble", "mux, pad and concatenate into lecture.mp4/.srt",
         lambda a: assemble(a.dir))
     f = add("frames", "contact sheet of each scene: one frame per sentence, before the next starts",
-            lambda a: frames(a.dir, a.scene, a.full))
+            lambda a: cuts(a.dir) if a.cuts else frames(a.dir, a.scene, a.full))
     f.add_argument("--scene", action="append", help="only this scene id (repeat for several)")
     f.add_argument("--full", action="store_true",
                    help="also write each frame at full resolution as frames/<id>/NN.png")
+    f.add_argument("--cuts", action="store_true",
+                   help="instead, frames/cuts.png: each scene's last frame beside the next "
+                        "one's first, the most different cuts printed")
     c = add("check", "list static scenes, play counts and the total duration",
             lambda a: check(a.dir, a.scene))
     c.add_argument("--scene", action="append", help="only this scene id (repeat for several)")
