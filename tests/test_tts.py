@@ -136,9 +136,58 @@ def test_digits_in_the_heard_text_compare_as_words():
     heard = "La somme vaut 291, soit 1 000 moins 709."
     assert qc.normalise(heard, "fr") == qc.normalise(written, "fr")
     assert qc.normalise("It costs 1,000 dollars.", "en") == ["it", "costs", "one", "thousand", "dollars"]
-    # A decimal comma stays two numbers in French; other languages keep digits.
-    assert qc.normalise("1,5", "fr") == ["un", "cinq"]
+    # Other languages compare digits as digits.
     assert qc.normalise("Es kostet 291 Euro.", "de") == ["es", "kostet", "291", "euro"]
+
+
+_OK = dict(max_wer=0.2, rate=10.0, median_rate=10.0)
+
+
+@pytest.mark.parametrize("lang, written, heard", [
+    ("fr", "Le seuil vaut trente pour cent.", "Le seuil vaut 30 %."),
+    ("en", "The correlation is zero point four five.", "The correlation is 0.45."),
+    ("en", "About thirty percent.", "About 30%."),
+    ("fr", "Soit cinq pour cent.", "Soit 5 %."),
+    ("fr", "La moyenne vaut zéro virgule quarante-cinq.", "La moyenne vaut 0,45."),
+    ("fr", "L'écart type vaut un virgule zéro huit.", "L'écart-type vaut 1,08."),
+    ("fr", "Le quantile vaut un virgule quatre-vingt-seize.", "Le quantile vaut 1,96."),
+    ("fr", "Avec n égal à deux cent quatre-vingt-onze.", "Avec n égal à 291."),
+    # Both readings of a French decimal part, and a decimal point.
+    ("fr", "Soit zéro virgule quatre cinq.", "Soit 0,45."),
+    ("fr", "On trouve zéro virgule quarante-cinq.", "On trouve 0.45."),
+    ("fr", "Soit trois pour mille.", "Soit 3 ‰."),
+    ("en", "Three per mille.", "3‰."),
+    ("fr", "Le premier et la première, puis le deuxième.", "Le 1er et la 1re, puis le 2e."),
+    ("fr", "La première ligne et la vingt et unième.", "La 1ère ligne et la 21ème."),
+    ("fr", "Les deuxièmes valeurs.", "Les 2es valeurs."),
+    ("en", "The first, second, third and fourth rows.", "The 1st, 2nd, 3rd and 4th rows."),
+    ("en", "The twenty-first and the ninetieth.", "The 21st and the 90th."),
+    ("fr", "La température vaut moins trois.", "La température vaut −3."),
+    ("fr", "Il vaut moins zéro virgule cinq.", "Il vaut -0,5."),
+    ("en", "It is minus three.", "It is -3."),
+    ("fr", "Il y a deux mille cinq cents cas.", "Il y a 2\u202f500 cas."),
+    ("fr", "Soit mille virgule cinq.", "Soit 1 000,5."),
+    ("en", "One thousand point two five.", "1,000.25."),
+])
+def test_numbers_heard_as_digits_pass_the_check(lang, written, heard):
+    assert qc.check_clip([written], heard, lang, **_OK) == (0.0, None)
+
+
+def test_a_wrong_number_still_fails():
+    wer, reason = qc.check_clip(["Soit trente pour cent."], "Soit 13 %.", "fr", **_OK)
+    assert wer == 0.25 and "word error rate" in reason
+    assert qc.check_clip(["Trente pour cent."], "13 %.", "fr", **_OK)[1] is not None
+    assert qc.check_clip(["Soit zéro virgule quarante-cinq."], "Soit 0,54.", "fr", **_OK)[1]
+    assert qc.check_clip(["Il vaut moins trois."], "Il vaut 3.", "fr", **_OK)[1]
+
+
+@pytest.mark.parametrize("n, words", [
+    (2, "deuxième"), (5, "cinquième"), (9, "neuvième"), (11, "onzième"),
+    (21, "vingt et unième"), (80, "quatre-vingtième"), (200, "deux centième"),
+    (1000, "millième"),
+])
+def test_french_ordinals(n, words):
+    assert qc.ordinal_words(n, "fr") == words
 
 
 def test_wer():
@@ -551,14 +600,78 @@ def test_no_qc_skips_the_transcript_check(fake, tmp_path, monkeypatch, capsys):
     assert set(read_timings(proj).scenes) == {"intro", "suite"}
 
 
-def test_tts_needs_a_voice_language_for_the_check(fake, tmp_path):
+@needs_ffmpeg
+def test_clips_made_under_no_qc_are_checked_by_the_next_run(fake, tmp_path, monkeypatch, capsys):
+    bad = "On commence."
+    monkeypatch.setenv("FAKE_HEARD", json.dumps({bad: {"1234": "Rien du tout."}}))
+    proj = _project(tmp_path / "v", TWO_SCENES)
+    assert _tts(proj, "--no-qc") == 0
+    assert "the next run without --no-qc checks them" in capsys.readouterr().err
+    jobs = len(_jobs(fake))
+    assert _tts(proj) == 0
+    assert [(j["text"], j["seed"]) for j in _jobs(fake)[jobs:]] == [(bad, 1235)]
+    records = json.loads((proj / "audio" / "qc.json").read_text())
+    texts = ["Bonjour à tous.", bad, "Voici la suite.", "Et la fin du cours."]
+    assert {k: r["seed"] for k, r in records.items()} == {
+        _key(t): 1235 if t == bad else 1234 for t in texts
+    }
+    # Checked once: a third run has nothing to do.
+    assert _tts(proj) == 0
+    assert len(_jobs(fake)) == jobs + 1
+
+
+@needs_ffmpeg
+def test_an_unchecked_clip_that_fails_leaves_the_cache(fake, tmp_path, monkeypatch):
+    bad = "On commence."
+    proj = _project(tmp_path / "v", TWO_SCENES)
+    assert _tts(proj, "--no-qc") == 0
+    monkeypatch.setenv("FAKE_HEARD", json.dumps(
+        {bad: {"1234": "Rien.", "1235": "Rien.", "1236": "Rien."}}
+    ))
+    assert _tts(proj) == 1
+    assert not (proj / "audio" / "clips" / f"{_key(bad)}.wav").exists()
+    assert _key(bad) not in json.loads((proj / "audio" / "qc.json").read_text())
+
+
+@needs_ffmpeg
+def test_qc_records_are_saved_after_each_round(fake, tmp_path, monkeypatch):
+    """A transcriber that dies in the retry round keeps the first round's records."""
+    bad = "On commence."
+    monkeypatch.setenv("FAKE_HEARD", json.dumps({bad: {"1234": "Rien du tout."}}))
+    monkeypatch.setenv("FAKE_TRANSCRIBER_CRASH_SEED", "1235")
+    proj = _project(tmp_path / "v", TWO_SCENES)
+    with pytest.raises(SystemExit, match="whisper worker failed"):
+        _tts(proj)
+    records = json.loads((proj / "audio" / "qc.json").read_text())
+    assert set(records) == {_key(t) for t in
+                            ["Bonjour à tous.", "Voici la suite.", "Et la fin du cours."]}
+
+
+def test_check_language_comes_from_lang_then_the_voice_name():
+    from forge.video.spec import VideoSpec
+    from forge.video.tts import narration_language
+
+    def spec(**kw):
+        return VideoSpec.model_validate({"title": "T", **kw})
+
+    assert narration_language(spec(voice="fr_FR-siwis-medium")) == "fr"
+    assert narration_language(spec(voice="en_US-lessac-medium")) == "en"
+    assert narration_language(spec(voice="narrator-1", lang="en")) == "en"
+    assert narration_language(spec(voice="fr_FR-siwis-medium", lang="en")) == "en"
+    with pytest.raises(SystemExit, match="set `lang:` in video.yaml"):
+        narration_language(spec(voice="narrator-1"))
+
+
+def test_tts_needs_a_language_for_the_check(fake, tmp_path):
     from forge.video.tts import tts
 
     proj = _project(tmp_path / "v", TWO_SCENES)
-    text = (proj / "video.yaml").read_text().replace("fr_FR-fake", "Narrator 2")
+    text = (proj / "video.yaml").read_text().replace("fr_FR-fake", "narrator-2")
     (proj / "video.yaml").write_text(text)
-    with pytest.raises(SystemExit, match="--no-qc"):
+    with pytest.raises(SystemExit, match="set `lang:` in video.yaml"):
         tts(proj)
+    (proj / "video.yaml").write_text(text[:-1] + ', "lang": "fr"}')
+    assert tts(proj) == 0
 
 
 # --- assemble ------------------------------------------------------------------
@@ -640,6 +753,7 @@ def test_assemble_subtitles_chapters_and_loudness_follow_timings(fake, tmp_path)
     assert float(chapters[1]["start_time"]) == pytest.approx(offsets[2], abs=1e-3)
     assert float(chapters[1]["end_time"]) == pytest.approx(sum(parts), abs=1e-3)
 
+    assert not (proj / "build" / "concat.mp4").exists()
     audio = _probe_json(lecture, "-select_streams", "a", "-show_entries", "stream=sample_rate")
     assert audio["streams"][0]["sample_rate"] == "48000"
     loud = subprocess.run(

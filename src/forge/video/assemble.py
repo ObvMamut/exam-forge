@@ -132,6 +132,7 @@ def assemble(project: Path) -> int:
                 "-c:v", "copy", "-af", loudnorm, "-c:a", "aac", "-ar", "48000", "-ac", "1",
                 str(tmp))
         tmp.replace(lecture)
+        joined.unlink()
     _write_if_changed(project / "lecture.srt", srt_cues(
         [(timings.scenes[s.id], offset) for s, offset in zip(spec.scenes, offsets)]
     ))

@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import statistics
 import sys
 import wave
@@ -97,29 +98,45 @@ def _worker_voice(spec: VideoSpec) -> str | None:
     return str(onnx)
 
 
-_LANGUAGE = re.compile(r"([a-z]{2,3})(?:[_-]|$)")
+_PIPER_VOICE = re.compile(r"([a-z]{2,3})_[A-Z]{2}-")
 
 
-def _language(voice: str) -> str:
-    """The narration's language, from the voice name (``fr_FR-siwis-medium``: fr)."""
-    match = _LANGUAGE.match(voice)
+def narration_language(spec: VideoSpec) -> str:
+    """The language the transcript check listens for: ``lang``, else the voice's locale."""
+    if spec.lang:
+        return spec.lang
+    match = _PIPER_VOICE.match(spec.voice)
     if not match:
         raise SystemExit(
-            f"cannot tell the narration language from the voice name {voice!r} "
-            "(expected e.g. fr_FR-siwis-medium); the transcript check needs it, "
-            "or skip the check with --no-qc"
+            f"cannot tell the narration's language from the voice {spec.voice!r}: "
+            "set `lang:` in video.yaml (e.g. `lang: fr`), or skip the transcript "
+            "check with --no-qc"
         )
     return match.group(1)
 
 
 class _Clips:
-    """Synthesis of the missing clips into ``audio/clips``, with the transcript check."""
+    """Synthesis of the missing clips into ``audio/clips``, with the transcript check.
+
+    ``records`` (``audio/qc.json``) holds, per checked clip key, the seed used, the
+    WER and the heard text; a cached clip without a record has not been checked.
+    """
 
     def __init__(self, spec: VideoSpec, voice: str, audio: Path):
         self.spec, self.voice = spec, voice
         self.clips, self.raw = audio / "clips", audio / "raw"
         self.clips.mkdir(parents=True, exist_ok=True)
         self.raw.mkdir(exist_ok=True)
+        self.records_path = audio / "qc.json"
+        self.records: dict[str, dict] = (
+            json.loads(self.records_path.read_text(encoding="utf-8"))
+            if self.records_path.exists() else {}
+        )
+
+    def save_records(self) -> None:
+        if self.records or self.records_path.exists():
+            text = json.dumps(self.records, indent=2, ensure_ascii=False) + "\n"
+            _write_if_changed(self.records_path, text)
 
     def path(self, key: str) -> Path:
         return self.clips / f"{key}.wav"
@@ -139,24 +156,36 @@ class _Clips:
 
     def accept(self, s: _Sentence) -> None:
         self.take(s.key).replace(self.path(s.key))
-        (self.raw / f"{s.key}.wav").unlink()
+        (self.raw / f"{s.key}.wav").unlink(missing_ok=True)
+
+    def unchecked(self, s: _Sentence) -> None:
+        """Make ``s`` without the check: its record, if any, no longer applies."""
+        self.records.pop(s.key, None)
+        self.accept(s)
 
     def checked(
-        self, todo: list[_Sentence], cached: list[_Sentence], records: dict
+        self, new: list[_Sentence], unchecked: list[_Sentence], checked: list[_Sentence]
     ) -> dict[str, tuple[str, str]]:
-        """Make ``todo`` and check every take, retrying failures with the next seeds.
+        """Check ``new`` clips (made here) and ``unchecked`` cached ones, retrying
+        failures with the next seeds.
 
-        Accepted clips go to the cache and into ``records``; returns, per clip key
-        that failed all tries, the last heard text and the reason.
+        Accepted clips go to the cache and into ``records``, saved after each round;
+        returns, per clip key that failed all tries, the last heard text and the reason.
         """
-        lang = _language(self.spec.voice)
-        self.make(todo, self.spec.seed)
+        lang = narration_language(self.spec)
+        if new:
+            self.make(new, self.spec.seed)
+        # An unchecked clip is checked as a first take; it stays cached until it fails.
+        for s in unchecked:
+            shutil.copyfile(self.path(s.key), self.take(s.key))
+        todo = new + unchecked
 
         def rate(s: _Sentence, wav: Path) -> float:
             return speaking_rate(s.spoken, _frames(wav) / SAMPLE_RATE, lang)
 
         # The median speaking rate over the project's clips, first takes included.
-        rates = [rate(s, self.path(s.key)) for s in cached] + [rate(s, self.take(s.key)) for s in todo]
+        rates = [rate(s, self.path(s.key)) for s in checked]
+        rates += [rate(s, self.take(s.key)) for s in todo]
         positive = [r for r in rates if r > 0]
         median_rate = statistics.median(positive) if positive else 0.0
         failed: dict[str, tuple[str, str]] = {}
@@ -175,12 +204,15 @@ class _Clips:
                 )
                 if reason is None:
                     self.accept(s)
-                    records[s.key] = {"seed": seed, "wer": round(error, 3), "heard": text}
+                    self.records[s.key] = {"seed": seed, "wer": round(error, 3), "heard": text}
                 else:
                     failed[s.key] = (text, reason)
+            self.save_records()
             todo = [s for s in todo if s.key in failed]
             if not todo:
                 break
+        for key in failed:
+            self.path(key).unlink(missing_ok=True)
         return failed
 
 
@@ -214,19 +246,23 @@ def tts(project: Path, qc: bool = True) -> int:
     audio = project / "audio"
     clips = _Clips(spec, voice, audio)
     unique = list({s.key: s for s in sentences}.values())
-    todo = [s for s in unique if not clips.path(s.key).exists()]
+    new = [s for s in unique if not clips.path(s.key).exists()]
+    cached = [s for s in unique if clips.path(s.key).exists()]
     if not qc:
-        print("tts: --no-qc: new clips are not checked against their transcript", file=sys.stderr)
-        if todo:
-            clips.make(todo, spec.seed)
-            for s in todo:
-                clips.accept(s)
-    elif todo:
-        records_path = audio / "qc.json"
-        records = json.loads(records_path.read_text(encoding="utf-8")) if records_path.exists() else {}
-        cached = [s for s in unique if clips.path(s.key).exists()]
-        failed = clips.checked(todo, cached, records)
-        _write_if_changed(records_path, json.dumps(records, indent=2, ensure_ascii=False) + "\n")
+        print(
+            "tts: --no-qc: new clips are not checked against their transcript; "
+            "the next run without --no-qc checks them",
+            file=sys.stderr,
+        )
+        if new:
+            clips.make(new, spec.seed)
+            for s in new:
+                clips.unchecked(s)
+            clips.save_records()
+    elif new or any(s.key not in clips.records for s in cached):
+        unchecked = [s for s in cached if s.key not in clips.records]
+        checked = [s for s in cached if s.key in clips.records]
+        failed = clips.checked(new, unchecked, checked)
         if failed:
             print(
                 f"tts: {len(failed)} clip(s) failed the transcript check {TRIES} times and "

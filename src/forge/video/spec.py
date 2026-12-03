@@ -24,6 +24,9 @@ class VideoSpec(BaseModel):
     title: str
     engine: str = "piper"
     voice: str = DEFAULT_VOICE
+    # The narration's language for the transcript check (e.g. "fr"); when unset it
+    # comes from a piper-style voice name such as fr_FR-siwis-medium.
+    lang: str | None = None
     seed: int = 1234
     # Speaking pace: higher is faster. Old files give piper's ``length_scale``
     # (higher is slower); it is converted to ``speed = 1 / length_scale``.

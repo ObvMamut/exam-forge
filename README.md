@@ -96,7 +96,12 @@ forge setup-video        # checks ffmpeg, LaTeX, dvisvgm, manim; installs piper 
 1.5 GB for the transcriber's model. `forge video tts` synthesises one clip per sentence
 and has faster-whisper transcribe it on the CPU: a clip that does not match its sentence
 is synthesised again, and after three failed tries the command exits 1 and names the
-sentence. `forge video tts --no-qc` skips that check.
+sentence. `forge video tts --no-qc` skips that check; the next run without it checks the
+clips it made. The check listens for the language in `lang:` of `video.yaml`, or else the
+one in the voice name (`fr_FR-siwis-medium`: French). In French and English, numbers the
+transcriber writes as digits or symbols (`30 %`, `0,45`, `1er`) are compared as words. In
+other languages digits are compared as digits: write such a number in digits in the
+narration and give its spoken form in `pronunciation:`.
 
 `/exam-forge:video` picks the voice from the course's language: `fr_FR-siwis-medium` for
 French, `en_US-lessac-medium` for English, and a medium
