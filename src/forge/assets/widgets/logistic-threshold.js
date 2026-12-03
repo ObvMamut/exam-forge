@@ -102,37 +102,30 @@
       cls: "class", wrong: "misclassified", boundary: "decision boundary {xStar}", noBoundary: "no boundary", boundaryAt: "boundary {xStar}",
       boundaryMark: "{xStar} = {v}", boundaryHalf: "{xStar} = −{a}/{b} = {v}", thresholdMark: "{threshold} {v}",
       pointTip: "{x} = {xv}, {cls} {y}, {pi} = {pv}",
-      errors: "errors {w}/{n} ({pc} %)", loglik: "log-likelihood",
+      errors: "errors {w}/{n} ({pc}\u00a0%)", loglik: "log-likelihood",
     },
     fr: {
       aria: "Courbe logistique et seuil de décision", threshold: "seuil", fit: "Ajuster (maximum de vraisemblance)",
       a: "a", b: "b", x: "x", pi: "π", P: "P", Y: "Y", e: "e", xStar: "{x}*",
       xLabel: "{x}", yLabel: "{pi}({x}) = {P}({Y} = 1 | {x})", curve: "{pi}({x})",
       model: "{pi}({x}) = 1/(1+{e}^−({av} {sign} {bv}{x}))",
-      constant: "{b} = 0 : {pi} est constante, pas de frontière", outside: "frontière {xStar} = {v} hors de la plage des données",
+      constant: "{b} = 0\u202f: {pi} est constante, pas de frontière", outside: "frontière {xStar} = {v} hors de la plage des données",
       cls: "classe", wrong: "mal classé", boundary: "frontière de décision {xStar}", noBoundary: "pas de frontière", boundaryAt: "frontière {xStar}",
       boundaryMark: "{xStar} = {v}", boundaryHalf: "{xStar} = −{a}/{b} = {v}", thresholdMark: "{threshold} {v}",
       pointTip: "{x} = {xv}, {cls} {y}, {pi} = {pv}",
-      errors: "erreurs {w}/{n} ({pc} %)", loglik: "log-vraisemblance",
+      errors: "erreurs {w}/{n} ({pc}\u202f%)", loglik: "log-vraisemblance",
     },
   };
-  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const strings = (lang) => ForgeWidgets.words(STRINGS, lang);
   const LABEL_KEYS = Object.keys(STRINGS.en);
-  const fill = (tpl, vars) => String(tpl).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : m));
+  const fill = ForgeWidgets.fill;
 
   ForgeWidgets.register("logistic-threshold", {
     defaults: { lang: "en", decimal: ".", a: -3, b: 0.6, threshold: 0.5, n: 60, seed: 5, trueA: -8, trueB: 1.6, xMin: 0, xMax: 10 },
     labelKeys: LABEL_KEYS,
     validate(p) {
       if (!p) fail("params missing");
-      if (p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") fail('lang must be "en" or "fr"');
-      if (p.decimal !== undefined && p.decimal !== "." && p.decimal !== ",") fail('decimal must be "." or ","');
-      if (p.labels != null) {
-        if (typeof p.labels !== "object" || Array.isArray(p.labels)) fail("labels must be an object");
-        const bad = Object.keys(p.labels).filter((k) => !LABEL_KEYS.includes(k));
-        if (bad.length) fail(`unknown labels key(s) ${bad.join(", ")}; valid keys: ${LABEL_KEYS.join(", ")}`);
-        for (const k in p.labels) if (typeof p.labels[k] !== "string") fail(`labels.${k} must be a string`);
-      }
+      ForgeWidgets.checkWords("logistic-threshold", p, LABEL_KEYS);
       for (const k of ["a", "b"]) if (typeof p[k] !== "number" || !isFinite(p[k])) fail(`${k} must be a finite number`);
       const t = p.threshold === undefined ? 0.5 : p.threshold;
       if (typeof t !== "number" || !(t > 0 && t < 1)) fail("threshold must be in (0, 1)");
@@ -145,7 +138,7 @@
       const W = 760, Ht = 430, M = { l: 56, r: 24, t: 34, b: 80 };
       const T = Object.assign({}, strings(params.lang), params.labels || {});
       const say = (key, vars) => fill(T[key], Object.assign({}, T, { xStar: fill(T.xStar, T) }, vars || {}));
-      const dec = params.decimal === "," ? (t) => t.replace(/\./g, ",") : (t) => t;
+      const dec = ForgeWidgets.decimal(params.decimal);
       const fmt = (x, d) => dec(fmtNum(x, d));
       const { xMin, xMax } = params;
       const data = makeData(params.n, params.trueA, params.trueB, xMin, xMax, params.seed);
@@ -155,7 +148,7 @@
       const MLE = fit(data.x, data.y);
 
       const root = H("div", { style: "width:100%" }, el);
-      const tw = (t, px) => (ForgeWidgets.textWidth ? ForgeWidgets.textWidth(t, px, el) : String(t).length * px * 0.62);
+      const tw = (t, px) => ForgeWidgets.textWidth(t, px, el);
       // margins from the labels: the y ticks then the rotated axis name; half the outer x ticks
       M.l = Math.max(40, ...[0, 0.25, 0.5, 0.75, 1].map((p) => tw(fmt(p), 12) + 8 + 26), tw(fmt(xMin, 1), 12) / 2 + 4);
       M.r = Math.max(24, tw(fmt(xMax, 1), 12) / 2 + 4);
@@ -244,7 +237,7 @@
         S("line", { x1: at[3], x2: at[3] + 20, y1: ly - 4, y2: ly - 4, stroke: C.fg, "stroke-width": 2.5 }, g);
         S("line", { x1: at[4], x2: at[4], y1: ly - 12, y2: ly + 2, stroke: C.accent, "stroke-width": 2 }, g);
         items.forEach((t, i) => S("text", { x: at[i] + pads[i] * k, y: ly, fill: C.fg, "font-size": size.toFixed(1) }, g, t));
-        if (ForgeWidgets.keepInside) ForgeWidgets.keepInside(svg);
+        ForgeWidgets.keepInside(svg);
         sa.out.textContent = fmt(a, 1); sb.out.textContent = fmt(b, 2); st.out.textContent = fmt(t);
         info.textContent = `${say("model", { av: fmt(a), sign: b < 0 ? "−" : "+", bv: fmt(Math.abs(b)) })} · ` +
           (xb === null ? T.noBoundary : `${say("boundaryAt")} = ${fmt(xb)}`) +

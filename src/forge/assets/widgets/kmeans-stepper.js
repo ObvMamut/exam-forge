@@ -138,26 +138,25 @@
     en: {
       aria: "k-means", step: "Step", play: "Play", pause: "Pause", reset: "Reset", iter: "Iteration", cluster: "Cluster",
       converged: "converged", phaseInit: "initial centres", phaseAssigned: "assign", phaseUpdated: "update",
-      dIntra: "D_intra", dTotal: "D_total",
+      dIntra: "D_intra", dTotal: "D_total", ratio: "{dIntra} / {dTotal} = {v}%",
     },
     fr: {
       aria: "Algorithme des k-moyennes", step: "Pas suivant", play: "Lecture", pause: "Pause", reset: "Réinitialiser",
       iter: "Itération", cluster: "Groupe",
       converged: "convergence atteinte", phaseInit: "centres initiaux", phaseAssigned: "affectation", phaseUpdated: "mise à jour",
-      dIntra: "D_intra", dTotal: "D_total",
+      dIntra: "D_intra", dTotal: "D_total", ratio: "{dIntra} / {dTotal} = {v}\u202f%",
     },
   };
-  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const strings = (lang) => ForgeWidgets.words(STRINGS, lang);
   const LABEL_KEYS = Object.keys(STRINGS.en);
   const PHASE = { init: "phaseInit", assigned: "phaseAssigned", updated: "phaseUpdated" };
 
   function mount(el, params, ctl) {
     ctl = ctl || {};
     const L = Object.assign({}, strings(params.lang), params.labels || {});
-    const dec = params.decimal === "," ? (t) => t.replace(/\./g, ",") : (t) => t;
+    const dec = ForgeWidgets.decimal(params.decimal);
     const fix = (v, d) => dec(v.toFixed(d));
     const num = (v) => dec(String(v));
-    const sep = params.decimal === "," ? " ; " : ", ";
     const k = params.k;
     const points = params.points || makeData(params.seed, params.n, k);
     const initial = () => initCenters(points, k, mulberry32(params.seed + 1));
@@ -165,7 +164,7 @@
     const wrap = html("div", "font:inherit;color:" + C.fg, el);
     const W = 640, H = 380, mt = 10, mb = 26;
     const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": L.aria }, wrap);
-    const tw = (t, px) => (ForgeWidgets.textWidth ? ForgeWidgets.textWidth(t, px, wrap) : String(t).length * px * 0.62);
+    const tw = (t, px) => ForgeWidgets.textWidth(t, px, wrap);
     root.setAttribute("style", "width:100%;height:auto;max-height:60vh;display:block");
 
     const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
@@ -192,7 +191,7 @@
     const trails = svg("g", {}, root);
     const pointNodes = points.map((p, i) => {
       const g = svg("g", { transform: `translate(${sx(p[0])},${sy(p[1])})` }, root);
-      svg("title", {}, g, `(${fix(p[0], 2)}${sep}${fix(p[1], 2)})`);
+      svg("title", {}, g, `(${ForgeWidgets.join([fix(p[0], 2), fix(p[1], 2)], params.decimal)})`);
       const m0 = marker(0, 4.5);
       const shape = svg(m0.tag, Object.assign({ fill: C.muted, stroke: C.bg, "stroke-width": 1.5, "fill-opacity": 0.55 }, m0.attrs), g);
       return { g, shape, kind: -1 };
@@ -276,7 +275,7 @@
       const st = labels ? stats(points, labels, centers) : null;
       const bits = [`${L.iter} ${iter}`, converged ? L.converged : L[PHASE[phase]],
         `${L.dIntra} = ${st ? fix(st.dIntra, 1) : "-"}`, `${L.dTotal} = ${fix(dTot, 1)}`];
-      if (st) bits.push(`${L.dIntra} / ${L.dTotal} = ${fix(100 * st.ratio, 1)} %`);
+      if (st) bits.push(ForgeWidgets.fill(L.ratio, Object.assign({}, L, { v: fix(100 * st.ratio, 1) })));
       readout.textContent = bits.join("  |  ");
       playBtn.textContent = playing ? L.pause : L.play;
     }
@@ -312,14 +311,7 @@
 
   function validate(params) {
     const bad = msg => { throw new Error(`${NAME}: ${msg}`); };
-    if (params && params.lang !== undefined && params.lang !== "en" && params.lang !== "fr") bad('lang must be "en" or "fr"');
-    if (params && params.decimal !== undefined && params.decimal !== "." && params.decimal !== ",") bad('decimal must be "." or ","');
-    if (params && params.labels != null) {
-      if (typeof params.labels !== "object" || Array.isArray(params.labels)) bad("labels must be an object");
-      const unknown = Object.keys(params.labels).filter(k => !LABEL_KEYS.includes(k));
-      if (unknown.length) bad(`unknown labels key(s) ${unknown.join(", ")}; valid keys: ${LABEL_KEYS.join(", ")}`);
-      for (const k in params.labels) if (typeof params.labels[k] !== "string") bad(`labels.${k} must be a string`);
-    }
+    ForgeWidgets.checkWords("kmeans-stepper", params || {}, LABEL_KEYS);
     if (!params || !Number.isInteger(params.k) || params.k < 2 || params.k > 5) bad("k must be an integer between 2 and 5");
     if (params.points != null) {
       if (!Array.isArray(params.points) || params.points.length < params.k ||

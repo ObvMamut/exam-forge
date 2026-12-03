@@ -97,15 +97,15 @@
     },
     fr: {
       points: "Points (déplaçables)", line: "Droite des moindres carrés", squares: "Carrés des résidus", aria: "Nuage de points et droite de régression",
-      na: "n/d", undef: "{x} constant : pente indéfinie", replay: "Rejouer l'ajustement", resetPts: "Réinitialiser les points",
-      point: "Point {i} : {x} = {xv}, {y} = {yv}", x: "x", y: "y", xLabel: "{x}", yLabel: "{y}",
+      na: "n/d", undef: "{x} constant\u202f: pente indéfinie", replay: "Rejouer l'ajustement", resetPts: "Réinitialiser les points",
+      point: "Point {i}\u202f: {x} = {xv}, {y} = {yv}", x: "x", y: "y", xLabel: "{x}", yLabel: "{y}",
       yhat: "ŷ", slope: "a", intercept: "b", eq: "{yhat} = {a} {x} {sign} {b}", lineTip: "{slope} = {a}, {intercept} = {b}",
       R2: "R²", SSE: "SSE", SST: "SST", r2: "{R2} = 1 − {SSE}/{SST} = {v}", sse: "{SSE} = {v}", sst: "{SST} = {v}",
     },
   };
-  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const strings = (lang) => ForgeWidgets.words(STRINGS, lang);
   const LABEL_KEYS = Object.keys(STRINGS.en);
-  const fill = (tpl, vars) => String(tpl).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : m));
+  const fill = ForgeWidgets.fill;
 
   const defaults = {
     lang: "en",
@@ -116,14 +116,7 @@
 
   function validate(p) {
     const fail = (m) => { throw new Error(`scatter-regression: ${m}`); };
-    if (p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") fail("lang must be \"en\" or \"fr\"");
-    if (p.decimal !== undefined && p.decimal !== "." && p.decimal !== ",") fail('decimal must be "." or ","');
-    if (p.labels != null) {
-      if (typeof p.labels !== "object" || Array.isArray(p.labels)) fail("labels must be an object");
-      const bad = Object.keys(p.labels).filter((k) => !LABEL_KEYS.includes(k));
-      if (bad.length) fail(`unknown labels key(s) ${bad.join(", ")}; valid keys: ${LABEL_KEYS.join(", ")}`);
-      for (const k in p.labels) if (typeof p.labels[k] !== "string") fail(`labels.${k} must be a string`);
-    }
+    ForgeWidgets.checkWords("scatter-regression", p, LABEL_KEYS);
     for (const k of ["xLabel", "yLabel"]) if (p[k] !== undefined && typeof p[k] !== "string") fail(`${k} must be a string`);
     if (!Array.isArray(p.points) || p.points.length < 2) fail("points must be an array of at least 2 [x, y] pairs");
     for (const q of p.points) {
@@ -141,10 +134,10 @@
     for (const k of ["xLabel", "yLabel"]) if (p[k] !== undefined) legacy[k] = p[k];
     const T = Object.assign({}, strings(p.lang), legacy, p.labels || {});
     const say = (key, vars) => fill(T[key], Object.assign({}, T, vars || {}));
-    const dec = p.decimal === "," ? (t) => t.replace(/\./g, ",") : (t) => t;
+    const dec = ForgeWidgets.decimal(p.decimal);
     const fmt = (v, d) => (Number.isFinite(v) ? dec(fmtNum(v, d, T.na)) : T.na);
     const tick = (v) => dec(tickFmt(v));
-    const tw = (t, px) => (ForgeWidgets.textWidth ? ForgeWidgets.textWidth(t, px, el) : String(t).length * px * 0.62);
+    const tw = (t, px) => ForgeWidgets.textWidth(t, px, el);
     const initial = p.points.map((q) => [q[0], q[1]]);
     const pts = initial.map((q) => q.slice());
     const [xlo, xhi] = niceDomain(initial.map((q) => q[0]));
@@ -309,6 +302,8 @@
   ForgeWidgets.register("scatter-regression", {
     defaults, validate, mount,
     labelKeys: LABEL_KEYS,
+    // older names of labels keys, still accepted
+    wordParams: ["xLabel", "yLabel"],
     math: { linearFit, sse, niceDomain, niceTicks, strings },
   });
 })();

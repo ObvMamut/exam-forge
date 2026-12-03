@@ -75,7 +75,7 @@
     raf = requestAnimationFrame(frame);
     return () => { dead = true; cancelAnimationFrame(raf); };
   }
-  const pctNum = (r, d) => (r * 100).toFixed(d === undefined ? 0 : d) + " %";
+  const pctNum = (r, d) => (r * 100).toFixed(d === undefined ? 0 : d) + "\u00a0%"; // never broken from its number
 
   const STEPS = 2;
   // Every word and symbol the widget prints; `labels` renames any of them ({name}: a value,
@@ -96,21 +96,21 @@
     },
     fr: {
       a: "Traitement A", b: "Traitement B", yLabel: "Taux de succès", defaultStratum1: "Petits calculs", defaultStratum2: "Gros calculs",
-      colon: " : ", semi: " ; ", stratum: "Strate {i}", stratumLower: "strate {i}", pooled: "Regroupés", tie: "égalité",
+      colon: "\u202f: ", semi: "\u202f; ", stratum: "Strate {i}", stratumLower: "strate {i}", pooled: "Regroupés", tie: "égalité",
       aria: "Taux de succès par sous-groupe puis regroupés", next: "Étape suivante", reset: "Recommencer",
       table: "Tableau des effectifs", ratio: "(succès/total)",
       cap0: "Taux de succès dans chaque sous-groupe.",
       cap1: "Dans chaque sous-groupe, {winner} fait mieux que {loser}.",
       cap1none: "Pas de gagnant unique dans les sous-groupes.",
-      cap2win: "Une fois regroupés : {winner} fait mieux ({winnerRate} contre {loserRate}).",
-      cap2tie: "Une fois regroupés : égalité.",
-      simpson: "Renversement de Simpson !",
+      cap2win: "Une fois regroupés\u202f: {winner} fait mieux ({winnerRate} contre {loserRate}).",
+      cap2tie: "Une fois regroupés\u202f: égalité.",
+      simpson: "Renversement de Simpson\u202f!",
       cap2tail: "Le taux regroupé est une moyenne pondérée par la taille des sous-groupes.",
     },
   };
-  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const strings = (lang) => ForgeWidgets.words(STRINGS, lang);
   const LABEL_KEYS = Object.keys(STRINGS.en);
-  const fill = (tpl, vars) => String(tpl).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : m));
+  const fill = ForgeWidgets.fill;
 
   // The pooled sentence: the winner's rate first, whichever group wins. L: the labels
   // (strings(lang) and overrides), fmt: a rate in [0, 1] as printed.
@@ -133,8 +133,7 @@
 
   function validate(p) {
     const fail = (m) => { throw new Error(`contingency-simpson: ${m}`); };
-    if (p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") fail("lang must be \"en\" or \"fr\"");
-    if (p.decimal !== undefined && p.decimal !== "." && p.decimal !== ",") fail('decimal must be "." or ","');
+    ForgeWidgets.checkWords("contingency-simpson", p, LABEL_KEYS); // labels.a, labels.b name the groups
     if (!Array.isArray(p.strata) || p.strata.length < 2) fail("strata must be an array of at least 2 strata");
     p.strata.forEach((s, i) => {
       for (const k of ["a", "b"]) {
@@ -143,12 +142,6 @@
         if (!ok) fail(`strata[${i}].${k} needs 0 <= success <= total and total > 0`);
       }
     });
-    if (p.labels !== undefined && p.labels !== null) {
-      if (typeof p.labels !== "object" || Array.isArray(p.labels)) fail("labels must be an object ({ a, b } names the groups)");
-      const bad = Object.keys(p.labels).filter((k) => !LABEL_KEYS.includes(k));
-      if (bad.length) fail(`unknown labels key(s) ${bad.join(", ")}; valid keys: ${LABEL_KEYS.join(", ")}`);
-      for (const k in p.labels) if (typeof p.labels[k] !== "string") fail(`labels.${k} must be a string`);
-    }
   }
 
   function mount(el, params, ctl) {
@@ -156,7 +149,7 @@
     // yLabel is the older name of labels.yLabel
     const L = Object.assign({}, strings(p.lang), p.yLabel !== undefined ? { yLabel: p.yLabel } : {}, p.labels || {});
     const say = (key, vars) => fill(L[key], Object.assign({}, L, vars || {}));
-    const dec = p.decimal === "," ? (t) => t.replace(/\./g, ",") : (t) => t;
+    const dec = ForgeWidgets.decimal(p.decimal);
     const pct = (r, d) => dec(pctNum(r, d));
     const names = { a: L.a, b: L.b };
     const yLabel = L.yLabel;
@@ -166,7 +159,7 @@
     const res = analyse(p.strata);
     const N = p.strata.length;
     const W = 640, H = 340, M = { l: 52, r: 12, t: 60, b: 40 };
-    const tw = (t, px, weight) => (ForgeWidgets.textWidth ? ForgeWidgets.textWidth(t, px, el, weight) : String(t).length * px * 0.62);
+    const tw = (t, px, weight) => ForgeWidgets.textWidth(t, px, el, weight);
     // left margin from the y labels: the widest tick, then the rotated axis name
     M.l = Math.max(40, tw(pct(1), 11) + 28);
     const ph = H - M.t - M.b;
@@ -265,7 +258,7 @@
           ? say("cap1", { winner: names[res.uniformWinner], loser: names[res.uniformWinner === "a" ? "b" : "a"] })
           : L.cap1none;
       }
-      const share = (k) => res.weights[k].map((w, i) => `${pct(w)} ${stratumName(p.strata[i], i, true)}`).join(p.decimal === "," ? " ; " : ", ");
+      const share = (k) => ForgeWidgets.join(res.weights[k].map((w, i) => `${pct(w)} ${stratumName(p.strata[i], i, true)}`), p.decimal);
       const head = pooledHead(L, res.pooled.rateA, res.pooled.rateB, (r) => pct(r, 1));
       const colon = L.colon, semi = L.semi;
       return `${head}${res.reversal ? ` ${L.simpson} ` : " "}${L.cap2tail} ${names.a}${colon}${share("a")}${semi}${names.b}${colon}${share("b")}.`;
@@ -299,13 +292,15 @@
     apply(false);
     setGrow("strata", 0);
     grow("strata");
-    if (ForgeWidgets.keepInside) ForgeWidgets.keepInside(s);
+    ForgeWidgets.keepInside(s);
     return { stepsCount: ctl.reducedMotion ? 0 : STEPS, destroy() { stop(); clearTweens(); el.textContent = ""; } };
   }
 
   ForgeWidgets.register("contingency-simpson", {
     defaults, validate, mount,
     labelKeys: LABEL_KEYS,
+    // older names of labels keys, still accepted
+    wordParams: ["yLabel"],
     math: { rate, pool, analyse, pooledHead, strings },
   });
 })();

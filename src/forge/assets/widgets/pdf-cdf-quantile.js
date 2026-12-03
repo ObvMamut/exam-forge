@@ -116,15 +116,15 @@
       readout: "{P}({X} ≤ {q}) = {F}({q}) = {p} = {pv}  |  {q} = {F}⁻¹({p}) = {qv}  (aire sous {f} jusqu'à {q} = hauteur de {F} en {q})",
     },
   };
-  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const strings = (lang) => ForgeWidgets.words(STRINGS, lang);
   const LABEL_KEYS = Object.keys(STRINGS.en);
-  const fill = (tpl, vars) => String(tpl).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : m));
+  const fill = ForgeWidgets.fill;
 
   // ---------- widget ----------
   function mount(el, params, ctl) {
     ctl = ctl || {};
     const L = Object.assign({}, strings(params.lang), params.labels || {});
-    const dec = params.decimal === "," ? (t) => t.replace(/\./g, ",") : (t) => t;
+    const dec = ForgeWidgets.decimal(params.decimal);
     const fmt = v => dec(fmtNum(v));
     const say = (key, vars) => fill(L[key], Object.assign({}, L, vars || {}));
     const P = { mu: params.mu, sigma: params.sigma, lambda: params.lambda, a: params.a, b: params.b };
@@ -136,7 +136,7 @@
     const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": L.aria }, wrap);
     root.setAttribute("style", "width:100%;height:auto;max-height:60vh;display:block");
     const layer = svg("g", {}, root);
-    const tw = (t, px) => (ForgeWidgets.textWidth ? ForgeWidgets.textWidth(t, px, wrap) : String(t).length * px * 0.62);
+    const tw = (t, px) => ForgeWidgets.textWidth(t, px, wrap);
 
     function render() {
       layer.textContent = "";
@@ -202,7 +202,7 @@
         svg("text", { x: sx(q) + (right ? 8 : -8), y: top.y0 + 14, "text-anchor": right ? "start" : "end", fill: C.fg, "font-size": 12 }, layer, qText);
         svg("text", { x: ml + 6, y: syBot(p) + (p > 0.85 ? 16 : -6), fill: C.fg, "font-size": 12 }, layer, say("pMark", vals));
       }
-      if (ForgeWidgets.keepInside) ForgeWidgets.keepInside(root);
+      ForgeWidgets.keepInside(root);
       readout.textContent = say("readout", vals);
       slider.value = p; pVal.textContent = dec(p.toFixed(3));
       playBtn.textContent = playing ? L.pause : L.play;
@@ -248,14 +248,7 @@
 
   function validate(params) {
     const bad = msg => { throw new Error(`${NAME}: ${msg}`); };
-    if (params && params.lang !== undefined && params.lang !== "en" && params.lang !== "fr") bad('lang must be "en" or "fr"');
-    if (params && params.decimal !== undefined && params.decimal !== "." && params.decimal !== ",") bad('decimal must be "." or ","');
-    if (params && params.labels != null) {
-      if (typeof params.labels !== "object" || Array.isArray(params.labels)) bad("labels must be an object");
-      const unknown = Object.keys(params.labels).filter(k => !LABEL_KEYS.includes(k));
-      if (unknown.length) bad(`unknown labels key(s) ${unknown.join(", ")}; valid keys: ${LABEL_KEYS.join(", ")}`);
-      for (const k in params.labels) if (typeof params.labels[k] !== "string") bad(`labels.${k} must be a string`);
-    }
+    ForgeWidgets.checkWords("pdf-cdf-quantile", params || {}, LABEL_KEYS);
     if (!params || !DISTS.includes(params.dist)) bad(`dist must be one of ${DISTS.join(", ")}`);
     if (!(Number.isFinite(params.mu))) bad("mu must be a number");
     if (!(Number.isFinite(params.sigma) && params.sigma > 0)) bad("sigma must be a number > 0");

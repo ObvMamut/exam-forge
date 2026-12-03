@@ -88,14 +88,14 @@
       aria: "Histogram of {n} values",
     },
     fr: {
-      xLabel: "x", yLabel: "Effectif", density: "Densité", densityLower: "densité", bins: "Classes : ", replay: "Rejouer", table: "Tableau",
+      xLabel: "x", yLabel: "Effectif", density: "Densité", densityLower: "densité", bins: "Classes\u202f: ", replay: "Rejouer", table: "Tableau",
       sturges: "Sturges", headBin: "Classe", headCount: "Effectif", headDensity: "Densité", count: "effectif",
       aria: "Histogramme de {n} valeurs",
     },
   };
-  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const strings = (lang) => ForgeWidgets.words(STRINGS, lang);
   const LABEL_KEYS = Object.keys(STRINGS.en);
-  const fill = (tpl, vars) => String(tpl).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : m));
+  const fill = ForgeWidgets.fill;
 
   const defaults = {
     lang: "en",
@@ -107,14 +107,7 @@
 
   function validate(p) {
     const fail = (m) => { throw new Error(`histogram: ${m}`); };
-    if (p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") fail("lang must be \"en\" or \"fr\"");
-    if (p.decimal !== undefined && p.decimal !== "." && p.decimal !== ",") fail('decimal must be "." or ","');
-    if (p.labels != null) {
-      if (typeof p.labels !== "object" || Array.isArray(p.labels)) fail("labels must be an object");
-      const bad = Object.keys(p.labels).filter((k) => !LABEL_KEYS.includes(k));
-      if (bad.length) fail(`unknown labels key(s) ${bad.join(", ")}; valid keys: ${LABEL_KEYS.join(", ")}`);
-      for (const k in p.labels) if (typeof p.labels[k] !== "string") fail(`labels.${k} must be a string`);
-    }
+    ForgeWidgets.checkWords("histogram", p, LABEL_KEYS);
     if (!Array.isArray(p.data) || p.data.length === 0) fail("data must be a non-empty array");
     if (!p.data.every((x) => typeof x === "number" && Number.isFinite(x))) fail("data must contain only finite numbers");
     if (p.bins !== undefined && !(Number.isInteger(p.bins) && p.bins >= 1 && p.bins <= 100)) {
@@ -129,15 +122,14 @@
     for (const k of ["xLabel", "yLabel"]) if (p[k] !== undefined) legacy[k] = p[k];
     const S = Object.assign({}, strings(p.lang), legacy, p.labels || {});
     const say = (key, vars) => fill(S[key], Object.assign({}, S, vars || {}));
-    const dec = p.decimal === "," ? (t) => t.replace(/\./g, ",") : (t) => t;
+    const dec = ForgeWidgets.decimal(p.decimal);
     const fmt = (v) => dec(fmtNum(v));
-    const sep = p.decimal === "," ? " ; " : ", ";
-    const binText = (h, i) => `[${fmt(h.edges[i])}${sep}${fmt(h.edges[i + 1])}${i === h.counts.length - 1 ? "]" : "["}`;
+    const binText = (h, i) => `[${ForgeWidgets.join([fmt(h.edges[i]), fmt(h.edges[i + 1])], p.decimal)}${i === h.counts.length - 1 ? "]" : "["}`;
     const xLabel = S.xLabel;
     const yLabel = S.yLabel;
     const data = p.data;
     const W = 640, H = 340, M = { l: 52, r: 16, t: 16, b: 46 };
-    const tw = (t, px) => (ForgeWidgets.textWidth ? ForgeWidgets.textWidth(t, px, el) : String(t).length * px * 0.62);
+    const tw = (t, px) => ForgeWidgets.textWidth(t, px, el);
     const ph = H - M.t - M.b;
     const maxBins = Math.min(40, Math.max(2, data.length));
     let bins = Math.min(p.bins, maxBins);
@@ -236,7 +228,7 @@
         hit.addEventListener("mouseenter", () => { hover = i; readout.textContent = `${binText(h, i)} : ${S.count} ${h.counts[i]}, ${S.densityLower} ${fmt(h.density[i])}`; dimOthers(); });
         hit.addEventListener("mouseleave", () => { hover = -1; readout.textContent = ""; dimOthers(); });
       });
-      if (ForgeWidgets.keepInside) ForgeWidgets.keepInside(s);
+      ForgeWidgets.keepInside(s);
       renderTable(h);
     }
 
@@ -271,6 +263,8 @@
   ForgeWidgets.register("histogram", {
     defaults, validate, mount,
     labelKeys: LABEL_KEYS,
+    // older names of labels keys, still accepted
+    wordParams: ["xLabel", "yLabel"],
     math: { histogram, sturges, niceTicks, strings },
   });
 })();

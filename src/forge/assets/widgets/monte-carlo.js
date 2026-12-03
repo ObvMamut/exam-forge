@@ -101,9 +101,9 @@
     },
     fr: {
       aria: "Fléchettes de Monte-Carlo et estimation en cours", fnAria: "Fonction g", estAria: "Estimateur",
-      hit: "fléchettes : proportion sous la courbe", mean: "moyenne des {g}({U}ᵢ)", play: "Lecture", pause: "Pause", reset: "Réinitialiser",
+      hit: "fléchettes\u202f: proportion sous la courbe", mean: "moyenne des {g}({U}ᵢ)", play: "Lecture", pause: "Pause", reset: "Réinitialiser",
       under: "sous la courbe", above: "au-dessus", nAxis: "{n} (échelle log)", title: "estimation {thetaHat} et {band}",
-      running: "{thetaHat} (en cours)", throwSome: "{n} = {v} : lancez des fléchettes.",
+      running: "{thetaHat} (en cours)", throwSome: "{n} = {v}\u202f: lancez des fléchettes.",
       interval: "intervalle", contains: "contient", misses: "ne contient pas",
       g: "g", u: "u", U: "U", n: "n", theta: "θ", thetaHat: "θ̂", sigmaHat: "σ̂",
       fnQuarter: "√(1−{u}²)", fnSquare: "{u}²", fnSine: "sin(π{u})", fnExp: "e^(−{u})",
@@ -111,22 +111,15 @@
       readout: "{n} = {nv} · {thetaHat} = {m} · {sigmaHat} = {s} · {interval} {range} · {verdict} {theta} = {t}",
     },
   };
-  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const strings = (lang) => ForgeWidgets.words(STRINGS, lang);
   const LABEL_KEYS = Object.keys(STRINGS.en);
-  const fill = (tpl, vars) => String(tpl).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : m));
+  const fill = ForgeWidgets.fill;
 
   ForgeWidgets.register("monte-carlo", {
     defaults: { lang: "en", decimal: ".", fn: "quarter-circle", n: 30, nMax: 2000, seed: 3, estimator: "hit" },
     labelKeys: LABEL_KEYS,
     validate(p) {
-      if (p && p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") fail('lang must be "en" or "fr"');
-      if (p && p.decimal !== undefined && p.decimal !== "." && p.decimal !== ",") fail('decimal must be "." or ","');
-      if (p && p.labels != null) {
-        if (typeof p.labels !== "object" || Array.isArray(p.labels)) fail("labels must be an object");
-        const bad = Object.keys(p.labels).filter((k) => !LABEL_KEYS.includes(k));
-        if (bad.length) fail(`unknown labels key(s) ${bad.join(", ")}; valid keys: ${LABEL_KEYS.join(", ")}`);
-        for (const k in p.labels) if (typeof p.labels[k] !== "string") fail(`labels.${k} must be a string`);
-      }
+      ForgeWidgets.checkWords("monte-carlo", p || {}, LABEL_KEYS);
       if (!p || !FUNCTIONS[p.fn]) fail("fn must be one of " + Object.keys(FUNCTIONS).join(", "));
       const nMax = p.nMax === undefined ? 2000 : p.nMax;
       if (!Number.isInteger(nMax) || nMax < 10 || nMax > 20000) fail("nMax must be an integer in [10, 20000]");
@@ -136,15 +129,14 @@
     },
     mount(el, params, ctl) {
       const T = Object.assign({}, strings(params.lang), params.labels || {});
-      const dec = params.decimal === "," ? (t) => t.replace(/\./g, ",") : (t) => t;
+      const dec = ForgeWidgets.decimal(params.decimal);
       const fmt = (x, d) => dec(fmtNum(x, d));
-      const sep = params.decimal === "," ? " ; " : ", ";
       // labels filled twice: a label may name another ({band} holds {sigmaHat})
       const say = (key, vars) => {
         const all = Object.assign({}, T, { z: dec("1.96") }, vars || {});
         return fill(fill(T[key], all), all);
       };
-      const tw = (t, px) => (ForgeWidgets.textWidth ? ForgeWidgets.textWidth(t, px, el) : String(t).length * px * 0.62);
+      const tw = (t, px) => ForgeWidgets.textWidth(t, px, el);
       const gOf = (name) => say("gDef", { expr: say(FN_KEY[name]) });
       const W = 820, Ht = 420, nMax = params.nMax;
       const SQ = { x: 44, y: 34, s: 330 };
@@ -197,7 +189,7 @@
         S("text", { x: SQ.x + 18, y: SQ.y + SQ.s + 44, fill: C.fg, "font-size": 12 }, sqG, T.under);
         S("circle", { cx: ax - 10, cy: SQ.y + SQ.s + 40, r: 3, fill: "none", stroke: C.s2, "stroke-width": 1.2 }, sqG);
         S("text", { x: ax, y: SQ.y + SQ.s + 44, fill: C.fg, "font-size": 12 }, sqG, T.above);
-        if (ForgeWidgets.keepInside) ForgeWidgets.keepInside(svg);
+        ForgeWidgets.keepInside(svg);
       }
       function addDarts() {
         for (; drawn < n; drawn++) {
@@ -244,14 +236,14 @@
         S("text", { x: l2 + 26, y: R.y + R.h + 60, fill: C.fg, "font-size": 12 }, rG, band);
         S("line", { x1: l3, x2: l3 + 20, y1: R.y + R.h + 56, y2: R.y + R.h + 56, stroke: C.s2, "stroke-width": 1.5, "stroke-dasharray": "5 4" }, rG);
         S("text", { x: l3 + 26, y: R.y + R.h + 60, fill: C.fg, "font-size": 12 }, rG, T.theta);
-        if (ForgeWidgets.keepInside) ForgeWidgets.keepInside(svg);
+        ForgeWidgets.keepInside(svg);
       }
 
       function readout() {
         if (n < 2) { info.textContent = say("throwSome", { v: n }); return; }
         const m = stats.mean[n - 1], s = stats.sd[n - 1], h = stats.half[n - 1];
         const inside = Math.abs(m - theta) <= h;
-        info.textContent = say("readout", { nv: n, m: fmt(m), s: fmt(s), range: `[${fmt(m - h)}${sep}${fmt(m + h)}]`,
+        info.textContent = say("readout", { nv: n, m: fmt(m), s: fmt(s), range: `[${ForgeWidgets.join([fmt(m - h), fmt(m + h)], params.decimal)}]`,
           verdict: inside ? T.contains : T.misses, t: fmt(theta) });
       }
       function setN(v) {

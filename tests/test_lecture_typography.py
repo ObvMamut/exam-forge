@@ -55,6 +55,15 @@ def test_markdown_prose_only_code_and_maths_untouched():
     assert NNBSP not in fence
 
 
+def test_a_mark_at_the_start_of_a_source_line_keeps_to_the_word_before():
+    """A soft line break before « : » (or after « « ») is a space the line may break at."""
+    html = md_to_html("La moyenne\n: suite, et «\noui\n» enfin\n? Fin", "fr")
+    assert f"La moyenne{NNBSP}: suite" in html
+    assert f"«{NNBSP}oui{NNBSP}» enfin{NNBSP}? Fin" in html
+    assert "\n:" not in html and "«\n" not in html
+    assert md_to_html("a\n: b", "en") == md_to_html("a\n: b", "en").replace(NNBSP, "")  # English untouched
+
+
 def test_english_prose_keeps_its_spaces():
     html = md_to_html("Note: a « b » ; c ?", "en")
     assert NNBSP not in html

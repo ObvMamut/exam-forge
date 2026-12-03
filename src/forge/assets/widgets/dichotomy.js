@@ -151,29 +151,28 @@
     fr: {
       aria: "Méthode de dichotomie", step: "Pas suivant", play: "Lecture", pause: "Pause", reset: "Réinitialiser", width: "largeur",
       a: "a", b: "b", m: "m", f: "f", n: "n",
-      endpoint: "une borne est une racine", rootFound: "{f}({m}) = 0 : racine trouvée",
-      rootIn: "{f}({a})·{f}({m}) {cmp} 0 : racine dans {range}", approx: "{m} ≈ racine",
+      endpoint: "une borne est une racine", rootFound: "{f}({m}) = 0\u202f: racine trouvée",
+      rootIn: "{f}({a})·{f}({m}) {cmp} 0\u202f: racine dans {range}", approx: "{m} ≈ racine",
     },
   };
-  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const strings = (lang) => ForgeWidgets.words(STRINGS, lang);
   const LABEL_KEYS = Object.keys(STRINGS.en);
-  const fill = (tpl, vars) => String(tpl).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : m));
+  const fill = ForgeWidgets.fill;
 
   // ---------- widget ----------
   function mount(el, params, ctl) {
     ctl = ctl || {};
     const L = Object.assign({}, strings(params.lang), params.labels || {});
     const say = (key, vars) => fill(L[key], Object.assign({}, L, vars || {}));
-    const dec = params.decimal === "," ? (t) => t.replace(/\./g, ",") : (t) => t;
+    const dec = ForgeWidgets.decimal(params.decimal);
     const fmt = v => dec(fmtNum(v));
-    const sep = params.decimal === "," ? " ; " : ", "; // [1,5 ; 2] with a decimal comma
-    const span = (lo, hi) => `[${lo}${sep}${hi}]`;
+    const span = (lo, hi) => `[${ForgeWidgets.join([lo, hi], params.decimal)}]`; // [1,5 ; 2] but [a, b]
     const f = compileExpr(params.f, ["x"]);
     const n = params.steps;
     const trace = bisectRun(f, params.a, params.b, n);
 
     const wrap = html("div", "font:inherit;color:" + C.fg, el);
-    const tw = (t, px) => (ForgeWidgets.textWidth ? ForgeWidgets.textWidth(t, px, wrap) : String(t).length * px * 0.62);
+    const tw = (t, px) => ForgeWidgets.textWidth(t, px, wrap);
     const rows = n + 1, rowH = Math.min(14, 120 / rows);
     const W = 640, mt = 10, plotH = 240, stripTop = mt + plotH + 34, H = stripTop + rows * rowH + 10;
     const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": L.aria }, wrap);
@@ -244,7 +243,7 @@
         why = f(cur.a) === 0 || f(cur.b) === 0 ? L.endpoint : fm === 0 ? say("rootFound")
           : say("rootIn", { cmp: left ? "<" : ">", range: left ? span(L.a, L.m) : span(L.m, L.b) });
       } else why = say("approx");
-      if (ForgeWidgets.keepInside) ForgeWidgets.keepInside(root);
+      ForgeWidgets.keepInside(root);
       readout.textContent = [`${L.n} = ${k}`, span(fmt(cur.a), fmt(cur.b)), `${L.width} = ${fmt(cur.b - cur.a)}`,
         `${L.m} = ${fmt(cur.m)}`, `${L.f}(${L.m}) = ${fmt(fm)}`, why].join("  |  ");
       playBtn.textContent = playing ? L.pause : L.play;
@@ -280,14 +279,7 @@
   function validate(params) {
     const bad = msg => { throw new Error(`${NAME}: ${msg}`); };
     if (!params) bad("params missing");
-    if (params.lang !== undefined && params.lang !== "en" && params.lang !== "fr") bad('lang must be "en" or "fr"');
-    if (params.decimal !== undefined && params.decimal !== "." && params.decimal !== ",") bad('decimal must be "." or ","');
-    if (params.labels != null) {
-      if (typeof params.labels !== "object" || Array.isArray(params.labels)) bad("labels must be an object");
-      const unknown = Object.keys(params.labels).filter(k => !LABEL_KEYS.includes(k));
-      if (unknown.length) bad(`unknown labels key(s) ${unknown.join(", ")}; valid keys: ${LABEL_KEYS.join(", ")}`);
-      for (const k in params.labels) if (typeof params.labels[k] !== "string") bad(`labels.${k} must be a string`);
-    }
+    ForgeWidgets.checkWords("dichotomy", params, LABEL_KEYS);
     const f = compileExpr(params.f, ["x"]);
     const { a, b } = params;
     if (!Number.isFinite(a) || !Number.isFinite(b) || !(a < b)) bad("a and b must be numbers with a < b");

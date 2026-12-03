@@ -171,6 +171,18 @@ def test_widgets_report_validate_errors_with_page_step_numbers(tmp_path):
     ]
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+def test_widgets_report_a_param_the_widget_does_not_take(tmp_path):
+    data = lecture([
+        {"type": "viz", "title": "cv", "widget": "cross-validation", "params": {"fold": 3}},
+        {"type": "viz", "title": "h", "widget": "histogram", "params": {"data": [1, 2], "xLabel": "x", "labels": {"yLabel": "y"}}},
+    ])
+    problems = check_widgets(write(tmp_path, data)).problems
+    assert len(problems) == 1 and problems[0].startswith(
+        "step 1 (cross-validation): unknown param(s) fold; valid params: decimal, folds, k, labels, lang, mode, n, p, reps, seed"
+    )
+
+
 # --------------------------------------------------------------- page, cli
 
 

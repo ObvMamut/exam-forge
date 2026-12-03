@@ -84,7 +84,7 @@ test("pooled sentence: the winner's rate first, whichever group wins, in every l
     assert.equal(w.math.pooledHead(L, 0.3, 0.3, pct), L.cap2tie);
   }
   assert.equal(w.math.pooledHead({ ...w.math.strings("fr"), a: "GA", b: "GB" }, 0.252, 0.402, pct),
-    "Une fois regroupés : GB fait mieux (40.2 % contre 25.2 %).");
+    "Une fois regroupés\u202f: GB fait mieux (40.2 % contre 25.2 %).");
 });
 
 test("labels: { a, b } still names the groups; an unknown key names the valid ones", () => {

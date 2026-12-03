@@ -99,7 +99,7 @@
     if (parent) parent.appendChild(e);
     return e;
   };
-  const pct = (x) => Math.round(x * 100) + " %";
+  const pct = (x) => Math.round(x * 100) + "\u00a0%"; // never broken from its number
 
   // Every word and symbol the widget prints; `labels` renames any of them ({name}: a value,
   // or another label; {plural} is "s" past one neighbour).
@@ -123,35 +123,28 @@
       holdout: "Découpage apprentissage/test répété", kfold: "Validation croisée à k blocs",
       pAria: "Proportion d'apprentissage p", play: "Lecture", pause: "Pause", reset: "Réinitialiser", p: "p",
       fold: "bloc {i}", rep: "rép. {i}", foldAxis: "bloc", repAxis: "répétition",
-      runTitle: "{run} · {nTrain} apprentissage / {nTest} test", dataset: "Données : {n} points étiquetés",
+      runTitle: "{run} · {nTrain} apprentissage / {nTest} test", dataset: "Données\u202f: {n} points étiquetés",
       train: "apprentissage", test: "test", wrong: "mal classé ✗",
-      note: "Chiffre = classe réelle (0 ou 1) ; classifieur : {k} plus proche{plural} voisin{plural}, ajusté sur l'apprentissage seulement",
+      note: "Chiffre = classe réelle (0 ou 1)\u202f; classifieur\u202f: {k} plus proche{plural} voisin{plural}, ajusté sur l'apprentissage seulement",
       plural: "s", errTitleFold: "Taux d'erreur de test par bloc", errTitleRep: "Taux d'erreur de test par répétition",
       meanTest: "taux d'erreur moyen {v}", legTest: "taux d'erreur (test)", legTrain: "taux d'erreur (apprentissage)",
-      tipBar: "{run} : taux d'erreur de test {te}, d'apprentissage {tr}",
-      tipDot: "{run} : taux d'erreur d'apprentissage {tr}",
+      tipBar: "{run}\u202f: taux d'erreur de test {te}, d'apprentissage {tr}",
+      tipDot: "{run}\u202f: taux d'erreur d'apprentissage {tr}",
       info: "{done} / {total} · taux d'erreur de test {te} (écart-type {sd} pts) · taux d'erreur d'apprentissage {tr}",
       infoP: " · {p} = {v}", infoFolds: " · {f} blocs",
-      idle: "Appuyez sur Lecture : chaque exécution découpe les données, ajuste sur l'apprentissage et évalue sur le test.",
+      idle: "Appuyez sur Lecture\u202f: chaque exécution découpe les données, ajuste sur l'apprentissage et évalue sur le test.",
     },
   };
-  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const strings = (lang) => ForgeWidgets.words(STRINGS, lang);
   const LABEL_KEYS = Object.keys(STRINGS.en);
-  const fill = (tpl, vars) => String(tpl).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : m));
+  const fill = ForgeWidgets.fill;
 
   ForgeWidgets.register("cross-validation", {
     defaults: { lang: "en", decimal: ".", n: 40, p: 0.7, mode: "holdout", reps: 8, folds: 5, k: 1, seed: 2 },
     labelKeys: LABEL_KEYS,
     validate(p) {
       if (!p) fail("params missing");
-      if (p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") fail('lang must be "en" or "fr"');
-      if (p.decimal !== undefined && p.decimal !== "." && p.decimal !== ",") fail('decimal must be "." or ","');
-      if (p.labels != null) {
-        if (typeof p.labels !== "object" || Array.isArray(p.labels)) fail("labels must be an object");
-        const bad = Object.keys(p.labels).filter((k) => !LABEL_KEYS.includes(k));
-        if (bad.length) fail(`unknown labels key(s) ${bad.join(", ")}; valid keys: ${LABEL_KEYS.join(", ")}`);
-        for (const k in p.labels) if (typeof p.labels[k] !== "string") fail(`labels.${k} must be a string`);
-      }
+      ForgeWidgets.checkWords("cross-validation", p, LABEL_KEYS);
       if (!Number.isInteger(p.n) || p.n < 6 || p.n > 200) fail("n must be an integer in [6, 200]");
       if (typeof p.p !== "number" || !(p.p > 0 && p.p < 1)) fail("p must be in (0, 1)");
       if (p.mode !== undefined && p.mode !== "holdout" && p.mode !== "kfold") fail('mode must be "holdout" or "kfold"');
@@ -165,12 +158,12 @@
       const Ht = barsY + BH + 56;
       const T = Object.assign({}, strings(params.lang), params.labels || {});
       const say = (key, vars) => fill(T[key], Object.assign({}, T, vars || {}));
-      const dec = params.decimal === "," ? (t) => t.replace(/\./g, ",") : (t) => t;
+      const dec = ForgeWidgets.decimal(params.decimal);
       const data = makeData(params.n, params.seed);
       let mode = params.mode || "holdout", p = params.p, runs = [], done = 0, phase = "idle", timer = null;
 
       const root = H("div", { style: "width:100%" }, el);
-      const tw = (t, px, weight) => (ForgeWidgets.textWidth ? ForgeWidgets.textWidth(t, px, root, weight) : String(t).length * px * 0.62);
+      const tw = (t, px, weight) => ForgeWidgets.textWidth(t, px, root, weight);
       // a line of text that would run past the drawing gets a smaller font, down to 9 px
       const fit = (t, px, room, weight) => Math.max(9, Math.min(px, px * room / Math.max(1, tw(t, px, weight)))).toFixed(1);
       const svg = S("svg", { viewBox: `0 0 ${W} ${Ht}`, role: "img", "aria-label": T.aria,
@@ -262,7 +255,7 @@
         S("circle", { cx: lg + w1 + 40, cy: barsY + BH + 47, r: 4.5, fill: C.bg, stroke: C.s1, "stroke-width": 2 }, g);
         S("text", { x: lg + w1 + 50, y: barsY + BH + 51, fill: C.fg, "font-size": 12 }, g, T.legTrain);
         op.textContent = mode === "kfold" ? "" : dec(p.toFixed(2));
-        if (ForgeWidgets.keepInside) ForgeWidgets.keepInside(svg);
+        ForgeWidgets.keepInside(svg);
         lp.style.display = mode === "kfold" ? "none" : "flex";
         if (shown.length) {
           const te = shown.map((r) => r.testErr), tr = shown.map((r) => r.trainErr);

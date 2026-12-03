@@ -132,26 +132,19 @@
       nAria: "Taille de l'échantillon n", n: "n", x: "x", play: "Lecture", pause: "Pause", argmax: "estimation",
       p: "p", lambda: "λ", mu: "μ", ell: "ℓ", hat: "{sym}̂", xLabel: "{sym}", yLabel: "{ell}({sym}) − {ell}({hat})",
       loglik: "log-vraisemblance ({n} = {nv})", truth: "valeur réelle de {sym} = {v}", sameModel: "même modèle avec {n}/4 = {r}",
-      drop: "chute ≤ {c} : {range}", hatIs: "{hat} = {v}", nIs: "{n} = {v}",
+      drop: "chute ≤ {c}\u202f: {range}", hatIs: "{hat} = {v}", nIs: "{n} = {v}",
       info: "Σ{x} = {sum} · {hat} = {hv} · largeur de l'intervalle à chute {c} = {w}",
     },
   };
-  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const strings = (lang) => ForgeWidgets.words(STRINGS, lang);
   const LABEL_KEYS = Object.keys(STRINGS.en);
-  const fill = (tpl, vars) => String(tpl).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : m));
+  const fill = ForgeWidgets.fill;
 
   ForgeWidgets.register("likelihood-curve", {
     defaults: { lang: "en", decimal: ".", family: "bernoulli", n: 10, nMax: 200, theta: null, seed: 7, yDrop: 10 },
     labelKeys: LABEL_KEYS,
     validate(p) {
-      if (p && p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") fail('lang must be "en" or "fr"');
-      if (p && p.decimal !== undefined && p.decimal !== "." && p.decimal !== ",") fail('decimal must be "." or ","');
-      if (p && p.labels != null) {
-        if (typeof p.labels !== "object" || Array.isArray(p.labels)) fail("labels must be an object");
-        const bad = Object.keys(p.labels).filter((k) => !LABEL_KEYS.includes(k));
-        if (bad.length) fail(`unknown labels key(s) ${bad.join(", ")}; valid keys: ${LABEL_KEYS.join(", ")}`);
-        for (const k in p.labels) if (typeof p.labels[k] !== "string") fail(`labels.${k} must be a string`);
-      }
+      ForgeWidgets.checkWords("likelihood-curve", p || {}, LABEL_KEYS);
       if (!p || !FAMILIES.includes(p.family)) fail("family must be one of " + FAMILIES.join(", "));
       const nMax = p.nMax === undefined ? 200 : p.nMax;
       if (!Number.isInteger(nMax) || nMax < 2 || nMax > 2000) fail("nMax must be an integer in [2, 2000]");
@@ -169,9 +162,8 @@
       let family = params.family, n = params.n, timer = null;
       let theta, data, range;
       const T = Object.assign({}, strings(params.lang), params.labels || {});
-      const dec = params.decimal === "," ? (t) => t.replace(/\./g, ",") : (t) => t;
+      const dec = ForgeWidgets.decimal(params.decimal);
       const fmt = (x, d) => dec(fmtNum(x, d));
-      const sep = params.decimal === "," ? " ; " : ", ";
       const C192 = dec("1.92");
       // the labels with the current family's symbol and its estimate filled in
       const say = (key, vars) => {
@@ -185,7 +177,7 @@
       const root = H("div", { style: "width:100%" }, el);
       const svg = S("svg", { viewBox: `0 0 ${W} ${Ht}`, role: "img", style: "width:100%;max-height:60vh;display:block;font-family:inherit",
         "aria-label": T.aria }, root);
-      const tw = (t, px) => (ForgeWidgets.textWidth ? ForgeWidgets.textWidth(t, px, root) : String(t).length * px * 0.62);
+      const tw = (t, px) => ForgeWidgets.textWidth(t, px, root);
       const defs = S("defs", {}, svg);
       S("rect", { x: M.l, y: M.t - 12, width: W - M.l - M.r, height: Ht - M.t - M.b + 12 }, S("clipPath", { id }, defs));
       const plot = S("g", {}, svg);
@@ -265,7 +257,7 @@
         S("text", { x: Math.min(Math.max(x(hat), M.l + half), W - M.r - half), y: M.t - 14, "text-anchor": "middle", fill: C.fg, "font-size": 13, "font-weight": 600 },
           plot, hatText);
         // legend (direct labels beside the lines), right-aligned on its widest entry
-        const legendTexts = [say("loglik", { nv: n }), say("truth", { v: fmt(theta, 2) }), say("drop", { range: `[${fmt(si[0], 2)}${sep}${fmt(si[1], 2)}]` })];
+        const legendTexts = [say("loglik", { nv: n }), say("truth", { v: fmt(theta, 2) }), say("drop", { range: `[${ForgeWidgets.join([fmt(si[0], 2), fmt(si[1], 2)], params.decimal)}]` })];
         if (nRef >= 1) legendTexts.push(say("sameModel", { r: nRef }));
         const ly = M.t + 58, lx = W - M.r - 26 - Math.max(...legendTexts.map((t) => tw(t, 12)));
         S("line", { x1: lx, x2: lx + 20, y1: ly - 28, y2: ly - 28, stroke: C.s1, "stroke-width": 2.5 }, plot);
@@ -278,7 +270,7 @@
         }
         S("line", { x1: lx, x2: lx + 20, y1: ly + 4, y2: ly + 4, stroke: C.accent, "stroke-width": 5, "stroke-linecap": "round" }, plot);
         S("text", { x: lx + 26, y: ly + 8, fill: C.fg, "font-size": 12 }, plot, legendTexts[2]);
-        if (ForgeWidgets.keepInside) ForgeWidgets.keepInside(svg);
+        ForgeWidgets.keepInside(svg);
         nOut.textContent = say("nIs", { v: n });
         const sum = sub.reduce((s, v) => s + v, 0);
         info.textContent = say("info", { sum: fmt(sum, 2), hv: fmt(hat), w: fmt(si[1] - si[0], 3) });

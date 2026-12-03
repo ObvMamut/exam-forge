@@ -64,7 +64,7 @@
     if (parent) parent.appendChild(e);
     return e;
   };
-  const pctNum = (x) => (Math.round(x * 1000) / 10).toFixed(1) + " %";
+  const pctNum = (x) => (Math.round(x * 1000) / 10).toFixed(1) + "\u00a0%"; // never broken from its number
 
   // Every word and symbol the widget prints; `labels` renames any of them ({name}: a value,
   // or another label). The rows are the true class, the columns the predicted one.
@@ -86,31 +86,25 @@
       errorFormula: "({FP} + {FN}) / {n}",
     },
   };
-  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const strings = (lang) => ForgeWidgets.words(STRINGS, lang);
   const LABEL_KEYS = Object.keys(STRINGS.en);
-  const fill = (tpl, vars) => String(tpl).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : m));
+  const fill = ForgeWidgets.fill;
 
   ForgeWidgets.register("confusion-matrix", {
     defaults: { lang: "en", decimal: ".", tp: 40, fp: 10, fn: 20, tn: 130, seed: 1 },
     labelKeys: LABEL_KEYS,
+    // older names of labels keys, still accepted
+    wordParams: ["rowTitle", "colTitle"],
     validate(p) {
       if (!p) fail("params missing");
-      if (p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") fail('lang must be "en" or "fr"');
-      if (p.decimal !== undefined && p.decimal !== "." && p.decimal !== ",") fail('decimal must be "." or ","');
+      // labels may also be the pair [positive, negative] (the class names)
+      const pair = Array.isArray(p.labels);
+      if (pair && !(p.labels.length === 2 && p.labels.every((x) => typeof x === "string"))) fail("labels must be [positive, negative] or an object");
+      ForgeWidgets.checkWords("confusion-matrix", pair ? { ...p, labels: null } : p, LABEL_KEYS);
       for (const k of KEYS) if (!Number.isInteger(p[k]) || p[k] < 0) fail(`${k} must be a non-negative integer`);
       const n = p.tp + p.fp + p.fn + p.tn;
       if (n < 1) fail("at least one case is needed");
       if (n > 100000) fail("too many cases (max 100000)");
-      // labels: [positive, negative] (the class names), or an object of any label keys
-      if (p.labels !== undefined && p.labels !== null) {
-        if (Array.isArray(p.labels)) {
-          if (!(p.labels.length === 2 && p.labels.every((x) => typeof x === "string"))) fail("labels must be [positive, negative] or an object");
-        } else if (typeof p.labels === "object") {
-          const bad = Object.keys(p.labels).filter((k) => !LABEL_KEYS.includes(k));
-          if (bad.length) fail(`unknown labels key(s) ${bad.join(", ")}; valid keys: ${LABEL_KEYS.join(", ")}`);
-          for (const k in p.labels) if (typeof p.labels[k] !== "string") fail(`labels.${k} must be a string`);
-        } else fail("labels must be [positive, negative] or an object");
-      }
     },
     mount(el, params, ctl) {
       const W = 640, CH = 120;
@@ -121,13 +115,13 @@
       if (params.colTitle !== undefined) legacy.colTitle = params.colTitle;
       const L = Object.assign({}, strings(params.lang), legacy, Array.isArray(params.labels) ? {} : params.labels || {});
       const say = (key, vars) => fill(L[key], Object.assign({}, L, vars || {}));
-      const dec = params.decimal === "," ? (t) => t.replace(/\./g, ",") : (t) => t;
+      const dec = ForgeWidgets.decimal(params.decimal);
       const pct = (x) => (isFinite(x) ? dec(pctNum(x)) : L.na);
       const labels = [L.pos, L.neg];
       let seq, shown, timer = null, N, unit;
 
       const root = H("div", { style: "width:100%" }, el);
-      const tw = (t, px, weight) => (ForgeWidgets.textWidth ? ForgeWidgets.textWidth(t, px, root, weight) : String(t).length * px * 0.62);
+      const tw = (t, px, weight) => ForgeWidgets.textWidth(t, px, root, weight);
       // margins from the labels: the row title band, then the row names and totals
       const titleBand = 34;
       const sumMax = () => `${L.sum} ${params.tp + params.fp + params.fn + params.tn}`;
@@ -183,7 +177,7 @@
         S("text", { x: X0 - 10, y: Y0 + CH * 1.5 + 20, "text-anchor": "end", fill: C.muted, "font-size": 12 }, g, `${L.sum} ${rowT[1]}`);
         S("text", { x: X0 + CW / 2, y: Y0 + 2 * CH + 18, "text-anchor": "middle", fill: C.muted, "font-size": 12 }, g, `${L.sum} ${colT[0]}`);
         S("text", { x: X0 + CW * 1.5, y: Y0 + 2 * CH + 18, "text-anchor": "middle", fill: C.muted, "font-size": 12 }, g, `${L.sum} ${colT[1]}`);
-        if (ForgeWidgets.keepInside) ForgeWidgets.keepInside(svg);
+        ForgeWidgets.keepInside(svg);
         const n = total(t);
         info.textContent = n === 0 ? say("none", { N }) :
           `${n} / ${N} ${L.tallied} · ${L.errorRate} = ${say("errorFormula")} = ${t.fp + t.fn} / ${n} = ${pct(errorRate(t))} · ${L.accuracy} ${pct(accuracy(t))}` +

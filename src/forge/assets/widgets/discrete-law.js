@@ -87,17 +87,17 @@
     fr: {
       X: "X", x: "x", p: "p", P: "P", E: "E", V: "V", sigma: "σ",
       pmf: "{P}({X} = {x})", yLabel: "{P}({X} = {x})", xLabel: "{x}",
-      eLegend: "{E}({X}) : point d'équilibre", sdLegend: "{E}({X}) ± {sigma}", band: "± {sigma}", eMark: "{E}({X}) = {m}",
-      aria: "Loi discrète : probabilités, espérance et variance",
-      next: "Étape suivante", reset: "Recommencer", law: "Loi", sep: " ; ", balance: "(le point d'équilibre des barres)",
-      weight: "Poids de {x} = {v}", xIs: "{x} = {v}", colon: " : ", lawItem: "{P}({v}) = {pv}",
+      eLegend: "{E}({X})\u202f: point d'équilibre", sdLegend: "{E}({X}) ± {sigma}", band: "± {sigma}", eMark: "{E}({X}) = {m}",
+      aria: "Loi discrète\u202f: probabilités, espérance et variance",
+      next: "Étape suivante", reset: "Recommencer", law: "Loi", sep: "\u202f; ", balance: "(le point d'équilibre des barres)",
+      weight: "Poids de {x} = {v}", xIs: "{x} = {v}", colon: "\u202f: ", lawItem: "{P}({v}) = {pv}",
       eLine: "{E}({X}) = Σ {x}ᵢ {p}ᵢ = {m}  {balance}",
       vLine: "{V}({X}) = Σ ({x}ᵢ − {E})² {p}ᵢ = {v} = {E}({X}²) − {E}({X})² = {m2} − {msq}{sep} {sigma} = {sd}",
     },
   };
-  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const strings = (lang) => ForgeWidgets.words(STRINGS, lang);
   const LABEL_KEYS = Object.keys(STRINGS.en);
-  const fill = (tpl, vars) => String(tpl).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : m));
+  const fill = ForgeWidgets.fill;
 
   const defaults = {
     lang: "en",
@@ -109,14 +109,7 @@
 
   function validate(p) {
     const fail = (m) => { throw new Error(`discrete-law: ${m}`); };
-    if (p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") fail("lang must be \"en\" or \"fr\"");
-    if (p.decimal !== undefined && p.decimal !== "." && p.decimal !== ",") fail('decimal must be "." or ","');
-    if (p.labels != null) {
-      if (typeof p.labels !== "object" || Array.isArray(p.labels)) fail("labels must be an object");
-      const bad = Object.keys(p.labels).filter((k) => !LABEL_KEYS.includes(k));
-      if (bad.length) fail(`unknown labels key(s) ${bad.join(", ")}; valid keys: ${LABEL_KEYS.join(", ")}`);
-      for (const k in p.labels) if (typeof p.labels[k] !== "string") fail(`labels.${k} must be a string`);
-    }
+    ForgeWidgets.checkWords("discrete-law", p, LABEL_KEYS);
     for (const k of ["xLabel", "yLabel"]) if (p[k] !== undefined && typeof p[k] !== "string") fail(`${k} must be a string`);
     if (!Array.isArray(p.values) || p.values.length === 0) fail("values must be a non-empty array");
     if (!p.values.every((x) => typeof x === "number" && Number.isFinite(x))) fail("values must be finite numbers");
@@ -134,14 +127,14 @@
     for (const k of ["xLabel", "yLabel"]) if (p[k] !== undefined) legacy[k] = p[k];
     const L = Object.assign({}, strings(p.lang), legacy, p.labels || {});
     const say = (key, vars) => fill(L[key], Object.assign({}, L, vars || {}));
-    const dec = p.decimal === "," ? (t) => t.replace(/\./g, ",") : (t) => t;
+    const dec = ForgeWidgets.decimal(p.decimal);
     const fmt = (v, d) => dec(fmtNum(v, d));
     const sepList = p.decimal === "," && !/;/.test(L.sep) ? " ; " : L.sep;
     // sort by value so bars are ordered left to right
     const order = p.values.map((_, i) => i).sort((i, j) => p.values[i] - p.values[j]);
     const vals = order.map((i) => p.values[i]);
     let probs = order.map((i) => p.probs[i]);
-    const tw = (t, px) => (ForgeWidgets.textWidth ? ForgeWidgets.textWidth(t, px, el) : String(t).length * px * 0.62);
+    const tw = (t, px) => ForgeWidgets.textWidth(t, px, el);
     // y scale fixed from the initial law (with room if edited) so that edits stay comparable
     const yMax = niceTicks(0, Math.min(1, Math.max(...probs) * (p.editable ? 1.0 : 1.15)), 5).slice(-1)[0] || 1;
     const yAxisMax = p.editable ? 1 : yMax;
@@ -220,7 +213,7 @@
       svg("text", { x: X(m), y: M.t + 12, "text-anchor": "middle", text: say("eMark", { m: fmt(m) }), style: `fill:${C.fg};font-size:11px;font-weight:600` }, eG);
       bandG.style.opacity = stage >= 2 ? "1" : "0";
       eG.style.opacity = stage >= 1 ? "1" : "0";
-      if (ForgeWidgets.keepInside) ForgeWidgets.keepInside(s);
+      ForgeWidgets.keepInside(s);
       const lines = [`${L.law}${L.colon}${vals.map((x, i) => say("lawItem", { v: fmt(x), pv: fmt(probs[i]) })).join(sepList)}`];
       if (stage >= 1) lines.push(say("eLine", { m: fmt(m) }));
       if (stage >= 2) lines.push(say("vLine", { v: fmt(v), m2: fmt(secondMoment(vals, probs)), msq: fmt(m * m), sd: fmt(sd), sep: sepList }));
@@ -270,6 +263,8 @@
   ForgeWidgets.register("discrete-law", {
     defaults, validate, mount,
     labelKeys: LABEL_KEYS,
+    // older names of labels keys, still accepted
+    wordParams: ["xLabel", "yLabel"],
     math: { expectation, secondMoment, variance, stdDev, normalize, cdf, niceTicks, strings },
   });
 })();

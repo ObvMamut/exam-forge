@@ -173,22 +173,22 @@
     },
     fr: {
       aria: "Méthode de Newton", step: "Pas suivant", play: "Lecture", pause: "Pause", reset: "Réinitialiser",
-      tangent: "tangente", quad: "modèle quadratique", flat: "tangente horizontale : arrêt", zero2: "{f}'' = 0 : arrêt", done: "terminé",
+      tangent: "tangente", quad: "modèle quadratique", flat: "tangente horizontale\u202f: arrêt", zero2: "{f}'' = 0\u202f: arrêt", done: "terminé",
       f: "f", x: "x", curve: "{f}({x})", xk: "{x}_{i}", xMark: "{x}{i}",
       xIs: "{xk} = {v}", fAt: "{f}({xk}) = {v}", d1At: "{f}'({xk}) = {v}", d2At: "{f}''({xk}) = {v}",
       rootNext: "{next} = {xk} - {f}/{f}' = {v}", minNext: "{next} = {xk} - {f}'/{f}'' = {v}",
     },
   };
-  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const strings = (lang) => ForgeWidgets.words(STRINGS, lang);
   const LABEL_KEYS = Object.keys(STRINGS.en);
-  const fill = (tpl, vars) => String(tpl).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : m));
+  const fill = ForgeWidgets.fill;
 
   // ---------- widget ----------
   function mount(el, params, ctl) {
     ctl = ctl || {};
     const L = Object.assign({}, strings(params.lang), params.labels || {});
     const say = (key, vars) => fill(L[key], Object.assign({}, L, vars || {}));
-    const dec = params.decimal === "," ? (t) => t.replace(/\./g, ",") : (t) => t;
+    const dec = ForgeWidgets.decimal(params.decimal);
     const fmt = v => dec(fmtNum(v));
     const isMin = params.mode === "min";
     const f = compileExpr(params.f, ["x"]);
@@ -208,7 +208,7 @@
     const wrap = html("div", "font:inherit;color:" + C.fg, el);
     const W = 640, H = 340, mt = 10, mb = 28;
     const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": L.aria }, wrap);
-    const tw = (t, px) => (ForgeWidgets.textWidth ? ForgeWidgets.textWidth(t, px, wrap) : String(t).length * px * 0.62);
+    const tw = (t, px) => ForgeWidgets.textWidth(t, px, wrap);
     root.setAttribute("style", "width:100%;height:auto;max-height:60vh;display:block");
 
     const ys = isMin ? [] : [0];
@@ -300,7 +300,7 @@
         svg("circle", { cx: sx(xs[i]), cy: base, r: cur ? 5 : 3.5, fill: cur ? C.fg : C.muted, stroke: C.bg, "stroke-width": 2 }, live);
       }
       svg("text", { x: sx(x), y: base - 10, "text-anchor": "middle", fill: C.fg, "font-size": 12 }, live, say("xMark", { i: k }));
-      if (ForgeWidgets.keepInside) ForgeWidgets.keepInside(root);
+      ForgeWidgets.keepInside(root);
       readout.textContent = info.join("  |  ");
       playBtn.textContent = playing ? L.pause : L.play;
     }
@@ -335,14 +335,7 @@
   function validate(params) {
     const bad = msg => { throw new Error(`${NAME}: ${msg}`); };
     if (!params) bad("params missing");
-    if (params.lang !== undefined && params.lang !== "en" && params.lang !== "fr") bad('lang must be "en" or "fr"');
-    if (params.decimal !== undefined && params.decimal !== "." && params.decimal !== ",") bad('decimal must be "." or ","');
-    if (params.labels != null) {
-      if (typeof params.labels !== "object" || Array.isArray(params.labels)) bad("labels must be an object");
-      const unknown = Object.keys(params.labels).filter(k => !LABEL_KEYS.includes(k));
-      if (unknown.length) bad(`unknown labels key(s) ${unknown.join(", ")}; valid keys: ${LABEL_KEYS.join(", ")}`);
-      for (const k in params.labels) if (typeof params.labels[k] !== "string") bad(`labels.${k} must be a string`);
-    }
+    ForgeWidgets.checkWords("newton-stepper", params, LABEL_KEYS);
     compileExpr(params.f, ["x"]);
     if (params.df != null) compileExpr(params.df, ["x"]);
     if (params.d2f != null) compileExpr(params.d2f, ["x"]);

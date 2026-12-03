@@ -76,25 +76,16 @@
     fr: {
       aria: "Boîtes à moustaches", group: "Groupe", xLabel: "Valeur", next: "Étape suivante", reset: "Recommencer", table: "Tableau",
       min: "Min", q1: "Q1", median: "Médiane", q3: "Q3", max: "Max", outliers: "Atypiques", none: "-",
-      med: "méd.", outlier: "Valeur atypique : {v}", iqr: "IQR",
+      med: "méd.", outlier: "Valeur atypique\u202f: {v}", iqr: "IQR",
       caption0: "Les données", caption1: "La médiane partage les données en deux",
-      caption2: "Les quartiles {q1} et {q3} : la boîte contient 50 % des données ({iqr} = {q3} − {q1})",
-      caption3: "Les moustaches vont jusqu'aux points dans [{q1} − {c}·{iqr} ; {q3} + {c}·{iqr}]",
-      caption4: "Au-delà des barrières : valeurs atypiques",
+      caption2: "Les quartiles {q1} et {q3}\u202f: la boîte contient 50 % des données ({iqr} = {q3} − {q1})",
+      caption3: "Les moustaches vont jusqu'aux points dans [{q1} − {c}·{iqr}\u202f; {q3} + {c}·{iqr}]",
+      caption4: "Au-delà des barrières\u202f: valeurs atypiques",
     },
   };
-  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const strings = (lang) => ForgeWidgets.words(STRINGS, lang);
   const LABEL_KEYS = Object.keys(STRINGS.en);
-  const fill = (tpl, vars) => String(tpl).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : m));
-  function checkCommon(p) {
-    if (p.decimal !== undefined && p.decimal !== "." && p.decimal !== ",") throw new Error('boxplot: decimal must be "." or ","');
-    if (p.labels == null) return;
-    if (typeof p.labels !== "object" || Array.isArray(p.labels)) throw new Error("boxplot: labels must be an object");
-    const bad = Object.keys(p.labels).filter((k) => !LABEL_KEYS.includes(k));
-    if (bad.length) throw new Error(`boxplot: unknown labels key(s) ${bad.join(", ")}; valid keys: ${LABEL_KEYS.join(", ")}`);
-    for (const k in p.labels) if (typeof p.labels[k] !== "string") throw new Error(`boxplot: labels.${k} must be a string`);
-  }
-
+  const fill = ForgeWidgets.fill;
   const defaults = {
     lang: "en",
     decimal: ".",
@@ -106,8 +97,7 @@
   };
 
   function validate(p) {
-    if (p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") throw new Error("boxplot: lang must be \"en\" or \"fr\"");
-    checkCommon(p);
+    ForgeWidgets.checkWords("boxplot", p, LABEL_KEYS);
     if (!Array.isArray(p.groups) || p.groups.length === 0) throw new Error("boxplot: groups must be a non-empty array");
     p.groups.forEach((g, i) => {
       if (!g || !Array.isArray(g.values) || g.values.length === 0) throw new Error(`boxplot: groups[${i}].values must be a non-empty array`);
@@ -125,7 +115,7 @@
     if (p.xLabel !== undefined) legacy.xLabel = p.xLabel;
     if (p.captions !== undefined) p.captions.forEach((c, i) => { legacy["caption" + i] = c; });
     const L = Object.assign({}, strings(p.lang), legacy, p.labels || {});
-    const dec = p.decimal === "," ? (t) => t.replace(/\./g, ",") : (t) => t;
+    const dec = ForgeWidgets.decimal(p.decimal);
     const fmt = (v) => dec(fmtNum(v));
     const caption = (i) => fill(L["caption" + i], Object.assign({}, L, { c: fmt(1.5) }));
     // unlabeled groups get "Group A", "Group B", ...
@@ -153,13 +143,13 @@
     [L.group, L.min, L.q1, L.median, L.q3, L.max, L.outliers].forEach((c) => html("th", { text: c, style: "padding:0 .6em;text-align:right" }, hr));
     stats.forEach((f, i) => {
       const r = html("tr", {}, tbl);
-      [labelOf(p.groups[i], i), fmt(f.min), fmt(f.q1), fmt(f.median), fmt(f.q3), fmt(f.max), f.outliers.map(fmt).join(p.decimal === "," ? " ; " : ", ") || L.none]
+      [labelOf(p.groups[i], i), fmt(f.min), fmt(f.q1), fmt(f.median), fmt(f.q3), fmt(f.max), ForgeWidgets.join(f.outliers.map(fmt), p.decimal) || L.none]
         .forEach((c) => html("td", { text: c, style: "padding:0 .6em;text-align:right" }, r));
     });
 
     // margins from the labels: group names and Q1 on the left; Q3, the median and the
     // last tick on the right (solved for the scale they themselves depend on)
-    const tw = (t, px) => (ForgeWidgets.textWidth ? ForgeWidgets.textWidth(t, px, root) : String(t).length * px * 0.62);
+    const tw = (t, px) => ForgeWidgets.textWidth(t, px, root);
     const ROW = 78, W = 640, M = { l: 40, r: 20, t: 14, b: 44 };
     const qLabel = (k, v) => `${L[k]} ${fmt(v)}`;
     M.l = Math.max(36, ...p.groups.map((g, i) => tw(labelOf(g, i), 12) + 16), ...stats.map((f) => tw(qLabel("q1", f.q1), 11) + 8));
@@ -227,7 +217,7 @@
       });
       add(og, 4);
     });
-    if (ForgeWidgets.keepInside) ForgeWidgets.keepInside(s);
+    ForgeWidgets.keepInside(s);
     function apply() {
       layers.forEach((l) => { l.node.style.opacity = stage >= l.from ? "1" : "0"; });
       captionEl.textContent = `${stage}/${STEPS} - ${caption(stage)}`;
@@ -254,6 +244,8 @@
   ForgeWidgets.register("boxplot", {
     defaults, validate, mount,
     labelKeys: LABEL_KEYS,
+    // older names of labels keys, still accepted
+    wordParams: ["xLabel", "captions"],
     math: { quantile, fiveNumber, niceTicks, strings },
   });
 })();

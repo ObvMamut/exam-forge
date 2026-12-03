@@ -194,13 +194,13 @@
     },
     fr: {
       aria: "Descente de gradient", step: "Pas suivant", play: "Lecture", pause: "Pause", reset: "Réinitialiser", gamma: "pas γ",
-      diverges: "diverge : pas γ trop grand", levels: "lignes de niveau de f", path: "itérés",
+      diverges: "diverge\u202f: pas γ trop grand", levels: "lignes de niveau de f", path: "itérés",
       f: "f", x: "x", k: "k", curve: "{f}({x})", iterate: "{x}_{i} = {v}",
     },
   };
-  const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const strings = (lang) => ForgeWidgets.words(STRINGS, lang);
   const LABEL_KEYS = Object.keys(STRINGS.en);
-  const fill = (tpl, vars) => String(tpl).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : m));
+  const fill = ForgeWidgets.fill;
 
   let uid = 0;
 
@@ -209,9 +209,9 @@
     ctl = ctl || {};
     const L = Object.assign({}, strings(params.lang), params.labels || {});
     const say = (key, vars) => fill(L[key], Object.assign({}, L, vars || {}));
-    const dec = params.decimal === "," ? (t) => t.replace(/\./g, ",") : (t) => t;
+    const dec = ForgeWidgets.decimal(params.decimal);
     const fmt = v => dec(fmtNum(v));
-    const sep = params.decimal === "," ? " ; " : ", ";
+    const join = (xs) => ForgeWidgets.join(xs, params.decimal);
     const two = Array.isArray(params.x0);
     const vars = two ? ["x", "y"] : ["x"];
     const f = compileExpr(params.f, vars);
@@ -228,7 +228,7 @@
     const gammaMax = params.gammaMax || (Lc > 1e-9 ? 2.5 / Lc : 1);
 
     const wrap = html("div", "font:inherit;color:" + C.fg, el);
-    const tw = (t, px) => (ForgeWidgets.textWidth ? ForgeWidgets.textWidth(t, px, wrap) : String(t).length * px * 0.62);
+    const tw = (t, px) => ForgeWidgets.textWidth(t, px, wrap);
     const W = 640, H = 360, mt = 10, mb = 28, ph = H - mt - mb;
     let ml = 44, mr = 14, pw = W - ml - mr;
     const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": L.aria }, wrap);
@@ -317,7 +317,7 @@
       keyItem(C.s[0], L.levels);
     }
     keyItem(C.s[1], L.path);
-    if (ForgeWidgets.keepInside) ForgeWidgets.keepInside(root);
+    ForgeWidgets.keepInside(root);
 
     const live = svg("g", { "clip-path": `url(#${clipId})` }, root);
     const readout = html("div", "font-size:.9em;margin:.4em 0 .2em .5em;font-variant-numeric:tabular-nums", wrap);
@@ -342,11 +342,11 @@
         if (!p.every(Number.isFinite)) return;
         const q = point(p), cur = i === k;
         const dot = svg("circle", { cx: q[0], cy: q[1], r: cur ? 5.5 : 3.5, fill: cur ? C.s[1] : C.bg, stroke: C.s[1], "stroke-width": cur ? 2 : 1.5 }, live);
-        svg("title", {}, dot, say("iterate", { i, v: p.map(fmt).join(sep) }));
+        svg("title", {}, dot, say("iterate", { i, v: join(p.map(fmt)) }));
       });
       const cur = path[k], f0 = f(...p0), fk = f(...cur);
       const div = diverged(cur, p0) || (k > 0 && !(fk <= f0 + 1e-9 * (1 + Math.abs(f0)))); // f went up: the step is too large
-      const bits = [`${L.k} = ${k}`, `${L.x} = ${cur.map(fmt).join(sep)}`, `${L.f} = ${fmt(fk)}`, `${L.gamma} = ${dec(gamma.toFixed(3))}`];
+      const bits = [`${L.k} = ${k}`, `${L.x} = ${join(cur.map(fmt))}`, `${L.f} = ${fmt(fk)}`, `${L.gamma} = ${dec(gamma.toFixed(3))}`];
       if (div) bits.push(L.diverges);
       readout.textContent = bits.join("  |  ");
       gammaVal.textContent = dec(gamma.toFixed(3));
@@ -391,14 +391,7 @@
   function validate(params) {
     const bad = msg => { throw new Error(`${NAME}: ${msg}`); };
     if (!params) bad("params missing");
-    if (params.lang !== undefined && params.lang !== "en" && params.lang !== "fr") bad('lang must be "en" or "fr"');
-    if (params.decimal !== undefined && params.decimal !== "." && params.decimal !== ",") bad('decimal must be "." or ","');
-    if (params.labels != null) {
-      if (typeof params.labels !== "object" || Array.isArray(params.labels)) bad("labels must be an object");
-      const unknown = Object.keys(params.labels).filter(k => !LABEL_KEYS.includes(k));
-      if (unknown.length) bad(`unknown labels key(s) ${unknown.join(", ")}; valid keys: ${LABEL_KEYS.join(", ")}`);
-      for (const k in params.labels) if (typeof params.labels[k] !== "string") bad(`labels.${k} must be a string`);
-    }
+    ForgeWidgets.checkWords("gradient-descent", params, LABEL_KEYS);
     const two = Array.isArray(params.x0);
     if (two ? !(params.x0.length === 2 && params.x0.every(Number.isFinite)) : !Number.isFinite(params.x0))
       bad("x0 must be a number (1D) or an [x, y] pair (2D)");

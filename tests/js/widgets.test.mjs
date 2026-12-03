@@ -53,6 +53,21 @@ for (const name of names) {
       assert.equal(w.math.strings(undefined), en);
       assert.equal(w.math.strings("constructor"), en);
     });
+    await t.test("French strings: a narrow no-break space before ; : ! ? and », after «", () => {
+      const NNBSP = "\u202f";
+      for (const [k, v] of Object.entries(w.math.strings("fr"))) {
+        if (typeof v !== "string") continue;
+        for (let i = 0; i < v.length; i++) {
+          const ch = v[i], prev = v[i - 1], next = v[i + 1];
+          if (";:!?»".includes(ch)) {
+            const infix = prev !== undefined && !/\s/.test(prev) && next !== undefined && !/\s/.test(next) && ch !== "»";
+            if (infix || "({[".includes(prev)) continue; // a:b, 12:30, (?)
+            assert.equal(prev, NNBSP, `fr.${k}: ${JSON.stringify(v)} needs a narrow no-break space before "${ch}"`);
+          }
+          if (ch === "«") assert.equal(next, NNBSP, `fr.${k}: ${JSON.stringify(v)} needs a narrow no-break space after "«"`);
+        }
+      }
+    });
     await t.test('decimal: defaults to ".", validate accepts "." and "," and rejects anything else', () => {
       assert.equal(w.defaults.decimal, ".");
       assert.ok(!meta.required.includes("decimal"), "decimal must not be required");

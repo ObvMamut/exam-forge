@@ -80,6 +80,24 @@ def _html(content: str) -> Token:
     return token
 
 
+def _join_soft_breaks(children: list[Token]) -> list[Token]:
+    """A soft line break (a newline in the source) is a space the line may break at: before
+    ``; : ! ?`` or ``»``, or after ``«``, it becomes the narrow no-break space instead."""
+    out: list[Token] = []
+    for k, tok in enumerate(children):
+        if tok.type == "softbreak":
+            nxt = children[k + 1] if k + 1 < len(children) else None
+            prev = out[-1] if out else None
+            if nxt is not None and nxt.type == "text" and nxt.content[:1] in (*_HIGH, "»"):
+                nxt.content = NNBSP + nxt.content
+                continue
+            if prev is not None and prev.type == "text" and prev.content.endswith("«"):
+                prev.content += NNBSP
+                continue
+        out.append(tok)
+    return out
+
+
 def typography_plugin(md: MarkdownIt, lang: str | None) -> None:
     """Add a core rule: French spacing in text tokens (``lang`` fr), and every inline
     formula wrapped with the punctuation right after it in a ``nobr`` span."""
@@ -91,6 +109,7 @@ def typography_plugin(md: MarkdownIt, lang: str | None) -> None:
                 continue
             children = block.children
             if french:
+                children = block.children = _join_soft_breaks(children)
                 for k, tok in enumerate(children):
                     if tok.type != "text":
                         continue

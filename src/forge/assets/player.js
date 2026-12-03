@@ -9,10 +9,56 @@
     register: function (name, def) {
       this.registry[name] = def;
     },
+    /* ---- words and numbers, shared by every widget.
+     * A widget prints its words from a table {en: {key: template}, fr: {...}}; `labels`
+     * renames any key; a template's {name} is a value or another label. */
+    /* The table of `lang`, English for any other language. */
+    words: function (table, lang) {
+      return Object.prototype.hasOwnProperty.call(table, lang) ? table[lang] : table.en;
+    },
+    /* `tpl` with each {name} replaced by vars[name] (kept as is where vars has none). */
+    fill: function (tpl, vars) {
+      return String(tpl).replace(/\{(\w+)\}/g, function (m, k) { return vars[k] !== undefined ? vars[k] : m; });
+    },
+    /* The params every widget takes: lang "en"/"fr", decimal "."/",", and labels, an
+     * object of strings whose keys are `keys`. Throws "<name>: <what is wrong>". */
+    checkWords: function (name, p, keys) {
+      var fail = function (msg) { throw new Error(name + ": " + msg); };
+      if (p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") fail('lang must be "en" or "fr"');
+      if (p.decimal !== undefined && p.decimal !== "." && p.decimal !== ",") fail('decimal must be "." or ","');
+      if (p.labels == null) return;
+      if (typeof p.labels !== "object" || Array.isArray(p.labels)) fail("labels must be an object");
+      var unknown = Object.keys(p.labels).filter(function (k) { return keys.indexOf(k) < 0; });
+      if (unknown.length) fail("unknown labels key(s) " + unknown.join(", ") + "; valid keys: " + keys.join(", "));
+      Object.keys(p.labels).forEach(function (k) {
+        if (typeof p.labels[k] !== "string") fail("labels." + k + " must be a string");
+      });
+    },
+    /* The last step of a widget's number formatting: "." becomes "," with a decimal comma. */
+    decimal: function (decimal) {
+      return decimal === ","
+        ? function (t) { return String(t).replace(/\./g, ","); }
+        : function (t) { return String(t); };
+    },
+    /* `items` joined by ", ", or by " ; " where a decimal comma makes ", " ambiguous:
+     * between two numbers (a digit before it, a digit or a sign and a digit after it). */
+    join: function (items, decimal) {
+      return items.reduce(function (acc, item, i) {
+        var s = String(item);
+        if (i === 0) return s;
+        var between = decimal === "," && /\d$/.test(acc) && /^[-−+]?\d/.test(s);
+        return acc + (between ? " ; " : ", ") + s;
+      }, "");
+    },
     /* Width in px of `text` set at `px` px in the font of `el` (`weight` optional):
      * widgets size their margins from their labels with it. */
     textWidth: function (text, px, el, weight) {
-      var ctx = this._ctx || (this._ctx = document.createElement("canvas").getContext("2d"));
+      if (this._ctx === undefined) {
+        var canvas = document.createElement("canvas");
+        this._ctx = (canvas && canvas.getContext && canvas.getContext("2d")) || null;
+      }
+      var ctx = this._ctx;
+      if (!ctx) return 0.6 * px * String(text).length; // no canvas (a test DOM): an estimate
       var family = el && window.getComputedStyle ? window.getComputedStyle(el).fontFamily : "sans-serif";
       ctx.font = (weight || "normal") + " " + px + "px " + (family || "sans-serif");
       return ctx.measureText(String(text)).width;
