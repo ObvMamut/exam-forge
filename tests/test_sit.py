@@ -1,5 +1,6 @@
 """``forge exam sit``: the solver's folder, the claude call, and the scoring (from ``--reply``)."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -208,13 +209,26 @@ def test_missing_answers_are_mismatches(exam, course_dir, tmp_path):
     assert items["2.2"]["status"] == "review"
 
 
-def test_unparsable_reply_fails_and_keeps_it(exam, course_dir, tmp_path, capsys):
+def test_an_unparsable_reply_file_is_refused(exam, course_dir, tmp_path, capsys):
     (exam / "sit.json").write_text("{}", encoding="utf-8")  # from an earlier sit
     text = "Je ne peux pas répondre {sans calculatrice}."
-    assert main(["exam", "sit", str(exam), "--course", str(course_dir), "--reply", str(reply_file(tmp_path, text))]) == 1
-    assert "no JSON object of answers" in capsys.readouterr().err
-    assert (exam / "sit.reply.txt").read_text(encoding="utf-8") == text
-    assert not (exam / "sit.json").exists() and not (exam / "sit.log").exists()
+    reply = reply_file(tmp_path, text)
+    assert main(["exam", "sit", str(exam), "--course", str(course_dir), "--reply", str(reply)]) == 1
+    assert f"no JSON object of answers in {reply}" in capsys.readouterr().err
+    assert (exam / "sit.json").read_text(encoding="utf-8") == "{}"
+    assert not (exam / "sit.reply.txt").exists() and not list(exam.glob("sit-*"))
+
+
+def test_a_solver_reply_without_answers_is_kept_and_the_last_sit_stays(exam, course_dir, tmp_path, monkeypatch,
+                                                                        capsys):
+    assert sit_with(exam, course_dir, tmp_path, ANSWERS) == 0
+    before = snapshot(exam)
+    fake_claude(monkeypatch, "Je ne peux pas répondre {sans calculatrice}.")
+    assert main(["exam", "sit", str(exam), "--course", str(course_dir)]) == 1
+    assert "no JSON object of answers in the solver's reply (saved in" in capsys.readouterr().err
+    after = snapshot(exam)
+    assert (exam / "sit-2.reply.txt").read_text(encoding="utf-8") == "Je ne peux pas répondre {sans calculatrice}."
+    assert {k: v for k, v in after.items() if k != "sit-2.reply.txt"} == before
 
 
 def test_sit_is_bound_to_what_the_solver_saw(exam, course_dir, monkeypatch):
@@ -234,12 +248,49 @@ def old_format_sit(exam: Path) -> None:
     (exam / "sit.json").write_text(json.dumps(old), encoding="utf-8")
 
 
+def no_fingerprint(data: dict) -> None:
+    del data["fingerprint"], data["fingerprint_version"]
+
+
+def previous_scheme(data: dict) -> None:
+    """The first fingerprint scheme's record: no version, a fingerprint the current scheme never gives."""
+    del data["fingerprint_version"]
+    data["fingerprint"] = "ab" * 32
+
+
+@pytest.mark.parametrize("record", [no_fingerprint, previous_scheme, lambda data: None],
+                         ids=["no-fingerprint", "previous-scheme", "current-scheme"])
+def test_a_sit_of_any_scheme_holds_until_the_exam_changes(exam, course_dir, monkeypatch, record):
+    fake_claude(monkeypatch, json.dumps(ANSWERS))
+    assert main(["exam", "sit", str(exam), "--course", str(course_dir)]) == 0
+    data = sit_json(exam)
+    assert data["fingerprint_version"] == sit.FINGERPRINT_VERSION
+    record(data)
+    (exam / "sit.json").write_text(json.dumps(data), encoding="utf-8")
+    assert sit.sit_matches(exam, course_dir)  # unchanged: the same verify hashes
+    edit_spec(exam, lambda s: s["exercises"][0]["body"][1].update(prompt="Calculer la moyenne, puis l'écart-type."))
+    reverify(exam, course_dir)
+    assert not sit.sit_matches(exam, course_dir)
+
+
 def test_a_sit_without_a_fingerprint_is_bound_to_the_verify_hashes(exam, course_dir):
     old_format_sit(exam)
     assert sit.sit_matches(exam, course_dir)
     edit_spec(exam, lambda s: s["exercises"][0]["body"][1].update(solution="Une autre solution."))
     reverify(exam, course_dir)
     assert not sit.sit_matches(exam, course_dir)
+
+
+def test_only_a_current_fingerprint_survives_an_edit_the_solver_could_not_see(exam, course_dir, monkeypatch):
+    fake_claude(monkeypatch, json.dumps(ANSWERS))
+    assert main(["exam", "sit", str(exam), "--course", str(course_dir)]) == 0
+    current = sit_json(exam)
+    edit_spec(exam, lambda s: s["exercises"][0]["body"][1].update(solution="Une autre solution."))
+    reverify(exam, course_dir)
+    assert sit.sit_matches(exam, course_dir)
+    previous_scheme(current)
+    (exam / "sit.json").write_text(json.dumps(current), encoding="utf-8")
+    assert not sit.sit_matches(exam, course_dir)  # another scheme: judged by its hashes alone
 
 
 def test_history_add_counts_an_unchanged_exam_with_an_old_sit_as_sat(exam, course_dir, tmp_path):
@@ -305,7 +356,7 @@ def test_stale_verify_refuses(exam, course_dir, tmp_path, capsys):
     assert main(["exam", "sit", str(exam), "--course", str(course_dir), "--reply", str(reply)]) == 1
     err = capsys.readouterr().err
     assert "spec.yaml changed after verify.log" in err and "run forge verify first" in err
-    assert [n for n in ("sit.json", "sit.log", "sit.reply.txt") if (exam / n).exists()] == []
+    assert [(exam / n).read_text(encoding="utf-8") for n in ("sit.json", "sit.log", "sit.reply.txt")] == ["{}"] * 3
 
 
 def test_exam_written_before_marking_and_hints_cannot_be_sat(exam, course_dir, tmp_path, capsys):
@@ -316,7 +367,77 @@ def test_exam_written_before_marking_and_hints_cannot_be_sat(exam, course_dir, t
     err = capsys.readouterr().err
     assert "spec.yaml was written before marking schemes and hints" in err
     assert "add them to every item, run forge verify" in err
-    assert [n for n in ("sit.json", "sit.log", "sit.reply.txt") if (exam / n).exists()] == []
+    assert (exam / "sit.reply.txt").read_text(encoding="utf-8") == "{}"
+    assert [n for n in ("sit.json", "sit.log") if (exam / n).exists()] == []
+
+
+def snapshot(folder: Path) -> dict[str, str]:
+    """Every file under ``folder``: its path and the sha256 of its bytes."""
+    return {p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
+def refuse_missing_reply(exam, course_dir, tmp_path, monkeypatch):
+    return ["--reply", str(tmp_path / "no-such-reply.txt")]
+
+
+def refuse_unparsable_reply(exam, course_dir, tmp_path, monkeypatch):
+    return ["--reply", str(reply_file(tmp_path, "pas de JSON"))]
+
+
+def refuse_stale_verify(exam, course_dir, tmp_path, monkeypatch):
+    with (exam / "spec.yaml").open("a", encoding="utf-8") as f:
+        f.write("\n# edited after verify\n")
+    return ["--reply", str(reply_file(tmp_path, json.dumps(ANSWERS)))]
+
+
+def refuse_other_course(exam, course_dir, tmp_path, monkeypatch):
+    other = tmp_path / "other-course"
+    shutil.copytree(course_dir, other)
+    with (other / "course.yaml").open("a", encoding="utf-8") as f:
+        f.write("\n# another course\n")
+    return ["--course", str(other), "--reply", str(reply_file(tmp_path, json.dumps(ANSWERS)))]
+
+
+def refuse_no_solver(exam, course_dir, tmp_path, monkeypatch):
+    real_run = subprocess.run
+
+    def no_claude(argv, **kwargs):
+        if argv[0] == "claude":
+            raise FileNotFoundError("claude")
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(sit.subprocess, "run", no_claude)
+    # The build runs before the solver is called: a figure must come out as it was, even
+    # a second later (matplotlib dates a PDF figure unless SOURCE_DATE_EPOCH is set).
+    import datetime
+
+    import matplotlib.backends.backend_pdf as backend_pdf
+
+    class Later(datetime.datetime):
+        @classmethod
+        def today(cls):
+            return datetime.datetime(2031, 1, 1)
+
+    monkeypatch.setattr(backend_pdf, "datetime", Later)
+    return []
+
+
+@pytest.mark.parametrize(
+    "refusal", [refuse_missing_reply, refuse_unparsable_reply, refuse_stale_verify, refuse_other_course,
+                refuse_no_solver],
+    ids=["missing-reply-file", "unparsable-reply-file", "stale-verify", "other-course", "no-solver"],
+)
+def test_a_refused_sit_leaves_the_exam_folder_as_it_was(exam, course_dir, tmp_path, monkeypatch, capsys, refusal):
+    assert sit_with(exam, course_dir, tmp_path, ANSWERS) == 0  # an earlier sit: sit.*, sit-1.*
+    extra = refusal(exam, course_dir, tmp_path, monkeypatch)
+    before = snapshot(exam)
+    args = ["exam", "sit", str(exam), "--course", str(course_dir), *extra]
+    if "--course" in extra:
+        args = ["exam", "sit", str(exam), *extra]
+    assert main(args) == 1
+    assert capsys.readouterr().err.startswith("error: ")
+    assert snapshot(exam) == before
 
 
 def test_unverified_exam_refuses(tmp_path, course_dir, capsys):
@@ -621,7 +742,8 @@ def test_each_named_value_is_asked_and_scored(exam, course_dir, tmp_path):
     assert items_of(exam)["1.1"]["detail"].startswith("moyenne: no value given, expected 21.6275")
 
 
-@pytest.mark.parametrize("label", ["écart-type corrigé", "ecart-type corrige", "Écart type, corrigé", "ECART_TYPE_CORRIGE"])
+@pytest.mark.parametrize("label", ["écart-type corrigé", "ecart-type corrige", "Écart-type, corrigé.", "ÉCART-TYPE  CORRIGÉ",
+                                   "« écart−type corrigé »"])
 def test_a_named_value_is_found_whatever_its_accents_case_or_punctuation(exam, course_dir, tmp_path, label):
     edit_spec(exam, two_values)
     reverify(exam, course_dir)
@@ -630,10 +752,27 @@ def test_a_named_value_is_found_whatever_its_accents_case_or_punctuation(exam, c
     assert items_of(exam)["1.1"]["status"] == "match"
 
 
+def named(*labels: str) -> Question:
+    return Question.model_validate({"kind": "question", "points": 1, "pattern": "p", "prompt": "p", "solution": "s",
+                                    "ref": "r", "answers": [{"label": label, "expr": "a"} for label in labels]})
+
+
 def test_two_labels_that_differ_only_by_accents_are_one_label():
-    with pytest.raises(ValueError, match="answers labels must differ"):
-        Question.model_validate({"kind": "question", "points": 1, "pattern": "p", "prompt": "p", "solution": "s",
-                                 "ref": "r", "answers": [{"label": "écart", "expr": "a"}, {"label": "Ecart", "expr": "b"}]})
+    with pytest.raises(ValueError, match="answers labels must differ .*: `écart` and `Ecart !` are one label"):
+        named("écart", "Ecart !")
+
+
+@pytest.mark.parametrize(("first", "second"), [("biais de T", "biais de T'"), ("T'", "T''"), ("n-1", "n+1"),
+                                               ("x", "-x"), ("x*y", "x/y"), ("s_1", "s1"), ("x^2", "x2")])
+def test_labels_that_differ_by_a_sign_are_two_labels(first, second):
+    # Before: every punctuation mark was dropped, and these pairs collided at spec load.
+    assert sit.same_label(first) != sit.same_label(second)
+    assert [a.label for a in named(first, second).answers] == [first, second]
+
+
+def test_a_prime_is_kept_and_a_quote_is_not():
+    assert sit.same_label("biais de T’") == sit.same_label("Biais de T'") == "biaisdet'"
+    assert sit.same_label("« moyenne »") == sit.same_label("“moyenne”") == sit.same_label("(moyenne)") == "moyenne"
 
 
 def percent_key(spec: dict, prompt_says: str = "", unit: str | None = None, answer: str = "ecart_type / 100") -> None:
@@ -744,10 +883,9 @@ def test_every_run_is_kept(exam, course_dir, tmp_path):
     assert sit_json(exam)["run"] == 2 and sit_json(exam)["counts"]["mismatch"] == 1
     assert "run 2" in (exam / "sit.log").read_text(encoding="utf-8").splitlines()[0]
 
-    (exam / "sit.reply.txt").write_text("pas de JSON", encoding="utf-8")
-    assert main(["exam", "sit", str(exam), "--course", str(course_dir), "--reply", str(exam / "sit.reply.txt")]) == 1
-    assert (exam / "sit-3.reply.txt").read_text(encoding="utf-8") == "pas de JSON"
-    assert not (exam / "sit.json").exists() and (exam / "sit-2.json").exists()
+    bad = reply_file(tmp_path, "pas de JSON")
+    assert main(["exam", "sit", str(exam), "--course", str(course_dir), "--reply", str(bad)]) == 1
+    assert not (exam / "sit-3.reply.txt").exists() and sit_json(exam)["run"] == 2
 
 
 @pytest.mark.parametrize(

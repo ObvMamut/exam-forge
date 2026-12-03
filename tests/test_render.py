@@ -586,28 +586,35 @@ def test_a_short_listing_in_the_correction_is_never_split(exam, course, filler_c
     assert page == len(first) or first[page] < 66, "a sliver of the listing's frame tops the page"
 
 
-def box_item(segments: int) -> dict:
+def box_item(segments: int, *more: int) -> dict:
     """A question whose solution is ``segments`` runs of 12 words (ZW000, ZW001...: two make
-    about a line), with two marking lines (ZZMARKA, ZZMARKB), a ref (ZZREF) and a trap (ZZTRAP)."""
+    about a line), then a paragraph of each of ``more`` runs (numbered on), with two marking
+    lines (ZZMARKA, ZZMARKB), a ref (ZZREF) and a trap (ZZTRAP)."""
+    starts = [0, segments]
+    for runs in more:
+        starts.append(starts[-1] + runs)
+    paragraphs = [" ".join(f"ZW{k:03d}" + " mot" * 11 for k in range(a, b)) for a, b in zip(starts, starts[1:])]
     return {"kind": "question", "points": 1, "pattern": "p", "prompt": "ZZPROMPT énoncé", "space": "S",
-            "solution": " ".join(f"ZW{k:03d}" + " mot" * 11 for k in range(segments)),
+            "solution": "\n\n".join(paragraphs),
             "ref": "ZZREF r", "trap": "ZZTRAP piège",
             "marking": [{"for": "ZZMARKA a", "points": 0.5}, {"for": "ZZMARKB b", "points": 0.5}]}
 
 
-def correction_with_box(exam: Path, course, segments: int, filler_cm: float, figure: bool = False) -> Path:
-    """The correction with exercise 1 = a filler, [a figure kept with the next,] the box item, one more item."""
+def correction_with_box(exam: Path, course, segments: int, filler_cm: float, figure: bool = False,
+                        more: tuple[int, ...] = ()) -> Path:
+    """The correction with exercise 1 = a filler, [a figure kept with the next,] the box item
+    (``box_item(segments, *more)``), one more item."""
     def change(spec):
         kept = [{**own_figure(exam), "keep_with_next": True}] if figure else []
-        spec["exercises"][0]["body"] = [filler(filler_cm), *kept, box_item(segments),
+        spec["exercises"][0]["body"] = [filler(filler_cm), *kept, box_item(segments, *more),
                                         {**LAYOUT_ITEM, "prompt": "ZZNEXT énoncé", "space": "S"}]
 
     edit_spec(exam, change)
     return render_exam(exam, course, "corrige")
 
 
-def lines_by_page(pdf: Path, prefix: str) -> dict[int, int]:
-    """How many lines of the PDF hold a word starting with ``prefix``, page by page."""
+def lines_by_page(pdf: Path, prefix: str | tuple[str, ...]) -> dict[int, int]:
+    """How many lines of the PDF hold a word starting with ``prefix`` (or one of them), page by page."""
     page_html = subprocess.run(["pdftotext", "-bbox", str(pdf), "-"], capture_output=True, text=True,
                                check=True).stdout
     tops: dict[int, set[int]] = {}
@@ -647,6 +654,19 @@ def test_a_long_solution_box_breaks_with_three_lines_on_either_side(exam, course
     assert min(by_page.values()) >= 3, f"fewer than three lines on one side: {by_page}"
     assert {tops[w][0] for w in TAIL} == {max(by_page)}, "the marking or the ref left the solution's end"
     assert len(PdfReader(pdf).pages) == pages
+
+
+@needs_latex
+@pytest.mark.parametrize(("paragraphs", "filler_cm"), [((3, 25), 22.0), ((3, 25), 21.75), ((3, 3, 25), 22.25)])
+def test_a_long_box_opening_with_short_paragraphs_starts_with_three_lines(exam, course, paragraphs, filler_cm):
+    # Three segments make a two-line paragraph, which no page break splits. At 22 cm the
+    # box used to start with that paragraph alone at the foot of the page: the three
+    # lines held within a paragraph, not for the box.
+    pdf = correction_with_box(exam, course, paragraphs[0], filler_cm, more=paragraphs[1:])
+    tops = word_tops(pdf)
+    assert tops["ZZPROMPT"][0] == tops["ZW000"][0], "the prompt ends a page"
+    by_page = lines_by_page(pdf, ("ZW", "mot"))
+    assert min(by_page.values()) >= 3, f"fewer than three lines on one side: {by_page}"
 
 
 @needs_latex

@@ -25,6 +25,7 @@ import importlib.machinery
 import importlib.util
 import math
 import numbers
+import os
 import pickle
 import re
 import signal
@@ -311,7 +312,7 @@ def run_build(exam_dir: Path) -> dict[str, Any]:
     module = importlib.util.module_from_spec(module_spec)
     sys.modules[name] = module  # dataclasses and pickling look the module up
     try:
-        with _time_limit(BUILD_TIMEOUT) as limit:
+        with _time_limit(BUILD_TIMEOUT) as limit, _no_file_dates():
             module_spec.loader.exec_module(module)
             values = _call_build(module, exam_dir)
     except _Timeout:
@@ -351,6 +352,21 @@ def _traceback_tail(exc: BaseException, filename: str) -> str:
     if tb is None:  # e.g. a SyntaxError: no frame inside exam.py
         lines = "".join(traceback.format_exception_only(exc)).rstrip().splitlines()
     return "\n".join(lines[-_TRACEBACK_LINES:])
+
+
+@contextmanager
+def _no_file_dates() -> Iterator[None]:
+    """``SOURCE_DATE_EPOCH`` set (unless it is already) while ``build()`` runs: matplotlib
+    then stamps a fixed date in a PDF, SVG or PS figure, so a build run again (by
+    render, by sit) writes the same bytes and leaves the exam folder as it was."""
+    if "SOURCE_DATE_EPOCH" in os.environ:
+        yield
+        return
+    os.environ["SOURCE_DATE_EPOCH"] = "0"
+    try:
+        yield
+    finally:
+        os.environ.pop("SOURCE_DATE_EPOCH", None)
 
 
 @contextmanager
@@ -464,10 +480,10 @@ def _selfcheck(exam_dir: Path, spec: ExamSpec, course: Course) -> list[str]:
 
 
 def _selfcheck_warnings(spec: ExamSpec) -> list[str]:
-    from forge.exam.selfcheck import PREDATES_MARKING, integer_warnings, predates_marking
+    from forge.exam.selfcheck import PREDATES_MARKING, integer_warnings, kept_with_nothing_warnings, predates_marking
 
     old = [PREDATES_MARKING] if predates_marking(spec) else []
-    return old + [f"selfcheck: {w}" for w in integer_warnings(spec)]
+    return old + [f"selfcheck: {w}" for w in integer_warnings(spec) + kept_with_nothing_warnings(spec)]
 
 
 def _check_points(spec: ExamSpec, course: Course) -> list[str]:
