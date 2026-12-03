@@ -7,6 +7,8 @@ stores ``{"text", "seed"}`` next to the WAV (``<out stem>.json``) for the fake
 transcriber, and appends one JSON line per job (text, seed, voice, speed, lang) to
 ``$FAKE_ENGINE_LOG`` when set.
 ``FAKE_ENGINE_FAIL=1`` makes it exit 3 before writing anything.
+``FAKE_ENGINE_SILENT`` plants silent takes, as a real worker writes them (0.5 s of zeros,
+``"empty": true``): a JSON object ``{"<text>": [<seed>, ...]}``.
 """
 
 import argparse
@@ -34,13 +36,16 @@ def main() -> int:
     with open(args.jobs, encoding="utf-8") as f:
         jobs = json.load(f)
     log = os.environ.get("FAKE_ENGINE_LOG")
+    silent = json.loads(os.environ.get("FAKE_ENGINE_SILENT") or "{}")
     amplitude = 4000 if "quiet" in args.voice else 16000
     pitch = 220 + 110 * min(len(args.voice), 12)
     for job in jobs:
         seed = job.get("seed", args.seed)
-        n = round(0.06 * len(job["text"]) * RATE)
+        empty = seed in silent.get(job["text"], [])
+        n = round((0.5 if empty else 0.06 * len(job["text"])) * RATE)
         samples = array(
-            "h", (int(amplitude * math.sin(2 * math.pi * pitch * i / RATE)) for i in range(n))
+            "h", (0 if empty else int(amplitude * math.sin(2 * math.pi * pitch * i / RATE))
+                  for i in range(n))
         )
         if sys.byteorder == "big":
             samples.byteswap()
@@ -58,7 +63,10 @@ def main() -> int:
                     "text": job["text"], "seed": seed,
                     "voice": args.voice, "speed": args.speed, "lang": args.lang,
                 }) + "\n")
-        print(json.dumps({"out": job["out"], "seconds": n / RATE}), flush=True)
+        result = {"out": job["out"], "seconds": n / RATE}
+        if empty:
+            result["empty"] = True
+        print(json.dumps(result), flush=True)
     return 0
 
 
