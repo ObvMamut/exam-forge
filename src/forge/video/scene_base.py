@@ -270,9 +270,9 @@ class Lesson(MovingCameraScene):
         self.play(*animations, run_time=self.until(k), **kwargs)
         self.check_layout()
 
-    def settle(self, *animations: Animation) -> None:
-        """Apply ``animations`` at once, one after another: each runs to its end state
-        with no frame written and no time spent, updaters included.
+    def settle(self, *items: Animation | Mobject) -> None:
+        """Apply the animations among ``items`` at once, one after another: each runs to
+        its end state with no frame written and no time spent, updaters included.
 
         For a scene that continues the previous picture: rebuild its blocks, then
         settle the animations that brought them to where the last scene left them,
@@ -283,8 +283,15 @@ class Lesson(MovingCameraScene):
         the state at that time: ``self.settle(km.assign())`` then
         ``self.settle(km.move())``, not ``self.settle(km.assign(), km.move())``,
         when one must see the other's end.
+
+        What the scene holds is redrawn after each animation. A block not added yet
+        (to fade in afterwards) is not: name it among ``items``,
+        ``self.settle(knn, knn.grow(3))``, and its parts drawn by updaters are
+        redrawn too, so that a ``FadeIn`` copies it as it stays. Naming it does not
+        add it.
         """
-        for animation in animations:
+        blocks = [m for m in items if isinstance(m, Mobject)]
+        for animation in (i for i in items if not isinstance(i, Mobject)):
             animation = prepare_animation(animation)
             self.add_mobjects_from_animations([animation])  # what play() would add
             animation._setup_scene(self)
@@ -292,6 +299,8 @@ class Lesson(MovingCameraScene):
             animation.finish()
             animation.clean_up_from_scene(self)
             self.update_mobjects(0)
+        for block in blocks:
+            block.update(0)
 
     def finish(self) -> None:
         """Hold the last frame until the narration ends; note a scene that runs over."""

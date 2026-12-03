@@ -448,6 +448,59 @@ def test_tex_rejects_unknown_roles_and_absent_substrings(styled):
         styled.tex(r"\exp(1)", roles={"x": "data"})
 
 
+def _morph_pair(style):
+    """Two coloured formulas sharing terms; x_i (2 glyphs) becomes \\bar x (2 glyphs) and
+    \\frac{1}{n}\\sum (5 glyphs) becomes 1 (1 glyph), where TransformMatchingTex's
+    key_map crashes."""
+    a = style.tex(r"\hat\theta", "=", r"\frac{1}{n}\sum", "x_i", "+", "0",
+                  roles={r"\hat\theta": "param", "x_i": "data"})
+    b = style.tex(r"\hat\theta", "=", "1", r"\bar x", roles={r"\hat\theta": "param", r"\bar x": "data"})
+    return a, b
+
+
+def test_morph_carries_shared_parts_and_key_mapped_ones(styled, monkeypatch):
+    from manim import Scene, TransformMatchingTex, config
+
+    styled.apply_style()
+    config.dry_run = True
+    a, b = _morph_pair(styled)
+    key_map = {"x_i": r"\bar x", r"\frac{1}{n}\sum": "1"}
+    with pytest.raises(ValueError, match="zip"):  # manim 0.22.1, the reason for morph
+        Scene().play(TransformMatchingTex(a.copy(), b.copy(), key_map=key_map))
+    scene = Scene()
+    scene.add(a)
+    end = [p.get_center().copy() for p in b]
+    scene.play(styled.morph(a, b, key_map=key_map), run_time=0.5)
+    assert scene.mobjects == [b]
+    assert all((p.get_center() == c).all() for p, c in zip(b, end))
+    assert {m.get_fill_opacity() for m in b.family_members_with_points()} == {1.0}
+
+
+def test_morph_fades_what_goes_where_it_is(styled):
+    """TransformMatchingTex slides a part with no counterpart toward the frame's centre."""
+    from manim import UP
+
+    styled.apply_style()
+    a = styled.tex("x", "+", "0", "=", "y", roles={"x": "data"}).shift(3 * UP)
+    b = styled.tex("x", "=", "y", roles={"x": "data"}).shift(3 * UP)
+    gone = next(p for p in a if p.tex_string == "0")
+    start = gone.get_center().copy()
+    animation = styled.morph(a, b)
+    animation.begin()
+    animation.interpolate(0.5)
+    assert gone.get_center() == pytest.approx(start)
+    assert 0 < gone.family_members_with_points()[0].get_fill_opacity() < 1
+
+
+def test_morph_names_a_key_map_entry_that_is_not_a_part(styled):
+    styled.apply_style()
+    a, b = _morph_pair(styled)
+    with pytest.raises(KeyError, match="x_j"):
+        styled.morph(a, b, key_map={"x_j": r"\bar x"})
+    with pytest.raises(KeyError, match="y"):
+        styled.morph(a, b, key_map={"x_i": "y"})
+
+
 def test_text_is_latex(styled):
     from manim import Tex
 
@@ -478,10 +531,9 @@ def test_settle_applies_animations_at_once(styled, monkeypatch):
 
 
 def _kit_states(build, steps):
-    """The family state (points, colours, opacities) of a kit block after ``steps``
+    """What a kit block draws (``_look`` of each part) after ``steps``
     (a function of the block returning its animations) settled, and after they played."""
-    import numpy as np
-    from manim import VMobject, config
+    from manim import config
 
     sb = _scene_base()
     config.dry_run = True
@@ -492,18 +544,40 @@ def _kit_states(build, steps):
         scene.add(block)
         for animation in steps(block):
             scene.settle(animation) if how == "settle" else scene.play(animation, run_time=0.5)
-        states.append([(np.round(m.points, 5).tobytes(), m.get_fill_color().to_hex(),
-                        round(float(m.get_fill_opacity()), 4), round(float(m.get_stroke_opacity()), 4))
-                       for m in scene.get_mobject_family_members()
-                       if isinstance(m, VMobject) and m.has_points()])
+        states.append([_look(m) for m in scene.get_mobject_family_members() if _draws(m)])
     return states
 
 
-@pytest.mark.parametrize("name", ["knn", "bars", "shuffle"])
-def test_settle_leaves_a_kit_block_as_playing_it_does(styled, monkeypatch, name):
+def _look(m) -> tuple:
+    """Where a drawn part is, its size and colours: the animated path may leave a glyph
+    with its curves cut into more pieces, the same shape."""
     import numpy as np
 
-    from forge.video.kit.classif import KnnPlot, SplitShuffle
+    return (tuple(np.round(m.get_center(), 4)), round(m.width, 4), round(m.height, 4),
+            m.get_fill_color().to_hex(), round(float(m.get_fill_opacity()), 4),
+            round(float(m.get_stroke_opacity()), 4))
+
+
+def _draws(m) -> bool:
+    """Whether ``m`` puts anything on the frame: the null parts manim pads a redrawn
+    group with (``become`` keeps them) do not, and depend on the path taken."""
+    import numpy as np
+    from manim import VMobject
+
+    if not isinstance(m, VMobject) or not m.has_points() or np.ptp(m.points, axis=0).max() == 0:
+        return False
+    return m.get_fill_opacity() > 0 or (m.get_stroke_opacity() > 0 and m.get_stroke_width() > 0)
+
+
+@pytest.mark.parametrize("name", ["knn", "bars", "shuffle", "logit", "densities"])
+def test_settle_leaves_a_kit_block_as_playing_it_does(styled, monkeypatch, name):
+    """Readouts placed when the block is built, at other values, end as the animated
+    path leaves them."""
+    import numpy as np
+
+    from manim import AnimationGroup
+
+    from forge.video.kit.classif import KnnPlot, LogisticCurve, SplitShuffle, TwoDensities
     from forge.video.kit.data import ContingencyBars
 
     monkeypatch.delenv("FORGE_SCENE_ID", raising=False)
@@ -515,9 +589,42 @@ def test_settle_leaves_a_kit_block_as_playing_it_does(styled, monkeypatch, name)
                  lambda b: [b.to_proportions()]),
         "shuffle": (lambda: SplitShuffle(20, 5, errors=[0.2, 0.4]),
                     lambda b: [b.reshuffle(np.random.default_rng(1)), b.reshuffle(np.random.default_rng(2))]),
+        "logit": (lambda: LogisticCurve(-1, 0.3, (18, 44), points=[20, 30, 40], labels=[0, 1, 1],
+                                        decimals=1, show_threshold=False),
+                  lambda b: [AnimationGroup(b.a.animate.set_value(-11.0), b.b.animate.set_value(0.36)),
+                             b.reveal_threshold()]),
+        "densities": (lambda: TwoDensities(179, 7.26, 166, 6.01, posterior=True, decimals=2),
+                      lambda b: [b.to_best_threshold(), b.error()]),
     }
     settled, played = _kit_states(*cases[name])
     assert settled == played
+
+
+def test_settle_brings_a_block_not_shown_yet_up_to_date(styled, monkeypatch):
+    """Settled before it is added, a block named among the arguments is redrawn, so that
+    a FadeIn afterwards copies it as it stays."""
+    import numpy as np
+    from manim import FadeIn, config
+
+    from forge.video.kit.classif import KnnPlot, TwoDensities
+
+    monkeypatch.delenv("FORGE_SCENE_ID", raising=False)
+    sb = _scene_base()
+    config.dry_run = True
+    points = np.random.default_rng(0).normal(size=(12, 2)).round(2)
+    for build, steps in (
+        (lambda: KnnPlot(points, [0, 1] * 6, (0.1, 0.2)), lambda b: [b.grow(3)]),
+        (lambda: TwoDensities(0, 1, 2, 1.2, posterior=True), lambda b: [b.to_best_threshold(), b.error()]),
+    ):
+        played, settled = sb.Lesson(), sb.Lesson()
+        a, b = build(), build()
+        played.add(a)
+        for step in steps(a):
+            played.play(step, run_time=0.5)
+        settled.settle(b, *steps(b))
+        assert b not in settled.mobjects
+        settled.play(FadeIn(b), run_time=0.5)
+        assert [_look(m) for m in a.get_family() if _draws(m)] == [_look(m) for m in b.get_family() if _draws(m)]
 
 
 def test_lesson_reads_its_cues(restore_style, timed_project, monkeypatch):
@@ -1246,6 +1353,39 @@ def test_a_settled_scene_starts_where_the_played_one_ends(tmp_path):
     end = _frame(videos["Played"], tmp_path / "played_last.png", last=True)
     start = _frame(videos["Settled"], tmp_path / "settled_first.png", last=False)
     assert abs(end - start).mean() < 0.5 and abs(end - start).max() < 40
+
+
+_MORPHED = """
+from manim import *
+from forge.video.style import morph, tex
+
+
+class Morphed(Scene):
+    def construct(self):
+        a = tex(r"\\hat\\theta", "=", r"\\frac{1}{n}\\sum", "x_i", "+", "0",
+                roles={r"\\hat\\theta": "param", "x_i": "data"})
+        b = tex(r"\\hat\\theta", "=", "1", r"\\bar x", roles={r"\\hat\\theta": "param", r"\\bar x": "data"})
+        self.add(a)
+        self.play(morph(a, b, key_map={"x_i": r"\\bar x", r"\\frac{1}{n}\\sum": "1"}), run_time=1)
+        self.play(morph(b, tex(r"\\hat\\theta", "=", r"\\bar x", roles={r"\\bar x": "data"}),
+                        transform_mismatches=True), run_time=1)
+        self.wait(0.2)
+"""
+
+
+@pytest.mark.slow
+@needs_manim_stack
+def test_morph_renders_two_coloured_formulas_sharing_terms(tmp_path):
+    import sys
+
+    from forge.video.util import _run
+
+    (tmp_path / "scenes.py").write_text(_MORPHED, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k != "FORGE_SCENE_ID"}
+    _run([sys.executable, "-m", "manim", "-ql", "--disable_caching", "--progress_bar", "none",
+          "--media_dir", str(tmp_path / "media"), "scenes.py", "Morphed"],
+         cwd=tmp_path, env=env, capture_output=True)
+    assert list((tmp_path / "media").glob("videos/scenes/*/Morphed.mp4"))
 
 
 @pytest.mark.slow

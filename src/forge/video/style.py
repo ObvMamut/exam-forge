@@ -32,7 +32,8 @@ from pathlib import Path
 import yaml
 from manim import (
     BLUE, GREEN, GREY, MAROON, PURPLE, RED, TEAL, YELLOW,
-    DecimalNumber, ManimColor, MathTex, Table, Tex, TexTemplate, config,
+    Animation, AnimationGroup, DecimalNumber, FadeIn, FadeOut, FadeTransform, ManimColor,
+    MathTex, Table, Tex, TexTemplate, Transform, TransformMatchingTex, VGroup, config,
 )
 from manim.utils.color import manim_colors
 from pydantic import BaseModel, ConfigDict, field_validator
@@ -391,6 +392,77 @@ def tex(*parts: str, roles: dict[str, str] | None = None, **kwargs) -> MathTex:
         if part.tex_string in colours:
             part.set_color(colours[part.tex_string])
     return formula
+
+
+def morph(source: MathTex, target: MathTex, *, key_map: dict[str, str] | None = None,
+          transform_mismatches: bool = False, **kwargs) -> Animation:
+    """The step from one formula to the next: ``TransformMatchingTex`` with what works on
+    ``tex`` formulas, coloured and in several parts.
+
+    A part with the same TeX in both formulas flies to its place (write each piece
+    that survives as its own part, same TeX and ``roles``). ``key_map``
+    (``{TeX of a part of source: TeX of a part of target}``) turns one part into
+    another: the two cross-fade as they move, whatever their glyphs (manim
+    0.22.1's ``TransformMatchingTex(key_map=...)`` fails when their numbers of
+    glyphs differ). A part that goes fades out where it is, one that comes fades
+    in where it goes (``TransformMatchingTex`` slides the parts that go toward
+    those that come, or toward the frame's centre when none come);
+    ``transform_mismatches=True`` turns the ones into the others instead. Other
+    keyword arguments (``run_time``...) go to each piece's animation. At the end
+    ``target`` is on screen in place of ``source``, which is left as it was::
+
+        self.play(morph(line0, line1, key_map={"x_i": r"\\bar x"}), run_time=1.5)
+    """
+    return _Morph(source, target, dict(key_map or {}), transform_mismatches, **kwargs)
+
+
+class _Morph(AnimationGroup):
+    """``morph``'s animation: one per kind of piece, as ``TransformMatchingTex`` builds
+    them, but a ``FadeTransform`` of whole parts for ``key_map``."""
+
+    def __init__(self, source: MathTex, target: MathTex, key_map: dict[str, str],
+                 transform_mismatches: bool, **kwargs):
+        src, dst = _parts_by_tex(source), _parts_by_tex(target)
+        for name, keys, parts in (("source", key_map, src), ("target", key_map.values(), dst)):
+            unknown = [k for k in keys if k not in parts]
+            if unknown:
+                raise KeyError(f"key_map: {', '.join(map(repr, unknown))} is not a part of the "
+                               f"{name} formula, whose parts are {', '.join(map(repr, parts))}")
+        mapped = [(src.pop(a), dst.pop(b)) for a, b in key_map.items()]
+        shared = [k for k in src if k in dst]
+        gone = VGroup(*(p for k, p in src.items() if k not in dst))
+        new = VGroup(*(p for k, p in dst.items() if k not in src))
+        animations: list[Animation] = []
+        if shared:
+            animations.append(Transform(VGroup(*(src[k] for k in shared)),
+                                        VGroup(*(dst[k] for k in shared)), **kwargs))
+        animations += [FadeTransform(a, b, **kwargs) for a, b in mapped]
+        self._added = []
+        if transform_mismatches and len(gone) and len(new):
+            animations.append(Transform(gone, new, **kwargs))
+        else:
+            if len(gone):
+                animations.append(FadeOut(gone, **kwargs))
+            if len(new):
+                self._added.append(arriving := new.copy())
+                animations.append(FadeIn(arriving, **kwargs))
+        super().__init__(*animations)
+        self._source, self._target = source, target
+
+    def clean_up_from_scene(self, scene) -> None:
+        # As TransformMatchingTex: the source formula back as it was, the target in its place.
+        for animation in self.animations:
+            animation.interpolate(0)
+        scene.remove(self.mobject, self._source, *self._added)
+        scene.add(self._target)
+
+
+def _parts_by_tex(formula: MathTex) -> dict[str, VGroup]:
+    """The parts of ``formula`` by TeX string, as ``TransformMatchingTex`` matches them."""
+    found: dict[str, VGroup] = {}
+    for part in TransformMatchingTex.get_mobject_parts(formula):
+        found.setdefault(TransformMatchingTex.get_mobject_key(part), VGroup()).add(part)
+    return found
 
 
 def text(s: str, size: float = BODY, **kwargs) -> Tex:
