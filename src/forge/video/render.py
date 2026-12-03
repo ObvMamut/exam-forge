@@ -25,13 +25,13 @@ from pathlib import Path
 from pydantic import BaseModel, ValidationError
 
 from forge.video.spec import (
-    SceneTiming, Timings, VideoScene, VideoSpec, load_spec, read_timings,
+    SceneTiming, Timings, VideoScene, VideoSpec, load_spec, pick_scenes, read_timings,
 )
 from forge.video.util import _fresh, _partial
 
 # Lines a Lesson prints to stderr at the end of a scene (see scene_base); old
 # template scenes print LAYOUT lines to stdout.
-_FINDING = re.compile(r"^(LAYOUT|LATE) ")
+_FINDING = re.compile(r"^(LAYOUT|LATE|WORDS) ")
 # Lines of manim's output shown when a scene fails.
 _TAIL = 25
 
@@ -82,6 +82,17 @@ def shared_modules(project: Path, spec: VideoSpec) -> dict[str, str]:
             for p in sorted(project.glob("*.py")) if p.is_file() and p.name not in files}
 
 
+def _recorded(project: Path, timing: SceneTiming, file: str, shared: dict[str, str]) -> SceneTiming:
+    """``timing`` as a render record keeps it: without the word times unless the scene's
+    file or a shared module cues on a word (``word=``), so that timing the words
+    renders again only the scenes that can use them."""
+    sources = [project / file, *(project / name for name in shared)]
+    if any(p.exists() and "word=" in p.read_text(encoding="utf-8") for p in sources):
+        return timing
+    return timing.model_copy(update={"sentences": [
+        s.model_copy(update={"words": None}) for s in timing.sentences]})
+
+
 def is_stale(project: Path, scene_id: str, timing: SceneTiming, quality: str,
              file: str = "scenes.py", shared: dict[str, str] | None = None) -> bool:
     """Whether scene ``scene_id``, defined in ``file``, needs rendering again; ``shared``
@@ -97,7 +108,9 @@ def is_stale(project: Path, scene_id: str, timing: SceneTiming, quality: str,
         record = RenderRecord.model_validate_json(dump.read_text(encoding="utf-8"))
     except ValidationError:  # from before the quality, the file or the shared modules were kept
         return True
-    return record != RenderRecord(quality=quality, timing=timing, file=file, shared=shared or {})
+    shared = shared or {}
+    return record != RenderRecord(quality=quality, timing=_recorded(project, timing, file, shared),
+                                  file=file, shared=shared)
 
 
 def render_scene(
@@ -135,15 +148,16 @@ def render_scene(
     # Written last: a run killed before this point leaves the scene stale.
     dump = project / "render" / f"{scene.id}.json"
     tmp = _partial(dump)
-    tmp.write_text(RenderRecord(quality=spec.quality, timing=timing, file=scene.file,
-                                shared=shared).model_dump_json(), encoding="utf-8")
+    tmp.write_text(RenderRecord(quality=spec.quality, timing=_recorded(project, timing, scene.file, shared),
+                                file=scene.file, shared=shared).model_dump_json(), encoding="utf-8")
     tmp.replace(dump)
     output = proc.stdout.splitlines() + proc.stderr.splitlines()
     return [line for line in output if _FINDING.match(line)]
 
 
 def render(
-    project: Path, only: str | None = None, jobs: int | None = None, force: bool = False,
+    project: Path, only: str | list[str] | None = None, jobs: int | None = None,
+    force: bool = False,
 ) -> int:
     """Render the stale scenes (with ``force``, every scene), ``jobs`` at a time; 1 when
     any scene failed.
@@ -153,9 +167,8 @@ def render(
     """
     project = project.resolve()
     spec = load_spec(project)
-    scenes = [s for s in spec.scenes if only in (None, s.id)]
-    if only and not scenes:
-        print(f"no scene {only!r} in video.yaml", file=sys.stderr)
+    scenes = pick_scenes(spec, only)
+    if scenes is None:
         return 1
     timed = scenes_timed(project, scenes, read_timings(project))
     if timed is None:

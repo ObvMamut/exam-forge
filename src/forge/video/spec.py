@@ -139,6 +139,19 @@ def load_spec(project: Path) -> VideoSpec:
 _SENTENCE_END = re.compile(r"(?<=[.!?…])\s+")
 
 
+def pick_scenes(spec: VideoSpec, only: str | list[str] | None) -> list[VideoScene] | None:
+    """The scenes ``only`` names (one id or several; None: every scene), in the
+    order of ``video.yaml``; None, after naming them, when an id names no scene."""
+    if only is None:
+        return list(spec.scenes)
+    wanted = [only] if isinstance(only, str) else list(only)
+    unknown = [i for i in wanted if i not in {s.id for s in spec.scenes}]
+    if unknown:
+        print(f"no scene {', '.join(map(repr, unknown))} in video.yaml", file=sys.stderr)
+        return None
+    return [s for s in spec.scenes if s.id in wanted]
+
+
 def split_sentences(text: str) -> list[str]:
     return [s for s in _SENTENCE_END.split(text.strip()) if s]
 
@@ -146,10 +159,22 @@ def split_sentences(text: str) -> list[str]:
 # --- timings -----------------------------------------------------------------
 
 
+class WordTiming(BaseModel):
+    """A written word of a sentence and when it starts, from the scene's start;
+    ``est`` marks a time estimated from its place in the sentence (the transcriber
+    heard nothing there that the alignment could match)."""
+
+    w: str
+    start: float
+    est: bool | None = None
+
+
 class SentenceTiming(BaseModel):
     text: str
     start: float
     end: float
+    # The sentence's words, from the transcript check; None before it kept them.
+    words: list[WordTiming] | None = None
 
 
 class SceneTiming(BaseModel):
@@ -172,6 +197,6 @@ def read_timings(project: Path) -> Timings:
 def write_timings(project: Path, timings: Timings) -> None:
     """Write ``timings.json``, leaving the file (and its mtime) alone if unchanged."""
     path = project / "timings.json"
-    text = json.dumps(timings.model_dump(), indent=2) + "\n"
+    text = json.dumps(timings.model_dump(exclude_none=True), indent=2) + "\n"
     if not path.exists() or path.read_text(encoding="utf-8") != text:
         path.write_text(text, encoding="utf-8")

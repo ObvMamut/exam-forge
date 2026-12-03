@@ -23,7 +23,7 @@ import pytest
 pytest.importorskip("manim")
 
 from manim import (  # noqa: E402
-    ORIGIN, UP, UR, Animation, DecimalNumber, Dot, FadeIn, ManimColor, Scene, Succession,
+    DOWN, ORIGIN, UP, UR, Animation, DecimalNumber, Dot, FadeIn, ManimColor, Scene, Succession,
     VGroup, config, tempconfig,
 )
 
@@ -1029,6 +1029,60 @@ def test_confusion_table_fills_about_60_percent_of_the_frame_height(k):
     assert 0.5 * config.frame_height <= table.height <= 0.7 * config.frame_height
 
 
+def _places(block) -> set[int]:
+    return {m.num_decimal_places for m in block.get_family() if isinstance(m, DecimalNumber)}
+
+
+@pytest.mark.parametrize("decimals", [1, 2, 3])
+def test_two_densities_prints_every_number_with_its_decimals(decimals):
+    """The threshold's value, the crossings' and the error: one ``decimals`` for all
+    (the threshold showed 172.52 under decimals=1)."""
+    two = classif.TwoDensities(179, 7.26, 166, 6.01, pi0=0.5, posterior=True, decimals=decimals,
+                               show_readout=True)
+    _play(two, two.to_best_threshold(), two.show_bayes_rule())
+    assert _places(two) == {decimals}
+    assert two.label.get_value() == pytest.approx(two.threshold.get_value())
+
+
+@pytest.mark.parametrize("decimals", [1, 2])
+def test_logistic_curve_prints_every_number_with_its_decimals(decimals):
+    """The threshold's marker and the a, b readouts (the "1" on the axis is a label)."""
+    logit = classif.LogisticCurve(-1, 0.3, (18, 44), decimals=decimals, show_threshold=False)
+    _play(logit, logit.a.animate.set_value(-11.0).build(), logit.b.animate.set_value(0.36).build(),
+          logit.reveal_threshold())
+    readouts = [r.number for r in logit.readouts]
+    assert {m.num_decimal_places for m in readouts} == {decimals}
+    # The marker is redrawn: become copies glyphs, not a DecimalNumber's attributes.
+    drawn = [g for g in logit.marker[2] if g.get_fill_opacity() > 0]
+    expected = DecimalNumber(11 / 0.36, num_decimal_places=decimals)
+    assert len(drawn) == len(expected)  # 30.6 or 30.56
+    assert VGroup(*drawn).width == pytest.approx(expected.width * drawn[0].height / expected[0].height, rel=0.02)
+
+
+def _digit_height(size: float) -> float:
+    return DecimalNumber(8, num_decimal_places=0, font_size=size).height
+
+
+@pytest.mark.parametrize("width, height", [(7.0, 5.2), (12.0, 6.5), (9.0, 4.8), (5.0, 3.0)])
+def test_confusion_table_takes_the_size_it_is_given(width, height):
+    """It fits the box and fills it one way; counts and labels grow with the cells, and
+    never go below the style's SMALL."""
+    table = classif.ConfusionTable([[356, 1], [10, 202]], labels=["B", "M"], width=width,
+                                   height=height, show_readout=True)
+    assert table.width <= 1.01 * width and table.height <= 1.01 * height
+    assert max(table.width / width, table.height / height) > 0.97
+    count = table.cells[1][1].number  # 202: its digits
+    assert count[0].height >= 0.99 * DecimalNumber(2, num_decimal_places=0, font_size=style.SMALL)[0].height
+
+
+def test_confusion_table_counts_grow_with_the_cells():
+    small, big = (classif.ConfusionTable([[3, 1], [0, 2]], width=w, height=h) for w, h in ((7, 5.2), (12, 7)))
+    ratio = [t.cells[0][0].number.height / t.cells[0][0].box.height for t in (small, big)]
+    assert big.cells[0][0].box.height > 1.2 * small.cells[0][0].box.height
+    assert ratio[1] == pytest.approx(ratio[0], rel=0.02)
+    assert big.cells[0][0].number.height > _digit_height(style.BODY)
+
+
 def test_two_panel_blocks_give_each_plot_room():
     cdf = proba.CdfTrace(N.pdf, N.cdf, (-4, 4))
     two = classif.TwoDensities(0, 1, 2, 1.5, posterior=True)
@@ -1146,3 +1200,161 @@ def test_a_kit_scene_renders(module, tmp_path):
     )
     videos = list((tmp_path / "media").glob("videos/scenes/*/Demo.mp4"))
     assert videos and videos[0].stat().st_size > 0
+
+
+# --- parts the narration names later (hide flags and reveals) ------------------------
+
+
+def _seen(mobject) -> float:
+    """The most opaque fill or stroke among the parts of ``mobject``."""
+    return max(max(m.get_fill_opacity(), m.get_stroke_opacity() if m.get_stroke_width() > 0 else 0)
+               for m in mobject.family_members_with_points())
+
+
+def _knn_pair(grow_other: bool):
+    """The same 12 points, then with y in other units (standardised: a new plot)."""
+    points = np.random.default_rng(0).normal(size=(12, 2)).round(2)
+    labels = [0, 1] * 6
+    src = classif.KnnPlot(points, labels, (0.1, 0.2), width=6, height=3)
+    dst = classif.KnnPlot(points * [1, 3], labels, (0.1, 0.6), width=6, height=3).shift(0.5 * DOWN)
+    _play(src, src.grow(3))
+    if grow_other:
+        _play(dst, dst.grow(3))
+    return src, dst
+
+
+@pytest.mark.parametrize("grow_other", [False, True])
+def test_knn_morph_to_moves_dots_and_rings_by_position(grow_other):
+    """Nothing collapses: the circle and the rings move with the query and their dots, and
+    fade when the other plot has none (Transform into the other block made a white blob)."""
+    src, dst = _knn_pair(grow_other)
+    ringed = sorted(src.neighbours(3).tolist())
+    # From the points: become keeps the class of its first parts (VectorizedPoint, 0.01 wide).
+    ring_width = max(np.ptp(r.points[:, 0]) for r in src.rings)
+    animation = src.morph_to(dst, run_time=1)
+    animation.begin()
+    animation.interpolate(0.5)
+    still = animation.mobject  # still copies: plane, dots, query, circle, rings, readouts
+    for i, dot in enumerate(still[1]):
+        assert dot.get_center() == pytest.approx((src.dots[i].get_center() + dst.dots[i].get_center()) / 2,
+                                                  abs=1e-6)
+    query = (src.query_dot.get_center() + dst.query_dot.get_center()) / 2
+    assert still[3].get_center() == pytest.approx(query, abs=1e-6)
+    assert still[3].width == pytest.approx((src.circle.width + (dst.circle.width if grow_other
+                                                                 else src.circle.width)) / 2)
+    either = sorted(set(ringed) | set(dst.neighbours(3).tolist() if grow_other else []))
+    rings = still[4]
+    assert len(rings) == len(either)
+    for ring, i in zip(rings, either):  # ring i stays around dot i, at its size
+        assert ring.get_center() == pytest.approx(still[1][i].get_center(), abs=1e-6)
+        assert ring.width == pytest.approx(ring_width, rel=0.3)
+        assert ring.get_stroke_opacity() > 0.3
+
+
+def test_knn_morph_to_hands_over_to_the_other_plot():
+    src, dst = _knn_pair(False)
+    before = [m.points.copy() for m in dst.family_members_with_points()]
+    with tempconfig({"dry_run": True, "frame_rate": 4, "verbosity": "WARNING", "progress_bar": "none"}):
+        scene = Scene()
+        scene.add(src)
+        scene.play(src.morph_to(dst), run_time=0.5)
+        assert src not in scene.mobjects and dst in scene.mobjects
+        assert [m for m in scene.mobjects if m is not dst] == []
+    after = [m.points for m in dst.family_members_with_points()]
+    assert len(after) == len(before) and all(np.allclose(a, b) for a, b in zip(after, before))
+    scene_two = classif.KnnPlot(np.zeros((3, 2)) + [[0, 0], [1, 1], [2, 0]], [0, 1, 0], (1, 0.5))
+    with pytest.raises(ValueError, match="12 points"):
+        src.morph_to(scene_two)
+
+
+def test_knn_query_hidden_until_revealed():
+    points = np.random.default_rng(0).normal(size=(10, 2)).round(2)
+    shown = classif.KnnPlot(points, [0, 1] * 5, (0.1, 0.2))
+    knn = classif.KnnPlot(points, [0, 1] * 5, (0.1, 0.2), show_query=False)
+    assert (knn.width, knn.height) == pytest.approx((shown.width, shown.height))
+    _play(knn)
+    assert _seen(knn.query_dot) == 0
+    _play(knn, knn.reveal_query(), fade_in=False)
+    assert _seen(knn.query_dot) == pytest.approx(1.0)
+
+
+def test_logistic_curve_and_half_line_hidden_until_revealed():
+    shown = classif.LogisticCurve(-3, 2, (-1, 4))
+    logit = classif.LogisticCurve(-3, 2, (-1, 4), show_curve=False, show_half=False)
+    assert (logit.width, logit.height) == pytest.approx((shown.width, shown.height))
+    _play(logit)
+    assert _seen(logit.curve) == 0 and _seen(logit.half) == 0
+    _play(logit, logit.reveal_curve(), fade_in=False)
+    assert _seen(logit.curve) == pytest.approx(1.0) and _seen(logit.half) == 0
+    _play(logit, logit.reveal_half(), fade_in=False)
+    assert _seen(logit.half) == pytest.approx(_seen(shown.half))
+
+
+def test_logistic_curve_takes_the_role_of_its_curve():
+    assert _colour(classif.LogisticCurve(-3, 2, (-1, 4)).curve) == ManimColor(ROLES["model"])
+    logit = classif.LogisticCurve(-3, 2, (-1, 4), role="class1")
+    _play(logit, logit.b.animate.set_value(3).build())
+    assert _colour(logit.curve) == ManimColor(ROLES["class1"])
+    with pytest.raises(KeyError, match="nope"):
+        classif.LogisticCurve(-3, 2, (-1, 4), role="nope")
+
+
+def test_two_densities_posterior_hidden_until_revealed():
+    """Laid out as with the posterior; hidden, the threshold and its value stop at the
+    densities' plot, and come down with the posterior's."""
+    shown = classif.TwoDensities(0, 1, 2, 1.2, pi0=0.6, posterior=True)
+    two = classif.TwoDensities(0, 1, 2, 1.2, pi0=0.6, posterior=True, show_posterior=False)
+    assert (two.width, two.height) == pytest.approx((shown.width, shown.height))
+    # As built, before any update: a still frame (self.add, then wait) runs no updater.
+    built_bottom = two.axes.c2p(0, 0)[1]
+    assert built_bottom - 0.6 < two.label.get_top()[1] < built_bottom
+    _play(two)
+    assert _seen(two.posterior_panel) == 0 and _seen(two.posterior_dot) == 0
+    top_bottom = two.axes.c2p(0, 0)[1]
+    assert two.marker.get_bottom()[1] == pytest.approx(top_bottom, abs=0.02)
+    assert two.label.get_top()[1] < top_bottom and two.label.get_top()[1] > top_bottom - 0.6
+    _play(two, two.reveal_posterior(), fade_in=False)
+    assert _seen(two.posterior_panel) == pytest.approx(_seen(shown.posterior_panel))
+    assert _seen(two.posterior_dot) > 0.9
+    low_bottom = two.posterior_plane.c2p(0, 0)[1]
+    assert two.marker.get_bottom()[1] == pytest.approx(low_bottom, abs=0.02)
+    assert two.label.get_top()[1] < low_bottom
+    with pytest.raises(ValueError, match="posterior=True"):
+        classif.TwoDensities(0, 1, 2, 1, show_posterior=False).reveal_posterior()
+
+
+def test_split_shuffle_first_split_without_its_error_dot():
+    """The first test set comes without its error, which ``record_error()`` (or the
+    next reshuffle) brings in, so that it can come in the sentence naming it."""
+    split = classif.SplitShuffle(12, 4, errors=[0.25, 0.5, 0.0])
+    rng = np.random.default_rng(9)
+    _play(split, split.reshuffle(rng))
+    assert split.test.sum() == 4
+    assert len(split.chart) == 1 and not split.chart.family_members_with_points()
+    assert _opacity(split.readout) == 0
+    _play(split, split.record_error(), fade_in=False)
+    assert len(split.chart) == 2 and _number(split.readout) == pytest.approx(0.25)
+    with pytest.raises(ValueError, match="recorded"):
+        split.record_error()
+    asked = classif.SplitShuffle(12, 4, errors=[0.25, 0.5])
+    _play(asked, asked.reshuffle(np.random.default_rng(9), record=True))
+    assert len(asked.chart) == 2 and _number(asked.readout) == pytest.approx(0.25)
+
+
+# --- ConfusionTable orientation -------------------------------------------------------
+
+
+def test_confusion_table_with_the_prediction_in_rows():
+    table = classif.ConfusionTable(np.zeros((2, 2), int), rows="predicted")
+    assert table.row_title.tex_string == r"\hat Y" and table.col_title.tex_string == "Y"
+    anim = table.fill([(1, 0), (1, 1), (0, 0)])
+    # A token takes its true class's colour, whatever the orientation.
+    assert [_colour(t) for t in table.tokens][:3] == [
+        ManimColor(ROLES["class1"]), ManimColor(ROLES["class1"]), ManimColor(ROLES["class0"])]
+    _play(table, anim, table.error_rate())
+    # Rows: the prediction; columns: the true class.
+    assert table.counts.tolist() == [[1, 1], [0, 1]]
+    assert [[c.number.get_value() for c in row] for row in table.cells] == [[1, 1], [0, 1]]
+    assert _number(table.readout) == pytest.approx(1 / 3)
+    with pytest.raises(ValueError, match="rows"):
+        classif.ConfusionTable(np.zeros((2, 2), int), rows="columns")

@@ -357,11 +357,28 @@ def _block_page(module: ModuleType, cls: type) -> list[str]:
     return lines
 
 
+# Printed before a listing: what every block shares.
+HEADER = textwrap.fill(
+    "Every block method that returns an animation is played in a beat. A scene that "
+    "continues the previous picture rebuilds its blocks and applies the animations that "
+    "brought them there with self.settle(*animations) (Lesson), before its first beat: "
+    "they run to their end state with no frame written and no time spent, so the first "
+    "frame shows the picture as the last scene left it (methods that exist only as "
+    "animations included: to_proportions(), grow(k), reveal_*(), reshuffle(rng)). Name a "
+    "block not added yet among them, self.settle(knn, knn.grow(3)), to fade it in after. "
+    "A block's parts drawn by updaters (circles, rings, curves, markers) are redrawn on "
+    "every frame: never make one, or the block, the target of a plain Transform, which "
+    "folds them into a blob; use the block's own morph (KnnPlot.morph_to) or FadeOut and "
+    "FadeIn.",
+    width=92,
+)
+
+
 def kit_doc(name: str | None = None) -> int:
     modules = kit_modules()
     if name in (None, *modules):
         chosen = modules if name is None else [name]
-        pages = []
+        pages = [HEADER]
         for module_name in chosen:
             module = _import(module_name)
             if module is None:

@@ -87,7 +87,7 @@ that last (a term turns `highlight`; the camera moves in) over flashes, unseen o
 bullets (reading competes with listening); words are labels on what they name.
 
 **7. Proofs: one move per transform, every named line on screen.** A result comes by
-`TransformMatchingTex` from the line before, never by `Write`. One line per algebraic
+`morph` from the line before, never by `Write`. One line per algebraic
 move, re-derived; mark what stays (same TeX: it flies to its place), goes and comes.
 Every line a sentence names is on screen in that sentence (bad: « les exponentielles
 disparaissent » over a line with none). State each hypothesis on screen and in words
@@ -266,7 +266,9 @@ power of a sentence, in order.
 
 `forge video tts videos/NN-slug` synthesises and checks one clip per sentence (three
 seeds; a sentence failing all three is reported), cached by spoken text and voice
-settings, writes `audio/` and `timings.json`, and exits 0 when all passed. It ends with
+settings, writes `audio/` and `timings.json` (each sentence's start, and each word's,
+for cues on a word), and exits 0 when all passed. Clips checked before word times were
+kept are heard again once, about as long as the narration, never synthesised again. It ends with
 each scene's seconds and words, `total  <s>s  <words> words, <s>s of speech`, `spoken
 pace` (speech only) and `overall pace` (pauses included: N). Check the real duration
 there (scenes 15–45 s, total 15–20 minutes); trim or extend the narration, never `speed`.
@@ -309,6 +311,8 @@ the role map, `eq`, `zoom_to`, a function that rebuilds a running picture) lives
 | `self.beat(k, *anims)` | plays `anims` from now until sentence k starts (cue k): called during sentence k − 1, they fill the rest of it |
 | `self.at(k)` | waits until sentence k starts (nothing if it has) |
 | `self.until(k)` | the seconds left before cue k |
+| `self.at(k, word="réciproquement")`, `self.until(k, word=…)` | the same for a word inside sentence k, at its first time (`word=("de", 2)`: its second); a word not in the sentence raises, listing its words |
+| `self.settle(*anims)` | applies `anims` at once: no frame, no time (below) |
 | `self.play(*anims, run_time=s)` | a move of fixed length, before the `beat` that ends the sentence |
 | `self.finish()` | holds the last frame to the end of the narration; always last |
 
@@ -317,21 +321,35 @@ example); then sentence k's moves are `self.play(first, run_time=1.5)`, then
 `self.beat(k + 1, last)`. `beat` indices run 1…n−1, increasing: no `beat(0)` (sentence 0
 starts the scene) and no `beat(n)` (the last sentence ends on `play`s, then `finish()`).
 A `LATE` line names the cue it missed. A sheet's tile is the frame just before the next
-cue, so a `TransformMatchingTex` in a `beat` is still fading its unmatched pieces there
+cue, so a `morph` in a `beat` is still fading its unmatched pieces there
 (a faint ghost). For a clean tile and a settled result, end it before the cue:
-`self.play(TransformMatchingTex(a, b), run_time=0.8 * self.until(k))`, then `self.at(k)`.
+`self.play(morph(a, b), run_time=0.8 * self.until(k))`, then `self.at(k)`. A move
+the sentence ties to one of its words (« réciproquement », « montée de gradient ») is
+cued on that word: `self.at(k, word="réciproquement")`, then the move.
 
 - `tex(*parts, roles={substring: role})` builds a formula, each role substring its own
   part in its role's colour (it raises when one does not occur; one right after `_` or `^`
   stays uncoloured). `text(s, size=BODY)` builds words. Never `Text`, `MathTex`.
-- **A derivation is a list of `tex` lines chained by `TransformMatchingTex`**, which
-  matches parts by TeX string: write each piece that survives as its own part with the
-  same TeX and `roles` in both lines. Print `[p.tex_string for p in formula]` to find a part.
+- **A derivation is a list of `tex` lines chained by `morph(a, b)`** (`forge.video.style`:
+  `TransformMatchingTex` with what works on coloured formulas), which matches parts by
+  TeX string: write each piece that survives as its own part with the same TeX and
+  `roles` in both lines; a piece that becomes another is `key_map={"x_i": r"\bar x"}`.
+  What goes fades where it is. Print `[p.tex_string for p in formula]` to find a part.
 - **Kit blocks: build at the final size (rule 3), place, then animate.** `ROLES`, `fmt`
   and `number` read the course file when the scene starts: use them inside `construct`.
 - **Drive a block only through its methods and trackers** (`block.<tracker>.animate`,
   `FadeIn(block)`, `block.animate.move_to(...)`): animating a part pulls it out of the
-  block and stops its updates. Reading a part's position is fine.
+  block and stops its updates. Reading a part's position is fine. Never make a block
+  the target of a plain `Transform` (its redrawn circles and curves fold into a blob):
+  `knn.morph_to(other)`, or `FadeOut` and `FadeIn`.
+- **A scene that inherits the previous picture** (the storyboard's "inherits") rebuilds
+  it in `construct` and settles the animations that brought it there before its first
+  `play`: `self.settle(bars.to_proportions())`, `self.settle(knn.grow(9))`. They run to
+  their end with no frame and no time, so the first frame is the last scene's last
+  frame; never replay them with a tiny `run_time` (the earlier state flashes at the
+  cut). Each animation is built when called: settle one, then build the next when it
+  must see the first's end. A block faded in afterwards is named among them,
+  `self.settle(knn, knn.grow(9))`, so that the fade copies it as it stays.
 - **When no block fits**, manim primitives (`Axes`, `ValueTracker`, `always_redraw`)
   coloured from `ROLES` (axes `muted`). A mobject subclass of yours stores no data under
   a manim name (`points`, `color`, `width`, `height`, `name`, `target`).
@@ -406,7 +424,7 @@ def zoom_to(scene, target, margin=1.25):
 from manim import *
 
 from forge.video.scene_base import Lesson
-from forge.video.style import ROLES, fmt, tex
+from forge.video.style import ROLES, fmt, morph, tex
 
 from common import *  # the data, ROLE_OF, eq, densities, zoom_to: one copy for every file
 
@@ -446,15 +464,15 @@ class Bayes(Lesson):
         self.play(Write(hyp), GrowFromCenter(widths), run_time=1.5)  # 1: the hypothesis, seen:
         self.beat(2, zoom_to(self, VGroup(hyp, widths)))             #    equal widths, close up
         self.play(Restore(self.camera.frame), FadeOut(widths), run_time=1)  # 2: written out,
-        self.play(TransformMatchingTex(lines[0], lines[1]), run_time=0.8 * self.until(3))
+        self.play(morph(lines[0], lines[1]), run_time=0.8 * self.until(3))
         self.at(3)                                                   #    landed before cue 3
-        self.play(TransformMatchingTex(lines[1], lines[2]), run_time=1.5)  # 3: it goes; the log
+        self.play(morph(lines[1], lines[2]), run_time=1.5)           # 3: it goes; the log
         self.play(*(e.animate.set_color(ROLES["highlight"]) for e in exps), run_time=0.8)
-        self.play(TransformMatchingTex(lines[2], lines[3]), run_time=0.8 * self.until(4))
+        self.play(morph(lines[2], lines[3]), run_time=0.8 * self.until(4))
         self.at(4)                                                   #    takes the exponentials
-        self.play(TransformMatchingTex(lines[3], lines[4]), run_time=0.8 * self.until(5))
+        self.play(morph(lines[3], lines[4]), run_time=0.8 * self.until(5))
         self.at(5)                                                   # 4: x² cancels
-        self.play(TransformMatchingTex(lines[4], lines[5]), run_time=2)   # 5: the threshold:
+        self.play(morph(lines[4], lines[5]), run_time=2)             # 5: the threshold:
         self.play(Create(middle), GrowArrow(shift), run_time=1.5)    # the middle, then the shift
         self.finish()
 
@@ -476,10 +494,10 @@ class Exemple(Lesson):
             step.to_edge(UP, buff=0.7)
         self.add(two)
         self.play(Write(steps[0]), run_time=1.5)                     # 0: the data go in
-        self.play(TransformMatchingTex(steps[0], steps[1]), run_time=0.8 * self.until(1))
+        self.play(morph(steps[0], steps[1]), run_time=0.8 * self.until(1))
         self.at(1)
-        self.play(TransformMatchingTex(steps[1], steps[2]), run_time=2)  # 1: seven thirds, then
-        self.play(TransformMatchingTex(steps[2], steps[3]),             #    the value moves
+        self.play(morph(steps[1], steps[2]), run_time=2)             # 1: seven thirds, then
+        self.play(morph(steps[2], steps[3]),                         #    the value moves
                   two.threshold.animate.set_value(T_STAR), run_time=0.8 * self.until(2))
         self.at(2)                                                   #    the threshold
         self.play(two.error(), run_time=1.2)                         # 2: its error
@@ -492,17 +510,25 @@ the numbers in the course's separator, and the value moves the threshold.
 ## 6. Check and render
 
 ```bash
-forge video check videos/NN-slug                              # reads each scene's file
-forge video render videos/NN-slug [--scene <id>] [--force]    # stale ones, in parallel; --force: all
+forge video check videos/NN-slug [--scene <id>]...            # reads each scene's file
+forge video render videos/NN-slug [--scene <id>]... [--force] # stale ones, in parallel; --force: all
 ```
 
 `check` prints each scene's plays, seconds and what moves (`transform`, `camera`, `kit`,
-…) or `static`. **Zero static scenes**, and no scene over 30 s with one or two plays.
+…) or `static`. **Zero static scenes**, and no scene over 30 s with one or two plays. It
+reads the code without running it: a scene's helpers in its file count for it, and so do
+the functions and classes it takes from `common.py` (by name, by `*` or through the
+module) with the kit blocks `common.py` imports; what `common.py` takes from another
+project module, or a block reached through a computed name, it does not see. A scene
+whose file or class is not written yet is named in one line and skipped (the last line
+counts them); `--scene <id>` (repeatable) checks those scenes only, and a scene named
+there that is not written yet is an error.
 
 A render is stale when its scene's file, `video_style.yaml`, its timing or `quality`
 changed: an edit to `scenes.py` makes all its scenes stale. Iterate with `--scene <id>` at `quality: l`; render all only for step
 8. `LAYOUT` (text off the frame, cut or overlapping) and `LATE` lines (a missed cue, a
-scene past its narration): **fix every one.** Run manim yourself only with your own
+scene past its narration): **fix every one.** A `WORDS` line: `timings.json` has no word
+times yet, and word cues were placed by the word's position: run `tts`. Run manim yourself only with your own
 `--media_dir`.
 
 ## 7. Look at every frame: `forge video frames`
@@ -524,9 +550,17 @@ Check each tile:
 
 Fix the scene, re-render it, rerun `frames`, look again.
 
+**Cuts.** `forge video frames videos/NN-slug --cuts` writes `frames/cuts.png`: for each
+pair of consecutive scenes, the last frame of the first beside the first frame of the
+next, with the share of pixels that differ, and prints the pairs that differ, most first.
+Open the sheet: a scene that inherits its picture must start on the frame the scene
+before ends on (anything else is a jump at the cut: settle its animations, step 5); a
+scene that starts a new picture is expected to differ.
+
 ## 8. Final build and assembly
 
-Set `quality: m`, run `render` (every scene) and `frames`, read every sheet once more,
+Set `quality: m`, run `render` (every scene), `frames` and `frames --cuts`, read every
+sheet once more,
 then `forge video assemble videos/NN-slug` (`lecture.mp4`, loudness normalised, chapter
 markers; `lecture.srt`). Check the duration and that the chapters are the parts (`ffprobe
 -v error -show_entries format=duration:chapter=start_time:chapter_tags=title -of compact
@@ -563,13 +597,17 @@ When one author cannot hold the whole video (more than about 15 scenes), split t
 
 - **A. Script**, one author: steps 1–4, then `<scratch>/storyboard.md` and `common.py`.
   Per scene the storyboard gives the picture with its exact constructor call, what
-  changes in each sentence (from 0), every number already computed, what it inherits
-  from the scene before (picture, tracker values, camera) and what it leaves.
+  changes in each sentence (from 0) and on which word when a move waits for one, every
+  number already computed, what it inherits from the scene before (picture, tracker
+  values, camera, as the calls to settle) and what it leaves.
 - **B. Scenes**, in parallel: the storyboard's parts, one file per part (`scenes_a.py`,
   `scenes_b.py`, … named as each scene's `file` in `video.yaml`). Each author does steps
-  5–7 for their scenes only, with `--scene <id>`, and edits neither `common.py` nor
-  `video.yaml`: a change there goes back to the script's author.
-- **C. Assembly**, one author: step 8 and the independent review (step 9) over the whole
+  5–7 for their scenes only, with `--scene <id>` (repeatable) to `check`, `render` and
+  `frames`, and edits neither `common.py` nor `video.yaml`: a change there goes back to
+  the script's author. Run without `--scene`, `check` skips the scenes other authors
+  have not written yet and checks the rest.
+- **C. Assembly**, one author: step 8, `frames --cuts` read pair by pair against the
+  storyboard's "inherits" lines, and the independent review (step 9) over the whole
   video, then the report.
 
 What makes the parts agree: `common.py` (one copy of the data, role map and helpers; a

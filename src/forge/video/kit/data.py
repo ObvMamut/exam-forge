@@ -602,13 +602,21 @@ class ContingencyBars(VGroup):
     category ``j``. Bars are grouped by row, one bar per column category,
     coloured by column (``class0``, ``class1``, ...); a legend names the
     colours. ``to_proportions()`` turns each bar into its share of its group
-    (``table[i][j] / table[i].sum()``, the conditional frequencies), and
-    ``swap_grouping()`` regroups the same cells by column, coloured by row:
-    the picture behind conditional frequencies and Simpson's paradox.
+    (``table[i][j] / table[i].sum()``, the conditional frequencies: with the
+    classes 0, 1 in the columns, P(Y = 1 | x) in ``class1``, as
+    ``TwoDensities.posterior_curve``), and ``swap_grouping()`` regroups the
+    same cells by column, coloured by row: the picture behind conditional
+    frequencies and Simpson's paradox. With ``roles`` the colours stay with
+    the columns (the class variable) through ``swap_grouping()``, so that a
+    class keeps its colour.
 
     Arguments: ``table`` (R x C counts, up to 5 categories per variable),
     ``row_labels`` / ``col_labels`` (LaTeX text; ``$A_1$``.. / ``$B_1$``.. by
-    default), ``width=9``, ``height=4.5``.
+    default), ``width=9``, ``height=4.5``, ``roles`` (one role per column
+    category, e.g. ``["class0", "class1"]``: its colour in both groupings, and
+    the legend names the columns), ``legend="ur"`` (where the legend goes:
+    ``"ur"`` and ``"ul"`` above the plot at its right or left end,
+    ``"below"`` under the group names, None for no legend).
 
     Attributes: ``axes`` (x and y both from 0 to 1: y is the fraction of the
     axis height), ``bars`` (``bars[i][j]`` is the cell ``(i, j)`` whatever the
@@ -628,12 +636,24 @@ class ContingencyBars(VGroup):
     def __init__(
         self, table: Sequence[Sequence[float]], row_labels: Sequence[str] | None = None,
         col_labels: Sequence[str] | None = None, *, width: float = 9.0, height: float = 4.5,
+        roles: Sequence[str] | None = None, legend: str | None = "ur",
     ):
         super().__init__()
         self.table = np.asarray(table, dtype=float)
         if self.table.ndim != 2 or (self.table < 0).any() or self.table.sum() <= 0:
             raise ValueError("a two-way table of non-negative counts")
         n_rows, n_cols = self.table.shape
+        if legend not in ("ur", "ul", "below", None):
+            raise ValueError(f'legend is "ur", "ul", "below" or None, got {legend!r}')
+        self._legend_at = legend
+        if roles is not None:
+            roles = list(roles)
+            if len(roles) != n_cols:
+                raise ValueError(f"{n_cols} roles, one per column category, got {len(roles)}")
+            unknown = [r for r in roles if r not in ROLES]
+            if unknown:
+                raise KeyError(f"unknown role {', '.join(unknown)}: roles are {', '.join(ROLES)}")
+        self._roles = roles
         self._labels = (
             list(row_labels) if row_labels is not None else [f"$A_{{{i + 1}}}$" for i in range(n_rows)],
             list(col_labels) if col_labels is not None else [f"$B_{{{j + 1}}}$" for j in range(n_cols)],
@@ -674,15 +694,17 @@ class ContingencyBars(VGroup):
         groups, inner = (n_rows, n_cols) if self._by_rows else (n_cols, n_rows)
         colours = _group_colours(inner)
         heights = self.shown / (1 if self._proportions else self.y_max)
+        fixed = None if self._roles is None else [ROLES[r] for r in self._roles]
         slot = 0.8 / groups / inner
         targets = []
         for i in range(n_rows):
             for j in range(n_cols):
                 g, k = (i, j) if self._by_rows else (j, i)
                 x0 = (g + 0.1) / groups + k * slot
+                colour = colours[k] if fixed is None else fixed[j]
                 targets.append(_box(
                     self.axes, x0 + 0.06 * slot, x0 + 0.94 * slot, 0, heights[i, j],
-                    fill_color=colours[k], fill_opacity=0.7, stroke_color=colours[k], stroke_width=2,
+                    fill_color=colour, fill_opacity=0.7, stroke_color=colour, stroke_width=2,
                 ))
         return targets
 
@@ -703,7 +725,7 @@ class ContingencyBars(VGroup):
         return ticks
 
     def _labelling(self) -> tuple[VGroup, VGroup]:
-        """Group names under the groups, and the legend of the bar colours over the plot."""
+        """Group names under the groups, and the legend of the bar colours where asked."""
         outer, inner = self._labels if self._by_rows else self._labels[::-1]
         muted = ROLES["muted"]
         names = VGroup(*(
@@ -711,12 +733,22 @@ class ContingencyBars(VGroup):
             .next_to(self.axes.c2p((g + 0.5) / len(outer), 0), DOWN, buff=0.2)
             for g, s in enumerate(outer)
         ))
+        if self._legend_at is None:
+            return names, VGroup()
+        if self._roles is not None:  # the colours name the columns, whatever the grouping
+            keys = list(zip((ROLES[r] for r in self._roles), self._labels[1]))
+        else:
+            keys = list(zip(_group_colours(len(inner)), inner))
         legend = VGroup(*(
             VGroup(Square(0.22, color=c, fill_opacity=0.7, stroke_width=2), text(s, SMALL))
             .arrange(RIGHT, buff=0.12)
-            for c, s in zip(_group_colours(len(inner)), inner)
+            for c, s in keys
         )).arrange(RIGHT, buff=0.4)
-        legend.next_to(self.axes, UP, buff=0.25).align_to(self.axes, RIGHT)
+        if self._legend_at == "below":
+            legend.next_to(names, DOWN, buff=0.3).set_x(self.axes.get_center()[0])
+        else:
+            legend.next_to(self.axes, UP, buff=0.25)
+            legend.align_to(self.axes, RIGHT if self._legend_at == "ur" else LEFT)
         return names, legend
 
     def _morph(self) -> Animation:
@@ -736,6 +768,7 @@ class ContingencyBars(VGroup):
     def swap_grouping(self) -> Animation:
         self._by_rows = not self._by_rows
         names, legend = self._labelling()
-        return AnimationGroup(
-            self._morph(), _CrossFade(self.group_labels, names), _CrossFade(self.legend, legend),
-        )
+        steps = [self._morph(), _CrossFade(self.group_labels, names)]
+        if self._legend_at is not None:
+            steps.append(_CrossFade(self.legend, legend))
+        return AnimationGroup(*steps)

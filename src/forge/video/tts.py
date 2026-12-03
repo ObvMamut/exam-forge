@@ -3,15 +3,19 @@
     audio/clips/<key>.wav   an accepted sentence clip, 48 kHz mono 16-bit
     audio/raw/<key>.wav     the engine's output; <key>.trim.wav is the finished take
                             under check (kept there when it fails)
-    audio/qc.json           per clip key: the seed used, the WER, the heard text, and
+    audio/qc.json           per clip key: the seed used, the WER, the heard text, the
+                            heard words with their starts (``words``), and
                             ``accepted`` for a transcript listed in ``qc_accept``
     audio/scenes.json       per scene: the clip keys and pauses its audio holds
     audio/<id>.wav          scene audio: its clips, the pauses, the closing pause
-    timings.json            sentence times per scene (``forge.video.spec.Timings``)
+    timings.json            sentence times per scene (``forge.video.spec.Timings``), and
+                            the start of each word, from the heard words (``qc.word_times``)
 
 A clip's key hashes everything that changes its sound (``clip_key``), so a narration
 edit synthesises only the sentences it touched, and a scene's audio is rewritten only
 when its clips or pauses change. A take with no sound is never cached, checked or not.
+A clip checked before the heard words were kept is heard again, never made again, to
+time its words.
 """
 
 from __future__ import annotations
@@ -27,11 +31,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from forge.video.engines import check_steps, engine_info, run_worker, transcribe
-from forge.video.qc import check_clip, speaking_rate, spelt_letters, tokens
+from forge.video.qc import check_clip, speaking_rate, spelt_letters, tokens, word_times
 from forge.video.setup import voice_paths
 from forge.video.spec import (
-    SceneTiming, SentenceTiming, Timings, VideoSpec, load_spec, read_timings, split_sentences,
-    write_timings,
+    SceneTiming, SentenceTiming, Timings, VideoSpec, WordTiming, load_spec, read_timings,
+    split_sentences, write_timings,
 )
 from forge.video.util import _ffmpeg, _fresh, _partial, _write_if_changed
 from forge.video.voices import voice_file
@@ -210,6 +214,19 @@ class _Clips:
     def passed(self, key: str) -> bool:
         return key in self.records and "failed" not in self.records[key]
 
+    def timed(self, key: str) -> bool:
+        """Whether the record of a passing clip holds its heard words."""
+        return "words" in self.records.get(key, {})
+
+    def time_words(self, todo: list[_Sentence]) -> None:
+        """Hear again the cached clips of ``todo``, checked before the heard words were
+        kept, for their words alone: the check's outcome stands."""
+        print(f"tts: timing the words of {len(todo)} clip(s) checked before word times were kept")
+        heard = transcribe(narration_language(self.spec), [self.path(s.key) for s in todo])
+        for s, h in zip(todo, heard):
+            self.records[s.key]["words"] = [[w, t] for w, t in h.words]
+        self.save_records()
+
     def path(self, key: str) -> Path:
         return self.clips / f"{key}.wav"
 
@@ -289,7 +306,8 @@ class _Clips:
             print(f"tts: checking {len(todo)} clip(s)")
             heard = transcribe(lang, [self.take(s.key) for s in todo])
             failed = {}
-            for s, text in zip(todo, heard):
+            for s, h in zip(todo, heard):
+                text = h.text
                 checks = dict(
                     lang=lang, max_wer=self.spec.qc_max_wer,
                     rate=rate(s, self.take(s.key)), median_rate=median_rate,
@@ -307,7 +325,8 @@ class _Clips:
                     _, reason = check_clip([text], text, **checks)
                 if reason is None:
                     self.accept(s)
-                    self.records[s.key] = {"seed": seed, "wer": round(error, 3), "heard": text}
+                    self.records[s.key] = {"seed": seed, "wer": round(error, 3), "heard": text,
+                                           "words": [[w, t] for w, t in h.words]}
                     if listed:
                         self.records[s.key]["accepted"] = "listed in qc_accept"
                 else:
@@ -424,6 +443,10 @@ def tts(project: Path, qc: bool = True) -> int:
                     file=sys.stderr,
                 )
             return 1
+    if qc:
+        untimed = [s for s in unique if clips.passed(s.key) and not clips.timed(s.key)]
+        if untimed:
+            clips.time_words(untimed)
     _build_scenes(project, spec, sentences, clips)
     (project / "durations.json").unlink(missing_ok=True)
     _summary(project, spec)
@@ -479,14 +502,24 @@ def _build_scenes(project: Path, spec: VideoSpec, sentences: list[_Sentence], cl
             _scene_audio(wav, paths, gap, tail)
         manifest[scene.id] = entry
         position, spans = 0, []
+        lang = spoken_language(spec) or ""
         for s, path in zip(mine, paths):
             if spans:
                 position += gap
             frames = _frames(path)
+            start = position / SAMPLE_RATE
+            words = None
+            if clips.timed(s.key):
+                heard = [(w, float(t)) for w, t in clips.records[s.key]["words"]]
+                words = [
+                    WordTiming(w=w, start=round(start + t, 3), est=True if est else None)
+                    for w, t, est in word_times(s.text, heard, lang, frames / SAMPLE_RATE)
+                ]
             spans.append(SentenceTiming(
                 text=s.text,
-                start=round(position / SAMPLE_RATE, 3),
+                start=round(start, 3),
                 end=round((position + frames) / SAMPLE_RATE, 3),
+                words=words,
             ))
             position += frames
         timings.scenes[scene.id] = SceneTiming(

@@ -17,7 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from forge.video.spec import SceneTiming, SentenceTiming, Timings, write_timings
+from forge.video.spec import (
+    SceneTiming, SentenceTiming, Timings, WordTiming, read_timings, write_timings,
+)
 
 needs_ffmpeg = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
@@ -280,6 +282,45 @@ def test_isolate_leaves_sub_and_superscripts_with_their_base():
     assert style.isolate(r"\hat x y", ["y"]) == [r"\hat x", "y"]
 
 
+def test_a_key_inside_a_longer_key_s_span_is_not_cut_out_of_it():
+    """``\\sigma_1`` inside ``\\widehat\\sigma_1^2``: the longer key takes the span, and the
+    shorter one, seen there, is not missing; elsewhere it is isolated as usual."""
+    style = _style()
+    keys = [r"\sigma_1", r"\widehat\sigma_1^2"]
+    assert style.isolate(r"\widehat\sigma_1^2 = \frac{1}{n_1}", keys) == [
+        r"\widehat\sigma_1^2", r"= \frac{1}{n_1}"]
+    assert style.isolate(r"\widehat\sigma_1^2 \neq \sigma_1 = 1.2", keys) == [
+        r"\widehat\sigma_1^2", r"\neq", r"\sigma_1", "= 1.2"]
+
+
+def test_a_number_key_matches_whole_numbers_only():
+    """A number is a token: the key ``1`` is not the 1 of 11, 0.1, 1.5, 2{,}1, nor an
+    index inside a subscript (Y=1 in f_{X\\mid Y=1}); it is a subscript only when it
+    is that whole subscript."""
+    style = _style()
+    assert style.isolate(r"p_{Y\mid X=x}(1) = 0.1 + 11 + 1.5 + 2{,}1 + 1", ["1"]) == [
+        r"p_{Y\mid X=x}(", "1", r") = 0.1 + 11 + 1.5 + 2{,}1 +", "1"]
+    assert style.isolate(r"f_{X\mid Y=1}(x) \geq 1", ["1"]) == [r"f_{X\mid Y=1}(x) \geq", "1"]
+    assert style.isolate(r"\frac{1}{2}", ["1"]) == [r"\frac{", "1", "}{2}"]
+    assert style.isolate(r"x_{12} + 12", ["12"]) == ["x_{", "12", "} +", "12"]
+
+
+def test_tex_names_the_key_and_the_formula_it_does_not_occur_in(restore_style):
+    style = restore_style
+    with pytest.raises(ValueError) as e:
+        style.tex(r"f_{X\mid Y=1} + 0.1 + 11", roles={"1": "class1"})
+    assert "role key '1'" in str(e.value) and "Y=1} + 0.1 + 11" in str(e.value)
+    assert "only inside another number or a subscript" in str(e.value)
+    with pytest.raises(ValueError) as e:
+        style.tex(r"\mu_1", roles={r"\mu_2": "class1"})
+    assert "mu_2'" in str(e.value) and "mu_1'" in str(e.value) and "not at all" in str(e.value)
+    # Inside a longer key only, or the whole subscript: no error.
+    formula = style.tex(r"\widehat\sigma_1^2 = 1.44 + x_{12}",
+                        roles={r"\widehat\sigma_1^2": "class1", r"\sigma_1": "class1", "12": "param"})
+    assert formula.tex_to_color_map == {r"\widehat\sigma_1^2": style.ROLES["class1"],
+                                        "12": style.ROLES["param"]}
+
+
 def test_load_roles_merges_the_course_file(tmp_path):
     style = _style()
     project = tmp_path / "videos" / "01-intro"
@@ -409,12 +450,183 @@ def test_tex_rejects_unknown_roles_and_absent_substrings(styled):
         styled.tex(r"\exp(1)", roles={"x": "data"})
 
 
+def _morph_pair(style):
+    """Two coloured formulas sharing terms; x_i (2 glyphs) becomes \\bar x (2 glyphs) and
+    \\frac{1}{n}\\sum (5 glyphs) becomes 1 (1 glyph), where TransformMatchingTex's
+    key_map crashes."""
+    a = style.tex(r"\hat\theta", "=", r"\frac{1}{n}\sum", "x_i", "+", "0",
+                  roles={r"\hat\theta": "param", "x_i": "data"})
+    b = style.tex(r"\hat\theta", "=", "1", r"\bar x", roles={r"\hat\theta": "param", r"\bar x": "data"})
+    return a, b
+
+
+def test_morph_carries_shared_parts_and_key_mapped_ones(styled, monkeypatch):
+    from manim import Scene, TransformMatchingTex, config
+
+    styled.apply_style()
+    config.dry_run = True
+    a, b = _morph_pair(styled)
+    key_map = {"x_i": r"\bar x", r"\frac{1}{n}\sum": "1"}
+    with pytest.raises(ValueError, match="zip"):  # manim 0.22.1, the reason for morph
+        Scene().play(TransformMatchingTex(a.copy(), b.copy(), key_map=key_map))
+    scene = Scene()
+    scene.add(a)
+    end = [p.get_center().copy() for p in b]
+    scene.play(styled.morph(a, b, key_map=key_map), run_time=0.5)
+    assert scene.mobjects == [b]
+    assert all((p.get_center() == c).all() for p, c in zip(b, end))
+    assert {m.get_fill_opacity() for m in b.family_members_with_points()} == {1.0}
+
+
+def test_morph_fades_what_goes_where_it_is(styled):
+    """TransformMatchingTex slides a part with no counterpart toward the frame's centre."""
+    from manim import UP
+
+    styled.apply_style()
+    a = styled.tex("x", "+", "0", "=", "y", roles={"x": "data"}).shift(3 * UP)
+    b = styled.tex("x", "=", "y", roles={"x": "data"}).shift(3 * UP)
+    gone = next(p for p in a if p.tex_string == "0")
+    start = gone.get_center().copy()
+    animation = styled.morph(a, b)
+    animation.begin()
+    animation.interpolate(0.5)
+    assert gone.get_center() == pytest.approx(start)
+    assert 0 < gone.family_members_with_points()[0].get_fill_opacity() < 1
+
+
+def test_morph_names_a_key_map_entry_that_is_not_a_part(styled):
+    styled.apply_style()
+    a, b = _morph_pair(styled)
+    with pytest.raises(KeyError, match="x_j"):
+        styled.morph(a, b, key_map={"x_j": r"\bar x"})
+    with pytest.raises(KeyError, match="y"):
+        styled.morph(a, b, key_map={"x_i": "y"})
+
+
 def test_text_is_latex(styled):
     from manim import Tex
 
     t = styled.text("Moyenne empirique", styled.SMALL)
     assert isinstance(t, Tex)
     assert t.font_size == pytest.approx(styled.SMALL)
+
+
+def test_settle_applies_animations_at_once(styled, monkeypatch):
+    """No frame and no time: FadeIn adds, FadeOut removes, a Succession runs to its
+    end, and the updaters see the end state."""
+    sb = _scene_base()
+    from manim import RIGHT, Circle, DecimalNumber, FadeIn, FadeOut, Square, Succession, ValueTracker, config
+
+    monkeypatch.delenv("FORGE_SCENE_ID", raising=False)
+    config.dry_run = True
+    scene = sb.Lesson()
+    square, gone, tracker = Square(), Circle(), ValueTracker(0)
+    readout = DecimalNumber(0).add_updater(lambda d: d.set_value(tracker.get_value()))
+    scene.add(gone, readout)
+    scene.settle(FadeIn(square), Succession(square.animate.shift(RIGHT), FadeOut(gone)),
+                 tracker.animate.set_value(5))
+    assert scene.time == 0 and scene.renderer.num_plays == 0
+    assert square in scene.mobjects and gone not in scene.mobjects
+    assert square.get_center()[0] == pytest.approx(1.0)
+    assert square.get_stroke_opacity() == pytest.approx(1.0)
+    assert readout.get_value() == pytest.approx(5.0)
+
+
+def _kit_states(build, steps):
+    """What a kit block draws (``_look`` of each part) after ``steps``
+    (a function of the block returning its animations) settled, and after they played."""
+    from manim import config
+
+    sb = _scene_base()
+    config.dry_run = True
+    states = []
+    for how in ("settle", "play"):
+        scene = sb.Lesson()
+        block = build()
+        scene.add(block)
+        for animation in steps(block):
+            scene.settle(animation) if how == "settle" else scene.play(animation, run_time=0.5)
+        states.append([_look(m) for m in scene.get_mobject_family_members() if _draws(m)])
+    return states
+
+
+def _look(m) -> tuple:
+    """Where a drawn part is, its size and colours: the animated path may leave a glyph
+    with its curves cut into more pieces, the same shape."""
+    import numpy as np
+
+    return (tuple(np.round(m.get_center(), 4)), round(m.width, 4), round(m.height, 4),
+            m.get_fill_color().to_hex(), round(float(m.get_fill_opacity()), 4),
+            round(float(m.get_stroke_opacity()), 4))
+
+
+def _draws(m) -> bool:
+    """Whether ``m`` puts anything on the frame: the null parts manim pads a redrawn
+    group with (``become`` keeps them) do not, and depend on the path taken."""
+    import numpy as np
+    from manim import VMobject
+
+    if not isinstance(m, VMobject) or not m.has_points() or np.ptp(m.points, axis=0).max() == 0:
+        return False
+    return m.get_fill_opacity() > 0 or (m.get_stroke_opacity() > 0 and m.get_stroke_width() > 0)
+
+
+@pytest.mark.parametrize("name", ["knn", "bars", "shuffle", "logit", "densities"])
+def test_settle_leaves_a_kit_block_as_playing_it_does(styled, monkeypatch, name):
+    """Readouts placed when the block is built, at other values, end as the animated
+    path leaves them."""
+    import numpy as np
+
+    from manim import AnimationGroup
+
+    from forge.video.kit.classif import KnnPlot, LogisticCurve, SplitShuffle, TwoDensities
+    from forge.video.kit.data import ContingencyBars
+
+    monkeypatch.delenv("FORGE_SCENE_ID", raising=False)
+    points = np.random.default_rng(0).normal(size=(12, 2)).round(2)
+    cases = {
+        "knn": (lambda: KnnPlot(points, [0, 1] * 6, (0.1, 0.2)),
+                lambda b: [b.grow(1), b.grow(4), b.reveal_readout()]),
+        "bars": (lambda: ContingencyBars([[3, 5], [6, 2], [4, 4]], ["a", "b", "c"], ["0", "1"]),
+                 lambda b: [b.to_proportions()]),
+        "shuffle": (lambda: SplitShuffle(20, 5, errors=[0.2, 0.4]),
+                    lambda b: [b.reshuffle(np.random.default_rng(1)), b.reshuffle(np.random.default_rng(2))]),
+        "logit": (lambda: LogisticCurve(-1, 0.3, (18, 44), points=[20, 30, 40], labels=[0, 1, 1],
+                                        decimals=1, show_threshold=False),
+                  lambda b: [AnimationGroup(b.a.animate.set_value(-11.0), b.b.animate.set_value(0.36)),
+                             b.reveal_threshold()]),
+        "densities": (lambda: TwoDensities(179, 7.26, 166, 6.01, posterior=True, decimals=2),
+                      lambda b: [b.to_best_threshold(), b.error()]),
+    }
+    settled, played = _kit_states(*cases[name])
+    assert settled == played
+
+
+def test_settle_brings_a_block_not_shown_yet_up_to_date(styled, monkeypatch):
+    """Settled before it is added, a block named among the arguments is redrawn, so that
+    a FadeIn afterwards copies it as it stays."""
+    import numpy as np
+    from manim import FadeIn, config
+
+    from forge.video.kit.classif import KnnPlot, TwoDensities
+
+    monkeypatch.delenv("FORGE_SCENE_ID", raising=False)
+    sb = _scene_base()
+    config.dry_run = True
+    points = np.random.default_rng(0).normal(size=(12, 2)).round(2)
+    for build, steps in (
+        (lambda: KnnPlot(points, [0, 1] * 6, (0.1, 0.2)), lambda b: [b.grow(3)]),
+        (lambda: TwoDensities(0, 1, 2, 1.2, posterior=True), lambda b: [b.to_best_threshold(), b.error()]),
+    ):
+        played, settled = sb.Lesson(), sb.Lesson()
+        a, b = build(), build()
+        played.add(a)
+        for step in steps(a):
+            played.play(step, run_time=0.5)
+        settled.settle(b, *steps(b))
+        assert b not in settled.mobjects
+        settled.play(FadeIn(b), run_time=0.5)
+        assert [_look(m) for m in a.get_family() if _draws(m)] == [_look(m) for m in b.get_family() if _draws(m)]
 
 
 def test_lesson_reads_its_cues(restore_style, timed_project, monkeypatch):
@@ -437,7 +649,85 @@ def test_lesson_reads_its_cues(restore_style, timed_project, monkeypatch):
     assert sb.NarratedScene is sb.Lesson
 
 
+_WORDED = SceneTiming(duration=6.0, sentences=[
+    SentenceTiming(text="Un.", start=0.0, end=1.2),
+    SentenceTiming(text="La pente de la courbe, réciproquement, de x.", start=1.6, end=5.0, words=[
+        WordTiming(w="La", start=1.6), WordTiming(w="pente", start=1.8),
+        WordTiming(w="de", start=2.2), WordTiming(w="la", start=2.4),
+        WordTiming(w="courbe", start=2.6), WordTiming(w="réciproquement", start=3.1),
+        WordTiming(w="de", start=4.0, est=True), WordTiming(w="x", start=4.6),
+    ]),
+])
+
+
+def _worded_lesson(project, monkeypatch, timing):
+    from manim import config
+
+    write_timings(project, Timings(scenes={"a": timing}))
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("FORGE_SCENE_ID", "a")
+    config.dry_run = True
+    return _scene_base().Lesson()
+
+
+def test_a_cue_on_a_word_inside_a_sentence(restore_style, tmp_path, monkeypatch):
+    scene = _worded_lesson(tmp_path, monkeypatch, _WORDED)
+    assert scene.until(1, word="réciproquement") == pytest.approx(3.1)
+    assert scene.until(1, word="Réciproquement") == pytest.approx(3.1)  # case aside
+    assert scene.until(1, word="de") == pytest.approx(2.2)  # the first
+    assert scene.until(1, word=("de", 2)) == pytest.approx(4.0)
+    scene.at(1, word="pente")
+    assert scene.time == pytest.approx(1.8, abs=1 / scene.camera.frame_rate)
+    with pytest.raises(ValueError, match="montée") as e:
+        scene.until(1, word="montée")
+    assert "sentence 1" in str(e.value) and "réciproquement" in str(e.value)
+    with pytest.raises(ValueError, match="de.*3"):
+        scene.until(1, word=("de", 3))
+    assert scene._findings == {}
+
+
+def test_a_word_cue_without_word_times_is_estimated_and_said_once(restore_style, tmp_path,
+                                                                  monkeypatch):
+    """An old timings.json: the word's place in the sentence, by length, and one line."""
+    old = SceneTiming(duration=6.0, sentences=[
+        SentenceTiming(text="Un.", start=0.0, end=1.2),
+        SentenceTiming(text="Deux mots ici.", start=1.6, end=3.0),
+    ])
+    scene = _worded_lesson(tmp_path, monkeypatch, old)
+    assert scene.until(1, word="mots") == pytest.approx(1.6 + 1.4 * 5 / 14)
+    assert scene.until(1, word="ici") == pytest.approx(1.6 + 1.4 * 10 / 14)
+    assert [line.split(":", 1)[0].split()[0] for line in scene._findings.values()] == ["WORDS"]
+    with pytest.raises(ValueError, match="nope"):
+        scene.until(1, word="nope")
+
+
+def test_old_timings_without_words_still_read(tmp_path):
+    (tmp_path / "timings.json").write_text(json.dumps({"scenes": {"a": TIMING.model_dump(
+        exclude_none=True)}}))
+    sentences = read_timings(tmp_path).scenes["a"].sentences
+    assert [s.words for s in sentences] == [None, None, None]
+
+
 # --- render: staleness ---------------------------------------------------------------
+
+
+def test_word_times_render_again_only_the_scenes_that_cue_on_words(tmp_path):
+    """Filling in word times changes every scene's timing; only a scene file (or a shared
+    module) that says ``word=`` can use them."""
+    from forge.video.render import is_stale
+
+    before = _WORDED.model_copy(update={"sentences": [
+        s.model_copy(update={"words": None}) for s in _WORDED.sentences]})
+    _rendered(tmp_path, "a", before)
+    assert not is_stale(tmp_path, "a", _WORDED, "m")
+    (tmp_path / "scenes.py").write_text("self.at(1, word='x')\n")
+    os.utime(tmp_path / "scenes.py", ns=(1_000_000_000, 1_000_000_000))
+    assert is_stale(tmp_path, "a", _WORDED, "m")
+    (tmp_path / "common.py").write_text("def cue(s): s.at(1, word='x')\n")
+    _rendered(tmp_path, "a", before, shared={"common.py": "h"})
+    assert is_stale(tmp_path, "a", _WORDED, "m", shared={"common.py": "h"})
+    (tmp_path / "common.py").write_text("def cue(s): s.at(1)\n")
+    assert not is_stale(tmp_path, "a", _WORDED, "m", shared={"common.py": "h"})
 
 
 def _rendered(project: Path, scene_id: str, timing: SceneTiming, quality: str = "m",
@@ -532,7 +822,18 @@ def test_render_jobs_reaches_render(tmp_path, monkeypatch):
                         lambda d, scene, jobs, force: seen.append((scene, jobs, force)) or 0)
     assert main(["video", "render", str(tmp_path), "--jobs", "3"]) == 0
     assert main(["video", "render", str(tmp_path), "--scene", "a", "--force"]) == 0
-    assert seen == [(None, 3, False), ("a", None, True)]
+    assert main(["video", "render", str(tmp_path), "--scene", "a", "--scene", "b"]) == 0
+    assert seen == [(None, 3, False), (["a"], None, True), (["a", "b"], None, False)]
+
+
+def test_render_and_frames_take_several_scenes(tmp_path, monkeypatch, capsys):
+    from forge.video.render import render
+
+    done = _two_files(tmp_path, monkeypatch)
+    assert render(tmp_path, ["c", "a"], force=True) == 0
+    assert sorted(done) == ["a:scenes.py", "c:scenes_b.py"]
+    assert render(tmp_path, ["a", "zz", "yy"]) == 1
+    assert capsys.readouterr().err.splitlines() == ["no scene 'zz', 'yy' in video.yaml"]
 
 
 def test_force_renders_fresh_scenes(tmp_path, monkeypatch, capsys):
@@ -826,6 +1127,51 @@ def _frames_project(tmp_path: Path) -> Path:
     return tmp_path
 
 
+def _flat_clip(path: Path, grey: int, seconds: float) -> None:
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+         f"color=black:s=320x180:r=10:d={seconds},format=gray,geq=lum={grey}",
+         "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv420p", str(path)],
+        check=True,
+    )
+
+
+@needs_ffmpeg
+def test_frames_cuts_ranks_the_cuts_and_writes_one_sheet(tmp_path, capsys):
+    """Each scene's last frame beside the next one's first: a continued picture scores
+    about 0 (the very last frame is the one compared), a new one high; d has no render."""
+    pytest.importorskip("PIL")
+    from forge.cli import main
+    from forge.video.frames import CUT_TILE, GAP
+
+    (tmp_path / "video.yaml").write_text(
+        "title: T\nscenes:\n" + "".join(
+            f"  - id: {i}\n    cls: {i.upper()}\n    narration: Un.\n" for i in "abcd"))
+    (tmp_path / "render").mkdir()
+    _numbered_clip(tmp_path / "render" / "a.mp4", 6)  # its last frame: grey 4 * 59
+    _flat_clip(tmp_path / "render" / "b.mp4", 236, 2)
+    _flat_clip(tmp_path / "render" / "c.mp4", 0, 2)
+    assert main(["video", "frames", str(tmp_path), "--cuts"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "d: not rendered, its cuts are left out"
+    assert len(lines) == 3 and lines[1].endswith("b -> c")
+    assert float(lines[1].split()[0]) > 0.8
+    sheet = tmp_path / "frames" / "cuts.png"
+    assert lines[2] == f"1 of 2 cuts differ by more than 0.001: look at {sheet}"
+    assert _size(sheet)[0] == 2 * CUT_TILE + GAP
+    # No sentence sheets: --cuts only looks at the cuts.
+    assert sorted(p.name for p in (tmp_path / "frames").iterdir()) == ["cuts.png"]
+
+
+def test_cut_score_is_the_share_of_pixels_changed_visibly():
+    """Compression noise (a few grey levels) is not a change."""
+    from forge.video.frames import cut_score
+
+    assert cut_score(bytes([10, 20, 30]), bytes([10, 20, 30])) == 0
+    assert cut_score(bytes([0, 0]), bytes([255, 0])) == pytest.approx(0.5)
+    assert cut_score(bytes([0, 100]), bytes([15, 85])) == 0
+
+
 @needs_ffmpeg
 def test_frames_writes_one_tile_per_sentence_and_skips_fresh_sheets(tmp_path):
     from forge.video.frames import GAP, frames
@@ -1019,6 +1365,107 @@ def test_scenes_in_two_files_render_and_get_their_sheets(tmp_path, capsys):
     assert render(tmp_path, jobs=2) == 0
     out = capsys.readouterr().out
     assert "render: good" in out and "render: other" in out
+
+
+_CONTINUED = textwrap.dedent(
+    """
+    import numpy as np
+    from manim import *
+    from forge.video.kit.data import ContingencyBars
+    from forge.video.kit.classif import KnnPlot
+    from forge.video.scene_base import Lesson
+
+    POINTS = np.random.default_rng(0).normal(size=(12, 2)).round(2)
+
+
+    def blocks():
+        bars = ContingencyBars([[3, 5], [6, 2], [4, 4]], ["a", "b", "c"], ["0", "1"], width=6, height=3)
+        knn = KnnPlot(POINTS, [0, 1] * 6, (0.1, 0.2), width=6, height=3)
+        VGroup(bars, knn).arrange(DOWN, buff=0.3)
+        return bars, knn
+
+
+    class Played(Lesson):
+        def construct(self):
+            bars, knn = blocks()
+            self.add(bars, knn)
+            self.play(bars.to_proportions(), Succession(knn.grow(1), knn.grow(4)), run_time=1)
+            self.wait(0.5)
+
+
+    class Settled(Lesson):
+        def construct(self):
+            bars, knn = blocks()
+            self.add(bars, knn)
+            self.settle(bars.to_proportions(), knn.grow(1), knn.grow(4))
+            self.wait(0.5)
+    """
+)
+
+
+def _frame(video: Path, out: Path, last: bool):
+    import numpy as np
+    from PIL import Image
+
+    where = ["-sseof", "-0.1"] if last else []
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *where, "-i", str(video), "-update", "1",
+                    "-frames:v", "1" if not last else "100", str(out)], check=True)
+    return np.asarray(Image.open(out).convert("L"), dtype=float)
+
+
+@pytest.mark.slow
+@needs_manim_stack
+def test_a_settled_scene_starts_where_the_played_one_ends(tmp_path):
+    """The first frame of a scene that settles kit animations is the last frame of a
+    scene that played them: no earlier state flashes at the cut."""
+    import sys
+
+    from forge.video.util import _run
+
+    (tmp_path / "scenes.py").write_text(_CONTINUED, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k != "FORGE_SCENE_ID"}
+    videos = {}
+    for cls in ("Played", "Settled"):
+        _run([sys.executable, "-m", "manim", "-ql", "--disable_caching", "--progress_bar", "none",
+              "--media_dir", str(tmp_path / f"m_{cls}"), "scenes.py", cls],
+             cwd=tmp_path, env=env, capture_output=True)
+        videos[cls] = next((tmp_path / f"m_{cls}").glob(f"videos/scenes/*/{cls}.mp4"))
+    end = _frame(videos["Played"], tmp_path / "played_last.png", last=True)
+    start = _frame(videos["Settled"], tmp_path / "settled_first.png", last=False)
+    assert abs(end - start).mean() < 0.5 and abs(end - start).max() < 40
+
+
+_MORPHED = """
+from manim import *
+from forge.video.style import morph, tex
+
+
+class Morphed(Scene):
+    def construct(self):
+        a = tex(r"\\hat\\theta", "=", r"\\frac{1}{n}\\sum", "x_i", "+", "0",
+                roles={r"\\hat\\theta": "param", "x_i": "data"})
+        b = tex(r"\\hat\\theta", "=", "1", r"\\bar x", roles={r"\\hat\\theta": "param", r"\\bar x": "data"})
+        self.add(a)
+        self.play(morph(a, b, key_map={"x_i": r"\\bar x", r"\\frac{1}{n}\\sum": "1"}), run_time=1)
+        self.play(morph(b, tex(r"\\hat\\theta", "=", r"\\bar x", roles={r"\\bar x": "data"}),
+                        transform_mismatches=True), run_time=1)
+        self.wait(0.2)
+"""
+
+
+@pytest.mark.slow
+@needs_manim_stack
+def test_morph_renders_two_coloured_formulas_sharing_terms(tmp_path):
+    import sys
+
+    from forge.video.util import _run
+
+    (tmp_path / "scenes.py").write_text(_MORPHED, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k != "FORGE_SCENE_ID"}
+    _run([sys.executable, "-m", "manim", "-ql", "--disable_caching", "--progress_bar", "none",
+          "--media_dir", str(tmp_path / "media"), "scenes.py", "Morphed"],
+         cwd=tmp_path, env=env, capture_output=True)
+    assert list((tmp_path / "media").glob("videos/scenes/*/Morphed.mp4"))
 
 
 @pytest.mark.slow

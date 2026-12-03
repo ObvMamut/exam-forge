@@ -917,9 +917,14 @@ _WHISPER_STUB = '''
 import json, os
 LOG = os.path.join(os.path.dirname(__file__), "..", "..", "calls.json")
 
+class _Word:
+    def __init__(self, word, start):
+        self.word, self.start, self.end = word, start, start + 0.3
+
 class _Seg:
-    def __init__(self, text):
+    def __init__(self, text, words):
         self.text = text
+        self.words = [_Word(w, t) for w, t in words]
 
 class WhisperModel:
     def __init__(self, name, device=None, compute_type=None):
@@ -929,11 +934,12 @@ class WhisperModel:
         with open(LOG, "a") as f:
             f.write(json.dumps(["load", name, device, compute_type]) + "\\n")
 
-    def transcribe(self, path, language=None):
+    def transcribe(self, path, language=None, word_timestamps=False):
         with open(LOG, "a") as f:
-            f.write(json.dumps(["transcribe", path, language]) + "\\n")
+            f.write(json.dumps(["transcribe", path, language, word_timestamps]) + "\\n")
         print("progress on stdout")
-        return iter([_Seg(" Deux cent"), _Seg(" quatre-vingt-onze.")]), None
+        return iter([_Seg(" Deux cent", [(" Deux", 0.0), (" cent", 0.32)]),
+                     _Seg(" quatre-vingt-onze.", [(" quatre-vingt-onze.", 0.71)])]), None
 '''
 
 
@@ -946,10 +952,11 @@ def test_transcribe_worker(tmp_path):
     )
     assert proc.returncode == 0, proc.stderr
     assert [json.loads(line) for line in proc.stdout.splitlines()] == [
-        {"wav": "/x/a.wav", "text": "Deux cent quatre-vingt-onze."},
+        {"wav": "/x/a.wav", "text": "Deux cent quatre-vingt-onze.",
+         "words": [["Deux", 0.0], ["cent", 0.32], ["quatre-vingt-onze.", 0.71]]},
     ]
     calls = [json.loads(x) for x in (tmp_path / "calls.json").read_text().splitlines()]
-    assert calls == [["load", "medium", "cpu", "int8"], ["transcribe", "/x/a.wav", "fr"]]
+    assert calls == [["load", "medium", "cpu", "int8"], ["transcribe", "/x/a.wav", "fr", True]]
 
 
 def test_the_transcriber_missing_from_the_cache_says_to_run_setup(tmp_path, monkeypatch):
@@ -1643,11 +1650,108 @@ def test_tts_builds_clips_scene_audio_and_timings(fake, tmp_path):
             assert frames / 48000 == pytest.approx(0.06 * len(sentence.text), abs=0.01)
             pos += frames + 0.25 * 48000
             entry = qc_log[_key(sentence.text)]
-            assert entry == {"seed": 1234, "wer": 0.0, "heard": sentence.text}
+            words = [[m.group(), round(0.06 * m.start(), 3)] for m in re.finditer(r"\S+", sentence.text)]
+            assert entry == {"seed": 1234, "wer": 0.0, "heard": sentence.text, "words": words}
         assert [s.text for s in timing.sentences] == [t for t in texts if t in scene["narration"]]
         scene_frames = pos - 0.25 * 48000 + 0.75 * 48000
         assert timing.duration == pytest.approx(scene_frames / 48000, abs=1e-3)
         assert _frames(proj / "audio" / f"{scene['id']}.wav") == scene_frames
+
+
+@needs_ffmpeg
+def test_tts_times_the_words_of_each_sentence(fake, tmp_path):
+    """Word starts from the scene's start, as written; the fake take lasts 0.06 s per
+    character and its fake transcript times each word so."""
+    proj = _project(tmp_path / "v", [_scene("intro", "Bonjour à tous. On commence, réciproquement.")])
+    assert _tts(proj) == 0
+    first, second = read_timings(proj).scenes["intro"].sentences
+    assert [(w.w, w.start, w.est) for w in first.words] == [
+        ("Bonjour", 0.0, None), ("à", 0.48, None), ("tous", 0.6, None)]
+    assert [(w.w, w.est) for w in second.words] == [("On", None), ("commence", None),
+                                                    ("réciproquement", None)]
+    assert second.words[2].start == pytest.approx(second.start + 0.06 * len("On commence, "), abs=1e-3)
+    assert '"est"' not in (proj / "timings.json").read_text()
+
+
+@needs_ffmpeg
+def test_clips_checked_before_word_times_are_heard_again_not_made_again(fake, tmp_path, monkeypatch):
+    proj = _project(tmp_path / "v", TWO_SCENES)
+    assert _tts(proj) == 0
+    records_path = proj / "audio" / "qc.json"
+    records = json.loads(records_path.read_text())
+    old = _key("On commence.")
+    del records[old]["words"]  # as the check kept it before word times
+    records_path.write_text(json.dumps(records))
+    heard = tmp_path / "heard.log"
+    monkeypatch.setenv("FAKE_TRANSCRIBER_LOG", str(heard))
+    jobs = len(_jobs(fake))
+    assert _tts(proj) == 0
+    assert len(_jobs(fake)) == jobs  # nothing synthesised
+    assert [Path(line).name for line in heard.read_text().splitlines()] == [f"{old}.wav"]
+    assert json.loads(records_path.read_text())[old]["words"] == [["On", 0.0], ["commence.", 0.18]]
+    assert read_timings(proj).scenes["intro"].sentences[1].words[1].w == "commence"
+    heard.unlink()
+    assert _tts(proj) == 0 and not heard.exists()  # all timed: the transcriber is not run
+
+
+@needs_ffmpeg
+def test_no_qc_leaves_the_words_untimed(fake, tmp_path):
+    proj = _project(tmp_path / "v", TWO_SCENES)
+    assert _tts(proj, "--no-qc") == 0
+    assert all(s.words is None for t in read_timings(proj).scenes.values() for s in t.sentences)
+    assert '"words"' not in (proj / "timings.json").read_text()
+
+
+def test_word_times_take_the_heard_words_and_estimate_the_others():
+    from forge.video.qc import word_times
+
+    heard = [("Prenons", 0.1), ("réciproquement", 0.9), ("la", 1.8), ("de", 2.0), ("x", 2.2)]
+    got = word_times("Prenons, réciproquement, la montée de x.", heard, "fr", 3.0)
+    assert [w for w, _, _ in got] == ["Prenons", "réciproquement", "la", "montée", "de", "x"]
+    assert [(t, est) for _, t, est in got if not est] == [(0.1, False), (0.9, False), (1.8, False),
+                                                       (2.0, False), (2.2, False)]
+    (_, t, est), = [g for g in got if g[0] == "montée"]  # not heard: between its neighbours
+    assert est and 1.8 < t < 2.0
+    # Nothing heard at all: spread over the clip by length.
+    spread = word_times("Un deux trois.", [], "fr", 1.4)
+    assert [round(t, 2) for _, t, _ in spread] == [0.0, 0.3, 0.8] and all(e for *_, e in spread)
+
+
+def test_word_times_align_numbers_and_elisions_as_the_check_does():
+    from forge.video.qc import word_times
+
+    heard = [("l'erreur", 0.2), ("vaut", 0.7), ("0,25.", 1.0)]
+    got = word_times("L'erreur vaut 0,25.", heard, "fr", 1.6)
+    assert [(w, t, est) for w, t, est in got] == [
+        ("L", 0.2, False), ("erreur", 0.2, False), ("vaut", 0.7, False), ("0,25", 1.0, False)]
+
+
+@pytest.mark.slow
+def test_the_real_transcriber_times_the_words_of_a_take(tmp_path, monkeypatch):
+    """piper says a sentence, faster-whisper hears it with word times; the tts step
+    keeps them in timings.json, in order, inside the sentence."""
+    monkeypatch.delenv("FORGE_TTS_ENGINE_PATH", raising=False)
+    if not engines.engine_python("whisper").exists() or not engines.engine_python("piper").exists():
+        pytest.skip("needs the piper engine and the transcriber installed")
+    from forge.video.setup import voice_paths
+
+    if not all(p.exists() for p in voice_paths("fr_FR-siwis-medium")):
+        pytest.skip("the piper voice fr_FR-siwis-medium is not fetched")
+    text = "On trace la courbe, puis réciproquement on lit le seuil sur l'axe."
+    proj = _project(tmp_path / "v", [_scene("a", text)])
+    data = json.loads((proj / "video.yaml").read_text())
+    data.update(engine="piper", voice="fr_FR-siwis-medium")
+    (proj / "video.yaml").write_text(json.dumps(data, ensure_ascii=False))
+    assert _tts(proj) == 0
+    sentence = read_timings(proj).scenes["a"].sentences[0]
+    words = sentence.words
+    assert [w.w for w in words] == ["On", "trace", "la", "courbe", "puis", "réciproquement", "on",
+                                    "lit", "le", "seuil", "sur", "l", "axe"]
+    starts = [w.start for w in words]
+    assert starts == sorted(starts) and sentence.start <= starts[0] and starts[-1] < sentence.end
+    assert sum(bool(w.est) for w in words) <= 2
+    cue = next(w for w in words if w.w == "réciproquement")
+    assert not cue.est and 0.3 * sentence.end < cue.start < 0.8 * sentence.end
 
 
 @needs_ffmpeg
@@ -1794,6 +1898,7 @@ def test_qc_accept_accepts_exactly_the_listed_transcript(fake, tmp_path, monkeyp
     proj = _project(tmp_path / "listed", [_scene("a", sentence)], listed)
     assert _tts(proj) == 0
     record = json.loads((proj / "audio" / "qc.json").read_text())[_key(sentence)]
+    assert record.pop("words")[-1] == ["0,3.", 0.84]  # the words heard, timed
     assert record == {
         "seed": 1234, "wer": 0.5, "heard": "Le seuil vaut 0,3.", "accepted": "listed in qc_accept",
     }
@@ -1818,6 +1923,7 @@ def test_clip_passing_on_retry_records_the_seed(fake, tmp_path, monkeypatch):
     assert _tts(proj) == 0
     assert [j["seed"] for j in _jobs(fake) if j["text"] == bad] == [1234, 1235]
     entry = json.loads((proj / "audio" / "qc.json").read_text())[_key(bad)]
+    assert entry.pop("words") == [["On", 0.0], ["commence.", 0.18]]  # the passing take's
     assert entry == {"seed": 1235, "wer": 0.0, "heard": bad}
     # The key keeps the spec's seed.
     assert (proj / "audio" / "clips" / f"{_key(bad)}.wav").exists()
@@ -2016,9 +2122,9 @@ def test_letters_spelt_by_a_pronunciation_entry_may_be_heard_glued(fake, tmp_pat
     extra = '"pronunciation": {"k-nn": "ka-ène-ène"}'
     proj = _project(tmp_path / "v", [_scene("a", sentence)], extra)
     assert _tts(proj) == 0
-    assert json.loads((proj / "audio" / "qc.json").read_text())[_key(spoken)] == {
-        "seed": 1234, "wer": 0.0, "heard": "Les KNN.",
-    }
+    record = json.loads((proj / "audio" / "qc.json").read_text())[_key(spoken)]
+    assert record == {"seed": 1234, "wer": 0.0, "heard": "Les KNN.",
+                      "words": [["Les", 0.0], ["KNN.", 0.24]]}
 
 
 def test_check_language_comes_from_lang_then_the_voice_name():
