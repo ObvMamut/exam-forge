@@ -152,6 +152,31 @@ def test_two_second_scene_end_to_end(tmp_path):
     assert (tmp_path / "lecture.mp4").stat().st_mtime_ns == before
 
 
+_HAVE_TTS = (
+    engine_python("piper").exists() and engine_python("whisper").exists()
+    and shutil.which("ffmpeg") is not None and _HAVE_VOICE
+)
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(not _HAVE_TTS, reason="needs piper, the transcriber, ffmpeg and the voice "
+                    "(run forge setup-video)")
+def test_piper_reads_two_sentences_through_forge_video_tts(tmp_path, monkeypatch):
+    from forge.cli import main
+
+    # The real engine and transcriber, whatever the environment registers.
+    monkeypatch.delenv("FORGE_TTS_ENGINE_PATH", raising=False)
+    _write_project(tmp_path, [("a", "Bonjour à tous. Nous allons parler des probabilités.")])
+    assert main(["video", "tts", str(tmp_path)]) == 0
+    timing = json.loads((tmp_path / "timings.json").read_text(encoding="utf-8"))["scenes"]["a"]
+    assert [s["text"] for s in timing["sentences"]] == [
+        "Bonjour à tous.", "Nous allons parler des probabilités.",
+    ]
+    first, second = timing["sentences"]
+    assert 0 <= first["start"] < first["end"] < second["start"] < second["end"]
+    assert _duration(tmp_path / "audio" / "a.wav") == pytest.approx(timing["duration"], abs=0.05)
+
+
 def test_voice_url():
     from forge.video.setup import voice_url
 
