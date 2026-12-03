@@ -10,7 +10,7 @@ left alone.
     render/<id>.mp4     silent manim render  (render)
     build/<id>.mp4      muxed, padded scene  (assemble)
     lecture.mp4/.srt    final output         (assemble)
-    frames/<id>.png     sentence-end frames  (frames)
+    frames/<id>.png     sentence frames      (frames)
 """
 
 from __future__ import annotations
@@ -67,8 +67,11 @@ def register(sub: argparse._SubParsersAction) -> None:
                    help="scenes rendered at once (default: half the CPUs, at most 8)")
     add("assemble", "mux, pad and concatenate into lecture.mp4/.srt",
         lambda a: assemble(a.dir))
-    add("frames", "contact sheet of each scene's sentence-end frames",
-        lambda a: frames(a.dir))
+    f = add("frames", "contact sheet of each scene: one frame per sentence, before the next starts",
+            lambda a: frames(a.dir, a.scene, a.full))
+    f.add_argument("--scene", help="only this scene id")
+    f.add_argument("--full", action="store_true",
+                   help="also write each frame at full resolution as frames/<id>/NN.png")
     add("check", "list static scenes, play counts and the total duration",
         lambda a: check(a.dir))
     add("build", "run tts, render, assemble and frames", lambda a: build(a.dir))

@@ -472,12 +472,14 @@ def test_render_without_timing_for_a_scene_names_tts(tmp_path, capsys):
 # --- frames --------------------------------------------------------------------------
 
 
-def test_frame_times_before_each_sentence_end_and_the_last_frame():
+def test_frame_times_one_frame_before_each_next_sentence_then_the_last_frame():
     from forge.video.frames import frame_times
 
-    assert frame_times(TIMING, length=6.0) == pytest.approx([1.1, 3.4, 4.9, 5.9])
-    # A render shorter than the narration: no seek past the end.
-    assert frame_times(TIMING, length=4.0) == pytest.approx([1.1, 3.4, 3.9, 3.9])
+    # Sentences start at 0, 1.6 and 4.0 s; at 15 fps a frame lasts 1/15 s.
+    assert frame_times(TIMING, length=6.0, fps=15) == pytest.approx([23 / 15, 59 / 15, 89 / 15])
+    # A render shorter than the narration: no seek past its last frame.
+    assert frame_times(TIMING, length=4.0, fps=15) == pytest.approx([23 / 15, 59 / 15, 59 / 15])
+    assert frame_times(TIMING, length=1.0, fps=30) == pytest.approx([29 / 30] * 3)
 
 
 def _clip(path: Path, seconds: float) -> None:
@@ -487,6 +489,24 @@ def _clip(path: Path, seconds: float) -> None:
          "-pix_fmt", "yuv420p", str(path)],
         check=True,
     )
+
+
+def _numbered_clip(path: Path, seconds: float) -> None:
+    """A 10 fps clip whose frame n is a flat grey of value 4n (give or take 1)."""
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+         f"color=black:s=320x180:r=10:d={seconds},format=gray,geq=lum='4*N'",
+         "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv420p", str(path)],
+        check=True,
+    )
+
+
+def _frame_number(png: Path) -> int:
+    grey = subprocess.run(
+        ["ffmpeg", "-loglevel", "error", "-i", str(png), "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+        check=True, capture_output=True,
+    ).stdout
+    return round(grey[len(grey) // 2] / 4)
 
 
 def _size(path: Path) -> tuple[int, int]:
@@ -500,35 +520,68 @@ def _size(path: Path) -> tuple[int, int]:
 
 
 @needs_ffmpeg
-def test_contact_sheet_tiles_four_columns_of_640px(tmp_path):
+def test_contact_sheet_tiles_three_columns_of_960px(tmp_path):
     from forge.video.frames import GAP, contact_sheet
 
     clip = tmp_path / "a.mp4"
     _clip(clip, 3)
     out = tmp_path / "sheet.png"
     contact_sheet(clip, [0.2, 0.9, 1.5, 2.1, 2.8], out)
-    # 5 frames: 4 columns, 2 rows of 640x360 tiles.
-    assert _size(out) == (4 * 640 + 3 * GAP, 2 * 360 + GAP)
+    # 5 frames: 3 columns, 2 rows of 960x540 tiles.
+    assert _size(out) == (3 * 960 + 2 * GAP, 2 * 540 + GAP)
     contact_sheet(clip, [0.2, 2.8], out)
-    assert _size(out) == (2 * 640 + GAP, 360)
+    assert _size(out) == (2 * 960 + GAP, 540)
+
+
+def _frames_project(tmp_path: Path) -> Path:
+    (tmp_path / "video.yaml").write_text(
+        "title: T\nscenes:\n"
+        "  - id: a\n    cls: A\n    narration: Un. Deux. Trois.\n"
+        "  - id: b\n    cls: B\n    narration: Un. Deux. Trois.\n"
+    )
+    write_timings(tmp_path, Timings(scenes={"a": TIMING, "b": TIMING}))
+    (tmp_path / "render").mkdir()
+    for scene in ("a", "b"):
+        _numbered_clip(tmp_path / "render" / f"{scene}.mp4", 6)
+    return tmp_path
 
 
 @needs_ffmpeg
-def test_frames_writes_one_sheet_per_scene_and_skips_fresh_ones(tmp_path):
+def test_frames_writes_one_tile_per_sentence_and_skips_fresh_sheets(tmp_path):
     from forge.video.frames import GAP, frames
 
-    (tmp_path / "video.yaml").write_text(
-        "title: T\nscenes:\n  - id: a\n    cls: A\n    narration: Un. Deux. Trois.\n"
-    )
-    write_timings(tmp_path, Timings(scenes={"a": TIMING}))
-    (tmp_path / "render").mkdir()
-    _clip(tmp_path / "render" / "a.mp4", 6)
-    assert frames(tmp_path) == 0
-    sheet = tmp_path / "frames" / "a.png"
-    assert _size(sheet) == (4 * 640 + 3 * GAP, 360)
+    project = _frames_project(tmp_path)
+    assert frames(project) == 0
+    sheet = project / "frames" / "a.png"
+    assert _size(sheet) == (3 * 960 + 2 * GAP, 540)
+    assert (project / "frames" / "b.png").exists()
+    assert not (project / "frames" / "a").exists()  # full frames only with --full
     before = sheet.stat().st_mtime_ns
-    assert frames(tmp_path) == 0
+    assert frames(project) == 0
     assert sheet.stat().st_mtime_ns == before
+
+
+@needs_ffmpeg
+def test_frames_full_writes_each_tile_at_full_size_for_one_scene(tmp_path, capsys):
+    from forge.cli import main
+
+    project = _frames_project(tmp_path)
+    assert main(["video", "frames", str(project), "--scene", "a", "--full"]) == 0
+    assert (project / "frames" / "a.png").exists() and not (project / "frames" / "b.png").exists()
+    tiles = sorted((project / "frames" / "a").iterdir())
+    assert [p.name for p in tiles] == ["00.png", "01.png", "02.png"]
+    assert all(_size(p) == (320, 180) for p in tiles)
+    # At 10 fps: the frame before sentences 1 (1.6 s) and 2 (4.0 s) start, then the last.
+    assert [_frame_number(p) for p in tiles] == [15, 39, 59]
+    # A fresh sheet without its full frames gets them; fresh ones are left alone.
+    (project / "frames" / "a" / "01.png").unlink()
+    assert main(["video", "frames", str(project), "--scene", "a", "--full"]) == 0
+    assert (project / "frames" / "a" / "01.png").exists()
+    before = (project / "frames" / "a" / "00.png").stat().st_mtime_ns
+    assert main(["video", "frames", str(project), "--scene", "a", "--full"]) == 0
+    assert (project / "frames" / "a" / "00.png").stat().st_mtime_ns == before
+    assert main(["video", "frames", str(project), "--scene", "c"]) == 1
+    assert "no scene 'c'" in capsys.readouterr().err
 
 
 # --- slow: real renders ----------------------------------------------------------------
