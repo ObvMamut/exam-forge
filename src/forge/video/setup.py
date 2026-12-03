@@ -16,10 +16,9 @@ from forge.video.engines import (
     prepare_transcriber,
 )
 from forge.video.util import _download, _run
+from forge.video.voices import NAMED_VOICES, VOICES, fetch_voice
 
 DEFAULT_VOICE = "fr_FR-siwis-medium"
-# The voice an engine with its own named voices loads when none is given.
-_BUNDLED_VOICE = {"pocket": "estelle"}
 _HF_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
 _TOOLS = ("ffmpeg", "ffprobe", "latex", "dvisvgm")
 _TOOL_HINTS = {
@@ -90,8 +89,6 @@ def _ensure_venv(info: EngineInfo) -> bool:
 
 def _reference_voices(voice: str | None) -> list[Path] | None:
     """Fetch ``voice`` (every registered one when None); None, after saying why, on failure."""
-    from forge.video.voices import VOICES, fetch_voice
-
     paths = []
     for name in [voice] if voice else list(VOICES):
         try:
@@ -181,7 +178,7 @@ def setup_video(engine: str = "piper", voice: str | None = None) -> int:
             return 1
         model_voice = str(paths[0])
     else:
-        model_voice = voice or _BUNDLED_VOICE.get(engine, "")
+        model_voice = voice or NAMED_VOICES.get(engine, {}).get("fr", "")
     if installed and not _prepare(info, model_voice):
         missing = True
     return 1 if missing else 0

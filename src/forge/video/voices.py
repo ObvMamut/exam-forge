@@ -86,6 +86,14 @@ VOICES: dict[str, VoiceInfo] = {
 }
 
 
+# The voices of the engines that read in voices of their own (no reference recording),
+# per language: what ``forge setup-video`` and ``forge video voice-test`` use by default.
+NAMED_VOICES: dict[str, dict[str, str]] = {
+    "piper": {"fr": "fr_FR-siwis-medium", "en": "en_US-lessac-medium"},
+    "pocket": {"fr": "estelle"},
+}
+
+
 def voice_file(voice: str) -> Path:
     """Where a reference voice's WAV lives; its transcript is the ``.txt`` next to it."""
     return cache_dir() / "voices" / f"{voice}.wav"
