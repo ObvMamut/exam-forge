@@ -1029,6 +1029,36 @@ def test_confusion_table_fills_about_60_percent_of_the_frame_height(k):
     assert 0.5 * config.frame_height <= table.height <= 0.7 * config.frame_height
 
 
+def _places(block) -> set[int]:
+    return {m.num_decimal_places for m in block.get_family() if isinstance(m, DecimalNumber)}
+
+
+@pytest.mark.parametrize("decimals", [1, 2, 3])
+def test_two_densities_prints_every_number_with_its_decimals(decimals):
+    """The threshold's value, the crossings' and the error: one ``decimals`` for all
+    (the threshold showed 172.52 under decimals=1)."""
+    two = classif.TwoDensities(179, 7.26, 166, 6.01, pi0=0.5, posterior=True, decimals=decimals,
+                               show_readout=True)
+    _play(two, two.to_best_threshold(), two.show_bayes_rule())
+    assert _places(two) == {decimals}
+    assert two.label.get_value() == pytest.approx(two.threshold.get_value())
+
+
+@pytest.mark.parametrize("decimals", [1, 2])
+def test_logistic_curve_prints_every_number_with_its_decimals(decimals):
+    """The threshold's marker and the a, b readouts (the "1" on the axis is a label)."""
+    logit = classif.LogisticCurve(-1, 0.3, (18, 44), decimals=decimals, show_threshold=False)
+    _play(logit, logit.a.animate.set_value(-11.0).build(), logit.b.animate.set_value(0.36).build(),
+          logit.reveal_threshold())
+    readouts = [r.number for r in logit.readouts]
+    assert {m.num_decimal_places for m in readouts} == {decimals}
+    # The marker is redrawn: become copies glyphs, not a DecimalNumber's attributes.
+    drawn = [g for g in logit.marker[2] if g.get_fill_opacity() > 0]
+    expected = DecimalNumber(11 / 0.36, num_decimal_places=decimals)
+    assert len(drawn) == len(expected)  # 30.6 or 30.56
+    assert VGroup(*drawn).width == pytest.approx(expected.width * drawn[0].height / expected[0].height, rel=0.02)
+
+
 def _digit_height(size: float) -> float:
     return DecimalNumber(8, num_decimal_places=0, font_size=size).height
 

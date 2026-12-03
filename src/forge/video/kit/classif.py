@@ -94,7 +94,8 @@ class TwoDensities(VGroup):
     middle of the means), ``posterior``, ``x_range`` (default 3.5 σ around
     each mean), ``error_label`` (TeX, default ``P(\\hat Y \\neq Y)``),
     ``posterior_label`` (TeX, put in a corner of the posterior plot that the
-    curve keeps away from; default none), ``decimals``, ``width``, ``height``
+    curve keeps away from; default none), ``decimals=2`` (of every number it
+    prints: the threshold's value, the crossings', the error), ``width``, ``height``
     (default 6.4 with the posterior, each plot 2.4 tall; 4.5 without),
     ``show_errors=True`` (False: start without the error areas),
     ``show_threshold=True`` (False: start without the threshold, its value and
@@ -125,7 +126,7 @@ class TwoDensities(VGroup):
                  threshold: float | None = None, posterior: bool = False,
                  x_range: tuple[float, float] | None = None,
                  error_label: str = r"P(\hat Y \neq Y)", posterior_label: str | None = None,
-                 decimals: int = 3, width: float = 9.0, height: float | None = None,
+                 decimals: int = 2, width: float = 9.0, height: float | None = None,
                  show_errors: bool = True, show_threshold: bool = True, show_readout: bool = False,
                  show_posterior: bool = True):
         super().__init__()
@@ -259,7 +260,7 @@ class TwoDensities(VGroup):
             near = min(at - left, right - at)
             return threshold_on() * min(1.0, near / (_EDGE_FADE * lowest.zoom()))
 
-        self.label = _value_label(lowest, t, param, opacity=label_on)
+        self.label = _value_label(lowest, t, param, decimals, opacity=label_on)
         # Under the lowest plot shown: up under the densities' while the posterior's is hidden.
         self.label.add_updater(lambda m: m.shift((bottom(t())[1] - lowest.c2p(x0, 0)[1]) * UP),
                                call_updater=True)
@@ -268,7 +269,7 @@ class TwoDensities(VGroup):
             return lambda m: m.next_to(bottom(r), DOWN, buff=0.15)
 
         self.crossing_labels = VGroup(*(
-            _fade_with(_decimal(r, 2, SMALL, param).add_updater(under(r), call_updater=True), rule)
+            _fade_with(_decimal(r, decimals, SMALL, param).add_updater(under(r), call_updater=True), rule)
             for r in self.crossings
         ))
         if lowest is not plane:
@@ -970,7 +971,8 @@ class LogisticCurve(VGroup):
 
     Arguments: ``a``, ``b`` (start values), ``x_range``, ``points`` (x values),
     ``labels`` (0/1 per point), ``a_label``, ``b_label`` (TeX of the readouts,
-    default ``a`` and ``b``), ``decimals``, ``width``, ``height``,
+    default ``a`` and ``b``), ``decimals`` (of every number it prints: the
+    threshold's value and the a, b readouts), ``width``, ``height``,
     ``show_threshold=True`` (False: start without the threshold's marker),
     ``show_readout=True``, ``show_curve=True`` (False: start without the
     curve), ``show_half=True`` (False: start without the dashed 1/2 line and
