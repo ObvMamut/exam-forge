@@ -147,6 +147,58 @@ def test_layout_ignores_text_centred_outside_a_moved_frame():
     ]
 
 
+def test_layout_checks_a_formula_part_by_part_after_a_zoom():
+    sb = _scene_base()
+    zoomed = (0.0, 0.0, 4.0, 2.25)
+
+    def formula(b_box):
+        whole = ("a = b", (2.0, 1.0, b_box[2], 1.4))
+        parts = [("a", (2.0, 1.0, 2.6, 1.4)), ("=", (2.9, 1.0, 3.5, 1.4)), ("b", b_box)]
+        return [whole], [parts]
+
+    # The edge (x = 4) falls between "=" and "b": "b" is cropped on purpose.
+    texts, parts = formula((4.3, 1.0, 5.0, 1.4))
+    assert sb.layout_issues(texts, zoomed, margin=0.05, moved=True, parts=parts) == []
+    # The edge runs through "b": that part is cut, and named.
+    texts, parts = formula((3.8, 1.0, 4.4, 1.4))
+    assert sb.layout_issues(texts, zoomed, margin=0.05, moved=True, parts=parts) == [
+        "text cut by the frame edge: 'b'"
+    ]
+    # Centred outside the view, a formula with a part across the edge is still cut there.
+    texts, parts = formula((3.8, 1.0, 9.0, 1.4))
+    assert sb.layout_issues(texts, zoomed, margin=0.05, moved=True, parts=parts) == [
+        "text cut by the frame edge: 'b'"
+    ]
+    # At the default frame the formula is checked whole, as before.
+    texts, parts = [("a = b", (6.0, 0.0, 7.5, 0.5))], [[("a", (6.0, 0.0, 6.4, 0.5)),
+                                                        ("b", (7.1, 0.0, 7.5, 0.5))]]
+    assert sb.layout_issues(texts, FRAME, parts=parts) == ["text cut by the frame edge: 'a = b'"]
+
+
+def test_lesson_checks_a_zoomed_formula_part_by_part(styled, monkeypatch):
+    sb = _scene_base()
+    from manim import RIGHT, config
+
+    monkeypatch.delenv("FORGE_SCENE_ID", raising=False)
+    config.dry_run = True
+    scene = sb.Lesson()
+    eq = styled.tex(r"\hat\theta = \bar x + 1", "+", r"\bar y")
+    scene.add(eq)
+    frame = scene.camera.frame
+    frame.scale(0.3)
+    # The right edge of the view between "+" and the last part, the formula's
+    # centre inside the view: the whole formula would be cut.
+    gap = (eq[1].get_right()[0] + eq[2].get_left()[0]) / 2
+    frame.move_to(eq.get_center()).set_x(gap - frame.width / 2)
+    assert frame.get_left()[0] < eq.get_center()[0] < frame.get_right()[0]
+    scene.check_layout()
+    assert scene._findings == {}
+    # The edge through the last part: it is cut, and named.
+    frame.shift((eq[2].get_center()[0] - gap) * RIGHT)
+    scene.check_layout()
+    assert list(scene._findings) == [r"text cut by the frame edge: '\bar y'"]
+
+
 def test_layout_margin_counts_as_edge():
     sb = _scene_base()
     texts = [("near edge", (5.0, 0.0, 6.95, 0.5))]
