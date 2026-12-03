@@ -74,7 +74,6 @@ def main() -> int:
         jobs = json.load(f)
 
     import torch
-    from huggingface_hub import snapshot_download
     from qwen_tts import Qwen3TTSModel
 
     device = common.device("qwen3", args.device)
@@ -83,7 +82,7 @@ def main() -> int:
     # Loaded from the local snapshot: given the repository name, transformers 4.57 asks
     # the hub about the tokenizer even when it is offline, and fails.
     model = Qwen3TTSModel.from_pretrained(
-        snapshot_download(REPO, revision=REVISION), device_map=device,
+        common.snapshot("qwen3", REPO, REVISION), device_map=device,
         dtype=torch.bfloat16 if gpu else torch.float32, attn_implementation="sdpa",
     )
     prompt = model.create_voice_clone_prompt(

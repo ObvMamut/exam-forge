@@ -9,7 +9,7 @@ from pathlib import Path
 from forge.video.engines import engine_info
 from forge.video.spec import SceneTiming, VideoSpec, load_spec, read_timings
 from forge.video.util import _ffmpeg, _fresh, _partial, _probe, _write_if_changed
-from forge.video.voices import VOICES
+from forge.video.voices import voice_credit
 
 # EBU R128 target for spoken content online; applied in two passes.
 _LOUDNORM = "loudnorm=I=-16:TP=-1.5:LRA=11"
@@ -69,9 +69,8 @@ CREDITS_END = "# forge: end"
 def credits_block(spec: VideoSpec) -> str | None:
     """forge's block of ``CREDITS.txt``: the credit lines the voice and the engine's weights
     ask for, and the engine with its licences; None when neither asks for one."""
-    voice = VOICES.get(spec.voice)
     engine = engine_info(spec.engine)
-    lines = [line for line in (voice.credit if voice else "", engine.credit) if line]
+    lines = [line for line in (voice_credit(spec.engine, spec.voice), engine.credit) if line]
     if not lines:
         return None
     if not engine.credit:
@@ -80,29 +79,56 @@ def credits_block(spec: VideoSpec) -> str | None:
     return "\n".join([CREDITS_BEGIN, *lines, CREDITS_END]) + "\n"
 
 
+def _marks(line: str, marker: str) -> bool:
+    """Whether ``line`` is the delimiter ``marker``, whatever its line ending, trailing
+    whitespace or leading byte-order mark."""
+    return line.lstrip("\ufeff").rstrip() == marker
+
+
 def merge_credits(text: str | None, block: str | None) -> str | None:
     """``CREDITS.txt`` as ``text`` with forge's block replaced by ``block``, added at the end
-    or (``block`` None) taken out; every other line stays. None: no file is needed."""
-    lines = (text or "").splitlines(keepends=True)
-    begin = next((i for i, line in enumerate(lines) if line.rstrip("\r\n") == CREDITS_BEGIN), None)
+    or (``block`` None) taken out. Every other line stays as it was, and the file keeps its
+    line endings and whether it ends with one. None: no file is needed."""
+    original, text = text, text or ""
+    eol = "\r\n" if "\r\n" in text else "\n"
+    new = None if block is None else block.replace("\n", eol)
+    lines = text.splitlines(keepends=True)
+    begin = next((i for i, line in enumerate(lines) if _marks(line, CREDITS_BEGIN)), None)
     if begin is None:
-        if block is None:
-            return text
-        head = (text or "").rstrip("\n")
-        return f"{head}\n\n{block}" if head else block
-    end = next(
-        (i for i in range(begin + 1, len(lines)) if lines[i].rstrip("\r\n") == CREDITS_END), None,
-    )
+        if new is None:
+            return original
+        if not text:
+            return new
+        if text.endswith(eol):
+            return text + eol + new  # after a blank line
+        return text + eol + eol + new.removesuffix(eol)  # still without a final line ending
+    end = next((i for i in range(begin + 1, len(lines)) if _marks(lines[i], CREDITS_END)), None)
     if end is None:
         raise SystemExit(f"CREDITS.txt: the line {CREDITS_BEGIN!r} has no {CREDITS_END!r} "
-                         "after it: restore that line, or delete forge's block")
+                         f"line after it, so forge cannot tell where its block ends: add a "
+                         f"{CREDITS_END!r} line after forge's lines")
     before, after = "".join(lines[:begin]), "".join(lines[end + 1:])
-    if block is not None:
-        return before + block + after
-    if not after and before.endswith("\n\n"):
-        before = before[:-1]  # the blank line put before the block
-    rest = before + after
-    return rest if rest.strip() else None
+    bom = "\ufeff" if lines[begin].startswith("\ufeff") else ""
+    ended = lines[end].endswith(("\n", "\r"))
+    if new is not None:
+        return before + bom + (new if ended or after else new.removesuffix(eol)) + after
+    if after:
+        if (not before or before.endswith(eol + eol)) and after.startswith(eol):
+            after = after[len(eol):]  # one blank line between the user's lines, not two
+    else:
+        before = before.removesuffix(eol) if before.endswith(eol + eol) else before
+        if not ended:
+            before = before.removesuffix(eol)  # the file ended without a line ending
+    rest = bom + before + after
+    return rest if rest.lstrip("\ufeff").strip() else None
+
+
+def _read_exactly(path: Path) -> str | None:
+    """``path``'s text with its line endings as they are; None when there is no file."""
+    if not path.exists():
+        return None
+    with path.open(encoding="utf-8", newline="") as f:
+        return f.read()
 
 
 def _loudness(path: Path) -> dict[str, str]:
@@ -183,10 +209,12 @@ def assemble(project: Path) -> int:
         [(timings.scenes[s.id], offset) for s, offset in zip(spec.scenes, offsets)]
     ))
     credits_file = project / "CREDITS.txt"
-    old = credits_file.read_text(encoding="utf-8") if credits_file.exists() else None
+    old = _read_exactly(credits_file)
     credits = merge_credits(old, credits_block(spec))
-    if credits is not None:
-        _write_if_changed(credits_file, credits)
-    elif old is not None:
-        credits_file.unlink()  # it held forge's block alone
+    if credits is None:
+        if old is not None:
+            credits_file.unlink()  # it held forge's block alone
+    elif credits != old:
+        with credits_file.open("w", encoding="utf-8", newline="") as f:
+            f.write(credits)
     return 0

@@ -10,6 +10,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -690,6 +691,11 @@ def test_piper_worker_maps_speed_to_length_scale(tmp_path, speed, length_scale):
     assert calls == [[["/v/fr.onnx", "/v/fr.onnx.json"], "Bonjour.", length_scale]]
 
 
+_HUB_ERRORS = '''
+class LocalEntryNotFoundError(Exception):
+    pass
+'''
+
 _WHISPER_STUB = '''
 import json, os
 LOG = os.path.join(os.path.dirname(__file__), "..", "..", "calls.json")
@@ -700,6 +706,9 @@ class _Seg:
 
 class WhisperModel:
     def __init__(self, name, device=None, compute_type=None):
+        if os.environ.get("HF_HUB_OFFLINE") == "1":  # and nothing cached, in these tests
+            from huggingface_hub.errors import LocalEntryNotFoundError
+            raise LocalEntryNotFoundError("Cannot find an appropriate cached snapshot folder")
         with open(LOG, "a") as f:
             f.write(json.dumps(["load", name, device, compute_type]) + "\\n")
 
@@ -713,7 +722,9 @@ class WhisperModel:
 
 def test_transcribe_worker(tmp_path):
     proc = _stub_run(
-        tmp_path, "transcribe.py", {"faster_whisper/__init__.py": _WHISPER_STUB},
+        tmp_path, "transcribe.py", {"faster_whisper/__init__.py": _WHISPER_STUB,
+                                    "huggingface_hub/__init__.py": "",
+                                    "huggingface_hub/errors.py": _HUB_ERRORS},
         ["--lang", "fr"], [{"wav": "/x/a.wav"}],
     )
     assert proc.returncode == 0, proc.stderr
@@ -722,6 +733,19 @@ def test_transcribe_worker(tmp_path):
     ]
     calls = [json.loads(x) for x in (tmp_path / "calls.json").read_text().splitlines()]
     assert calls == [["load", "medium", "cpu", "int8"], ["transcribe", "/x/a.wav", "fr"]]
+
+
+def test_the_transcriber_missing_from_the_cache_says_to_run_setup(tmp_path, monkeypatch):
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    proc = _stub_run(
+        tmp_path, "transcribe.py", {"faster_whisper/__init__.py": _WHISPER_STUB,
+                                    "huggingface_hub/__init__.py": "",
+                                    "huggingface_hub/errors.py": _HUB_ERRORS},
+        ["--lang", "fr"], [{"wav": "/x/a.wav"}],
+    )
+    assert proc.returncode == 1 and proc.stdout == ""
+    assert proc.stderr == ("whisper: the transcriber's model (medium) is not in the local "
+                           "cache: run `forge setup-video`\n")
 
 
 def test_workers_never_import_forge():
@@ -779,10 +803,22 @@ def write(path, data, rate, subtype=None):
 ''',
     "huggingface_hub/__init__.py": '''
 import os
+import re
 from stubaudio import log
+from huggingface_hub.errors import LocalEntryNotFoundError
+
+def empty_offline_cache():
+    """Offline with nothing in HF_HOME: what the real library refuses."""
+    home = os.environ.get("HF_HOME")
+    return os.environ.get("HF_HUB_OFFLINE") == "1" and home and not os.listdir(home)
 
 def snapshot_download(repo, revision=None, allow_patterns=None):
     log("snapshot", repo, revision)
+    if empty_offline_cache():
+        raise LocalEntryNotFoundError(
+            "Cannot find an appropriate cached snapshot folder for the specified revision on "
+            "the local disk and outgoing traffic has been disabled. To enable repo look-ups and "
+            "downloads online, set 'HF_HUB_OFFLINE=0' as environment variable.")
     path = os.environ["STUB_SNAPSHOT"]
     os.makedirs(path, exist_ok=True)
     for name in allow_patterns or []:
@@ -790,6 +826,7 @@ def snapshot_download(repo, revision=None, allow_patterns=None):
             f.write(name)
     return path
 ''',
+    "huggingface_hub/errors.py": _HUB_ERRORS,
 }
 
 _ENGINE_STUBS = {
@@ -854,6 +891,7 @@ class XttsConfig:
         "TTS/tts/models/__init__.py": "",
         "TTS/tts/models/xtts.py": '''
 import os
+import re
 from stubaudio import audio, log
 
 class Xtts:
@@ -902,6 +940,10 @@ class TTSModel:
     @classmethod
     def load_model(cls, config):
         print("noise from the library on stdout")
+        from huggingface_hub import empty_offline_cache
+        from huggingface_hub.errors import LocalEntryNotFoundError
+        if empty_offline_cache():
+            raise LocalEntryNotFoundError("An error happened while trying to locate the file")
         with open(config) as f:
             log("load", yaml.safe_load(f))
         return cls()
@@ -928,6 +970,16 @@ def get_predefined_voice(language, name):
 }
 
 
+# A worker runs as itself (its folder first on sys.path, as in real use), with sys.prefix
+# set to the venv folder given first: xtts keeps its checkpoint and reads its licence
+# record next to it.
+_BOOT = (
+    "import runpy, sys; sys.prefix = sys.argv.pop(1); sys.argv.pop(0); "
+    "sys.path.insert(0, __import__('os').path.dirname(sys.argv[0])); "
+    "runpy.run_path(sys.argv[0], run_name='__main__')"
+)
+
+
 def _engine_stub_run(tmp_path: Path, worker: str, args: list[str], jobs: list,
                      accepted: bool = True, env: dict | None = None,
                      ) -> tuple[subprocess.CompletedProcess, list]:
@@ -937,7 +989,8 @@ def _engine_stub_run(tmp_path: Path, worker: str, args: list[str], jobs: list,
     record = tmp_path / "engine" / "licence-accepted"
     record.parent.mkdir(parents=True, exist_ok=True)
     if accepted:
-        record.write_text("accepted\n", encoding="utf-8")
+        record.write_text(f"Coqui Public Model License 1.0.0 ({engines.XTTS_LICENCE_URL}) "
+                          "accepted on 2026-12-03 with --accept-licence\n", encoding="utf-8")
     else:
         record.unlink(missing_ok=True)
     lib = tmp_path / "lib"
@@ -952,15 +1005,8 @@ def _engine_stub_run(tmp_path: Path, worker: str, args: list[str], jobs: list,
         "STUB_SNAPSHOT": str(tmp_path / "snapshot"),
     }
     base.pop("COQUI_TOS_AGREED", None)
-    # The script runs as itself (its folder first on sys.path, as in real use), with
-    # sys.prefix set to a venv inside tmp_path: xtts keeps its checkpoint next to it.
-    boot = (
-        "import runpy, sys; sys.prefix = sys.argv.pop(1); sys.argv.pop(0); "
-        "sys.path.insert(0, __import__('os').path.dirname(sys.argv[0])); "
-        "runpy.run_path(sys.argv[0], run_name='__main__')"
-    )
     proc = subprocess.run(
-        [sys.executable, "-c", boot, str(tmp_path / "engine" / "venv"), str(WORKERS / worker),
+        [sys.executable, "-c", _BOOT, str(tmp_path / "engine" / "venv"), str(WORKERS / worker),
          *args, str(jobs_file)],
         capture_output=True, text=True, env={**base, **(env or {})}, cwd=tmp_path,
     )
@@ -1078,13 +1124,87 @@ def test_xtts_worker_runs_only_once_its_licence_is_accepted(tmp_path):
     jobs = [{"text": "Bonjour.", "out": str(tmp_path / "a.wav")}]
     proc, calls = _engine_stub_run(tmp_path, "xtts.py", args, jobs, accepted=False)
     assert proc.returncode == 2 and proc.stdout == "" and calls == []
-    assert ("xtts: the Coqui Public Model License (https://coqui.ai/cpml) has not been accepted: "
+    assert ("xtts: the Coqui Public Model License 1.0.0 (https://huggingface.co/coqui/XTTS-v2/"
+            "blob/6c2b0d75eae4b7047358e3b6bd9325f857d43f77/LICENSE.txt) has not been accepted: "
             "read it, then run `forge setup-video --engine xtts --accept-licence`") in proc.stderr
+    # An empty record, or one that does not name the licence, does not unlock it.
+    for text in ("", "ok\n"):
+        record = tmp_path / "engine" / "licence-accepted"
+        record.write_text(text, encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, "-c", _BOOT, str(tmp_path / "engine" / "venv"),
+             str(WORKERS / "xtts.py"), *args, str(tmp_path / "jobs.json")],
+            capture_output=True, text=True, cwd=tmp_path,
+            env={**os.environ, "PYTHONPATH": str(tmp_path / "lib"),
+                 "STUB_LOG": str(tmp_path / "calls.json"),
+                 "STUB_SNAPSHOT": str(tmp_path / "snapshot")},
+        )
+        assert proc.returncode == 2, (text, proc.stderr)
     # The user's own COQUI_TOS_AGREED=1 counts as acceptance.
     proc, calls = _engine_stub_run(tmp_path, "xtts.py", args, jobs, accepted=False,
                                    env={"COQUI_TOS_AGREED": "1"})
     assert proc.returncode == 0, proc.stderr
     assert ["tos", "1"] in calls
+
+
+@pytest.mark.parametrize("worker, voice, weights", [
+    ("omnivoice.py", "ref", "k2-fsa/OmniVoice@3fc979d"),
+    ("qwen3.py", "ref", "Qwen/Qwen3-TTS-12Hz-0.6B-Base@5d83992"),
+    ("xtts.py", "ref", "coqui/XTTS-v2@6c2b0d7"),
+    ("pocket.py", "estelle", "kyutai/pocket-tts-without-voice-cloning@2"),
+])
+def test_weights_missing_from_the_cache_say_to_run_setup(tmp_path, worker, voice, weights):
+    # Offline with an empty Hugging Face cache, as the reviewer ran it: one line, no
+    # traceback, and not the library's advice to go online.
+    voice = str(_reference(tmp_path)) if voice == "ref" else voice
+    (tmp_path / "hf").mkdir()
+    proc, _ = _engine_stub_run(
+        tmp_path, worker, ["--voice", voice, "--seed", "1", "--speed", "1.0", "--lang", "fr"],
+        [{"text": "Bonjour.", "out": str(tmp_path / "a.wav")}],
+        env={"HF_HOME": str(tmp_path / "hf"), "HF_HUB_OFFLINE": "1"},
+    )
+    engine = worker.removesuffix(".py")
+    assert proc.returncode == 1 and proc.stdout == ""
+    assert "Traceback" not in proc.stderr and "HF_HUB_OFFLINE" not in proc.stderr
+    assert proc.stderr.splitlines()[-1] == (
+        f"{engine}: weights {weights} are not in the local cache: run "
+        f"`forge setup-video --engine {engine}`"
+    )
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name, voice", [
+    ("omnivoice", "cml-fr-296-m"), ("qwen3", "cml-fr-296-m"), ("pocket", "estelle"),
+    ("whisper", None),
+])
+def test_installed_workers_with_an_empty_cache_say_to_run_setup(tmp_path, monkeypatch, name, voice):
+    # The real libraries, offline, with an empty Hugging Face cache, on the CPU. (xtts
+    # stops at its licence first unless accepted, which a test does not do for the user.)
+    from forge.video.voices import VOICES, voice_file
+
+    monkeypatch.delenv("FORGE_TTS_ENGINE_PATH", raising=False)
+    python = engines.engine_python(name)
+    if not python.exists():
+        pytest.skip(f"{name} is not installed")
+    jobs = tmp_path / "jobs.json"
+    jobs.write_text("[]", encoding="utf-8")
+    if voice is None:
+        args = ["--lang", "fr"]
+    else:
+        given = str(voice_file(voice)) if voice in VOICES else voice
+        if voice in VOICES and not voice_file(voice).exists():
+            pytest.skip(f"the reference voice {voice} is not fetched")
+        args = ["--voice", given, "--seed", "1", "--speed", "1.0", "--lang", "fr"]
+    (tmp_path / "hf").mkdir()
+    env = {**os.environ, "HF_HOME": str(tmp_path / "hf"), "HF_HUB_OFFLINE": "1",
+           "CUDA_VISIBLE_DEVICES": ""}
+    proc = subprocess.run([str(python), str(engines.engine_info(name).worker), *args, str(jobs)],
+                          capture_output=True, text=True, env=env, timeout=600)
+    assert proc.returncode == 1 and proc.stdout == ""
+    assert "Traceback" not in proc.stderr and "HF_HUB_OFFLINE" not in proc.stderr
+    last = proc.stderr.splitlines()[-1]
+    assert last.endswith("not in the local cache: run `forge setup-video"
+                         + ("`" if name == "whisper" else f" --engine {name}`")), last
 
 
 def test_a_worker_out_of_gpu_memory_names_the_lighter_engines(tmp_path):
@@ -1930,15 +2050,23 @@ def test_setup_installs_xtts_only_once_its_licence_is_accepted(monkeypatch, tmp_
     assert capsys.readouterr().out.splitlines() == [
         "licence  xtts: code MPL-2.0; weights Coqui Public Model License 1.0.0 (coqui/XTTS-v2), "
         "non-commercial use only",
-        "MISSING  acceptance of the Coqui Public Model License 1.0.0 (https://coqui.ai/cpml): "
-        "read it, then run `forge setup-video --engine xtts --accept-licence`",
+        "MISSING  acceptance of the Coqui Public Model License 1.0.0 (https://huggingface.co/"
+        "coqui/XTTS-v2/blob/6c2b0d75eae4b7047358e3b6bd9325f857d43f77/LICENSE.txt, readable "
+        "at https://tts-hub.github.io/cpml/): read it, then run `forge setup-video --engine "
+        "xtts --accept-licence`",
     ]
     assert installed == [] and not record.exists()
+    # A record made by hand that does not name the licence is no acceptance.
+    record.parent.mkdir(parents=True)
+    record.write_text("", encoding="utf-8")
+    assert setup.setup_video("xtts", "cml-fr-296-m") == 1
+    assert installed == [] and "MISSING  acceptance" in capsys.readouterr().out
+    record.unlink()
     # Accepted: recorded where the worker looks, then installed.
     assert setup.setup_video("xtts", "cml-fr-296-m", accept_licence=True) == 0
     assert installed == ["xtts", "whisper"]
     assert record.read_text(encoding="utf-8").startswith(
-        "Coqui Public Model License 1.0.0 (https://coqui.ai/cpml) accepted on ")
+        f"Coqui Public Model License 1.0.0 ({engines.XTTS_LICENCE_URL}) accepted on ")
     assert "accepted with --accept-licence; recorded in" in capsys.readouterr().out
     # Later runs need no flag.
     assert setup.setup_video("xtts", "cml-fr-296-m") == 0
@@ -1948,6 +2076,12 @@ def test_setup_installs_xtts_only_once_its_licence_is_accepted(monkeypatch, tmp_
     monkeypatch.setenv("COQUI_TOS_AGREED", "1")
     assert setup.setup_video("xtts", "cml-fr-296-m") == 0
     assert record.read_text(encoding="utf-8").rstrip().endswith("with COQUI_TOS_AGREED=1")
+    # An engine with no licence to accept says so, records nothing, and goes on.
+    capsys.readouterr()
+    assert setup.setup_video("pocket", "estelle", accept_licence=True) == 0
+    assert ("note     --accept-licence: pocket has no licence to accept; nothing recorded"
+            in capsys.readouterr().out.splitlines())
+    assert not (tmp_path / "cache" / "pocket" / "licence-accepted").exists()
 
 
 def test_the_engine_option_lists_each_engine_with_its_licences(capsys, monkeypatch):
@@ -1990,9 +2124,20 @@ def test_a_download_shorter_than_announced_is_refused(tmp_path):
     from forge.video.util import _download
 
     class Handler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
         def do_GET(self):
             body = b"0123456789"
+            if self.path == "/chunked-cut":  # one chunk, then the connection drops
+                self.send_response(200)
+                self.send_header("Transfer-Encoding", "chunked")
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(b"a\r\n" + body + b"\r\n")
+                self.close_connection = True
+                return
             self.send_response(200)
+            self.send_header("Connection", "close")
             self.send_header("Content-Length", "100000" if self.path == "/cut" else str(len(body)))
             self.end_headers()
             self.wfile.write(body)  # then the connection closes (HTTP/1.0)
@@ -2007,6 +2152,10 @@ def test_a_download_shorter_than_announced_is_refused(tmp_path):
         dest = tmp_path / "v" / "voice.wav"
         with pytest.raises(OSError, match="got 10 bytes of the 100000 announced"):
             _download(f"{base}/cut", dest)
+        assert not dest.exists() and list(dest.parent.iterdir()) == []
+        # A chunked body that stops: http.client's IncompleteRead, one OSError, no .part.
+        with pytest.raises(OSError, match="chunked-cut: the download stopped after 10 bytes"):
+            _download(f"{base}/chunked-cut", dest)
         assert not dest.exists() and list(dest.parent.iterdir()) == []
         _download(f"{base}/whole", dest)
         assert dest.read_bytes() == b"0123456789"
@@ -2043,7 +2192,16 @@ def test_the_registered_engines():
     # CC BY-NC (omnivoice), and the CPML's address (xtts).
     assert {n for n, e in registry.items() if e.credit} == {"omnivoice", "xtts", "pocket"}
     assert "https://creativecommons.org/licenses/by/4.0/" in registry["pocket"].credit
-    assert "https://coqui.ai/cpml" in registry["xtts"].credit
+    assert engines.XTTS_LICENCE_URL in registry["xtts"].credit
+    # The worker checks the record for the same licence name, at the same address.
+    worker = (WORKERS / "xtts.py").read_text(encoding="utf-8")
+    assert f'LICENCE = "{engines.TO_ACCEPT["xtts"].licence}"' in worker
+    assert 'LICENCE_URL = f"https://huggingface.co/{REPO}/blob/{REVISION}/LICENSE.txt"' in worker
+    assert engines.XTTS_LICENCE_URL == (
+        f"https://huggingface.co/coqui/XTTS-v2/blob/{engines.worker_pin('xtts.py')}/LICENSE.txt")
+    assert "https://tts-hub.github.io/cpml/" in registry["xtts"].credit
+    assert engines.HIGGS_LICENCE_URL in registry["omnivoice"].credit
+    assert "states the licence CC BY-NC, without a version" in registry["omnivoice"].credit
     assert "https://huggingface.co/k2-fsa/OmniVoice" in registry["omnivoice"].credit
     # Reproducible installs: torchcodec is pinned with coqui-tts.
     assert "torchcodec==1.0.0" in registry["xtts"].packages
@@ -2104,8 +2262,50 @@ def test_the_reference_voices():
             "published in https://huggingface.co/kyutai/tts-voices, CC BY 4.0 "
             "(https://creativecommons.org/licenses/by/4.0/)."
         )
-        assert ("cleaned by Kyutai" in info.credit) == info.url.endswith("_enhanced.wav")
+        assert ("enhanced (cleaned) by Kyutai using ai-coustics" in info.credit) == (
+            info.url.endswith("_enhanced.wav"))
         assert info.licence.startswith("CC BY 4.0")
+
+
+def _published_urls() -> list[str]:
+    """Every address forge prints or writes for a licence, a credit or a download."""
+    from forge.video import engines, setup, voices
+
+    texts = [setup._VIDEO_EXTRA, setup.__doc__ or ""]
+    for info in [*engines.ENGINES.values(), engines.TRANSCRIBER]:
+        texts += [info.code_licence, info.weights_licence, info.credit]
+    for need in engines.TO_ACCEPT.values():
+        texts += [need.url, need.page]
+    for info in voices.VOICES.values():
+        texts += [info.url, info.credit]
+    texts += voices.PIPER_CREDITS.values()
+    for voice in {*voices.NAMED_VOICES["piper"].values(), "de_DE-thorsten-high"}:
+        texts += [voices.voice_url(voice, ".onnx"), voices.voice_url(voice, ".onnx.json"),
+                  voices.voice_credit("piper", voice)]
+    texts.append("https://docs.astral.sh/uv/getting-started/installation/")  # setup's hint
+    found = set()
+    for text in texts:
+        found |= {u.rstrip(".:;") for u in re.findall(r"https?://[^\s()<>,'\"]+", text)}
+    return sorted(found)
+
+
+@pytest.mark.network
+@pytest.mark.parametrize("url", _published_urls(), ids=str)
+def test_every_published_address_answers(url):
+    # A dead licence or credit link is caught here (https://coqui.ai/cpml went 404).
+    import urllib.request
+
+    request = urllib.request.Request(
+        url, headers={"Range": "bytes=0-0", "User-Agent": "exam-forge-link-check"})
+    with urllib.request.urlopen(request, timeout=30) as resp:
+        assert resp.status in (200, 206), (url, resp.status)
+
+
+def test_the_readme_gives_the_licence_files_at_the_pinned_revisions():
+    # The README cannot build them from the pins: a pin moved without it fails here.
+    readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+    assert engines.XTTS_LICENCE_URL in readme and engines.HIGGS_LICENCE_URL in readme
+    assert "https://coqui.ai/cpml" not in readme
 
 
 @pytest.mark.network
@@ -2198,13 +2398,16 @@ def test_credits_name_the_voice_and_the_engine_with_its_licences():
     from forge.video.assemble import CREDITS_BEGIN, CREDITS_END, credits_block
     from forge.video.engines import ENGINES
     from forge.video.spec import VideoSpec
-    from forge.video.voices import VOICES
+    from forge.video.voices import PIPER_CREDITS, VOICES
 
     voice = VOICES["cml-fr-296-m"].credit
     spec = VideoSpec(title="t", engine="omnivoice", voice="cml-fr-296-m", lang="fr")
     assert credits_block(spec).splitlines() == [
-        CREDITS_BEGIN, voice, ENGINES["omnivoice"].credit, CREDITS_END,
+        CREDITS_BEGIN, voice, *ENGINES["omnivoice"].credit.splitlines(), CREDITS_END,
     ]
+    # OmniVoice's weights: the model's line and the Higgs Audio 2 tokenizer's, each with
+    # its address.
+    assert len(ENGINES["omnivoice"].credit.splitlines()) == 2
     # Weights that ask for nothing: the engine is named with its licences.
     spec = VideoSpec(title="t", engine="qwen3", voice="cml-fr-296-m", lang="fr", speed=1.0)
     assert credits_block(spec).splitlines() == [
@@ -2216,7 +2419,23 @@ def test_credits_name_the_voice_and_the_engine_with_its_licences():
     # Weights under CC BY ask for their line even when the voice asks for none.
     spec = VideoSpec(title="t", engine="pocket", voice="estelle", lang="fr", speed=1.0)
     assert credits_block(spec).splitlines() == [CREDITS_BEGIN, ENGINES["pocket"].credit, CREDITS_END]
-    assert credits_block(VideoSpec(title="t")) is None  # piper and its voice: nothing
+    # Piper's default voice: its model card's datasets, under CC BY 4.0, then piper itself.
+    piper = ("Speech synthesis: piper (code GPL-3.0-or-later; weights each voice under its own "
+             "licence (see its MODEL_CARD)).")
+    lines = credits_block(VideoSpec(title="t")).splitlines()
+    assert lines == [CREDITS_BEGIN, PIPER_CREDITS["fr_FR-siwis-medium"], piper, CREDITS_END]
+    assert "https://datashare.is.ed.ac.uk/handle/10283/2353" in lines[1]
+    assert "CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)" in lines[1]
+    # The English default names its research-only data licence.
+    english = VideoSpec(title="t", voice="en_US-lessac-medium", lang="en")
+    assert "research purposes only" in credits_block(english).splitlines()[1]
+    # Another piper voice: a pointer to its own model card.
+    other = VideoSpec(title="t", voice="de_DE-thorsten-high", lang="de")
+    assert credits_block(other).splitlines()[1] == (
+        "Voice: piper de_DE-thorsten-high, under its own licence: see its model card, "
+        "https://huggingface.co/rhasspy/piper-voices/blob/main/de/de_DE/thorsten/high/MODEL_CARD")
+    # A cloning engine's own voice, under weights that ask for nothing: no block.
+    assert credits_block(VideoSpec(title="t", engine="qwen3", voice="x", speed=1.0)) is None
 
 
 def test_forge_owns_only_its_block_of_the_credits():
@@ -2232,14 +2451,46 @@ def test_forge_owns_only_its_block_of_the_credits():
     # The block first, the user's lines after it: replaced in place, then taken out.
     theirs = block + "\nLogo: mine.\n"
     assert merge_credits(theirs, other) == other + "\nLogo: mine.\n"
-    assert merge_credits(theirs, None) == "\nLogo: mine.\n"
+    assert merge_credits(theirs, None) == "Logo: mine.\n"  # no leading blank line
+    # The block between two of the user's lines: taken out, one blank line stays.
+    assert merge_credits("A.\n\n" + block + "\nB.\n", None) == "A.\n\nB.\n"
     # No file, or the block alone.
     assert merge_credits(None, block) == block
     assert merge_credits(block, None) is None
     assert merge_credits(None, None) is None and merge_credits(mine, None) == mine
-    # A block whose end line is gone is not guessed at.
-    with pytest.raises(SystemExit, match="has no '# forge: end' after it"):
+    # A block whose end line is gone is not guessed at, and the message does not ask to
+    # delete lines that may be the user's.
+    with pytest.raises(SystemExit) as stop:
         merge_credits("# forge: voice and engine\nReference voice: A.\nMusic.\n", block)
+    assert str(stop.value) == (
+        "CREDITS.txt: the line '# forge: voice and engine' has no '# forge: end' line after it, "
+        "so forge cannot tell where its block ends: add a '# forge: end' line after forge's lines")
+    assert "delete" not in str(stop.value)
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n"])
+@pytest.mark.parametrize("final", [True, False])
+def test_the_credits_keep_their_line_endings(eol, final):
+    from forge.video.assemble import merge_credits
+
+    block = "# forge: voice and engine\nReference voice: A.\n# forge: end\n"
+    mine = eol.join(["Music: someone, CC BY.", "Logo: mine."]) + (eol if final else "")
+    added = merge_credits(mine, block)
+    assert "\n" not in added.replace(eol, "")  # every line ending is the file's own
+    assert added.endswith(eol) == final
+    assert merge_credits(added, None) == mine
+    replaced = merge_credits(added, block.replace("A.", "B."))
+    assert replaced == added.replace("A.", "B.")
+
+
+def test_the_credits_delimiters_allow_trailing_spaces_and_a_bom():
+    from forge.video.assemble import merge_credits
+
+    text = "\ufeff# forge: voice and engine \r\nReference voice: A.\r\n# forge: end\t\r\nLogo.\r\n"
+    block = "# forge: voice and engine\nReference voice: B.\n# forge: end\n"
+    assert merge_credits(text, block) == (
+        "\ufeff# forge: voice and engine\r\nReference voice: B.\r\n# forge: end\r\nLogo.\r\n")
+    assert merge_credits(text, None) == "\ufeffLogo.\r\n"
 
 
 @needs_ffmpeg
@@ -2277,3 +2528,15 @@ def test_assemble_keeps_the_users_credits_around_its_block(fake, tmp_path):
     assert _tts(proj) == 0
     assert assemble(proj) == 0
     assert not credits.exists()
+    # A file with Windows line endings and no final one keeps both, block in and out.
+    credits.write_bytes(b"Music: someone, CC BY.\r\nLogo: mine.")
+    (proj / "video.yaml").write_text(yaml_text.replace("fr_FR-fake", "cml-fr-2154-f"),
+                                     encoding="utf-8")
+    assert _tts(proj) == 0
+    assert assemble(proj) == 0
+    data = credits.read_bytes()
+    assert b"\n" not in data.replace(b"\r\n", b"") and data.endswith(b"# forge: end")
+    (proj / "video.yaml").write_text(yaml_text, encoding="utf-8")
+    assert _tts(proj) == 0
+    assert assemble(proj) == 0
+    assert credits.read_bytes() == b"Music: someone, CC BY.\r\nLogo: mine."

@@ -13,6 +13,27 @@ import traceback
 SILENT = 1e-3  # peak below -60 dBFS: nothing was said
 
 
+class NotCached(Exception):
+    """The pinned weights are not in the local cache (the workers run offline)."""
+
+
+def not_cached(engine: str, repo: str, revision: str) -> NotCached:
+    return NotCached(f"{engine}: weights {repo}@{revision[:7]} are not in the local cache: run "
+                     f"`forge setup-video --engine {engine}`")
+
+
+def snapshot(engine: str, repo: str, revision: str, **kwargs) -> str:
+    """The local folder of ``repo`` at ``revision``; ``NotCached`` when it is not there
+    offline (huggingface_hub's own message would advise going online)."""
+    from huggingface_hub import snapshot_download
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    try:
+        return snapshot_download(repo, revision=revision, **kwargs)
+    except LocalEntryNotFoundError:
+        raise not_cached(engine, repo, revision) from None
+
+
 def seed(value: int) -> None:
     """Seed every generator a take can draw from."""
     import numpy as np
@@ -64,14 +85,19 @@ def write_take(engine: str, results, job: dict, take_seed: int, audio, rate: int
     }), file=results, flush=True)
 
 
-def run(main, engine: str, lighter: str) -> int:
-    """``main()``; when the GPU runs out of memory, the traceback and then one line naming
-    ``lighter``, the engines that need less."""
+def run(main, engine: str, lighter: str | None = None) -> int:
+    """``main()``. Weights missing from the cache: one line saying to run setup, no
+    traceback. The GPU out of memory (an engine that uses one, ``lighter`` given): the
+    traceback and then one line naming ``lighter``, the engines that need less."""
     try:
         return main()
+    except NotCached as exc:
+        sys.stdout.flush()
+        print(exc, file=sys.stderr)
+        return 1
     except Exception as exc:
         torch = sys.modules.get("torch")
-        if torch is None or not isinstance(exc, torch.cuda.OutOfMemoryError):
+        if lighter is None or torch is None or not isinstance(exc, torch.cuda.OutOfMemoryError):
             raise
         sys.stdout.flush()  # what the library printed (stdout goes to stderr) comes first
         traceback.print_exc()

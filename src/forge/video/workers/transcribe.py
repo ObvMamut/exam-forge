@@ -25,10 +25,17 @@ def main() -> int:
     os.dup2(2, 1)
 
     from faster_whisper import WhisperModel
+    from huggingface_hub.errors import LocalEntryNotFoundError
 
     with open(args.jobs, encoding="utf-8") as f:
         jobs = json.load(f)
-    model = WhisperModel(args.model, device="cpu", compute_type="int8")
+    try:
+        model = WhisperModel(args.model, device="cpu", compute_type="int8")
+    except LocalEntryNotFoundError:
+        # Offline, huggingface_hub's own message would advise going online.
+        print(f"whisper: the transcriber's model ({args.model}) is not in the local cache: run "
+              "`forge setup-video`", file=sys.stderr)
+        return 1
     for job in jobs:
         segments, _info = model.transcribe(job["wav"], language=args.lang)
         text = "".join(segment.text for segment in segments).strip()

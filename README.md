@@ -185,14 +185,24 @@ there and `forge video tts` runs offline. Nothing needs an account or a token.
 anything, and `forge setup-video --help` lists them for every engine. Read the weights'
 licence when you choose:
 
-- **XTTS-v2:** forge does not accept the Coqui Public Model License
-  (<https://coqui.ai/cpml>) for you. Pass `--accept-licence` once, or set
-  `COQUI_TOS_AGREED=1` yourself. Your acceptance is recorded in
-  `~/.cache/exam-forge/tts/xtts/licence-accepted`. Without it, `forge setup-video` stops
-  before installing and the `xtts` worker refuses to run.
-- **OmniVoice:** its repository also holds an audio tokenizer, Higgs Audio 2, under the
-  Boson Higgs Audio 2 Community License. That licence is based on Meta's Llama 3 licence
-  and binds whoever uses the model.
+- **XTTS-v2:** forge does not accept the Coqui Public Model License 1.0.0 for you. Its
+  text is the `LICENSE.txt` of the pinned weights
+  (<https://huggingface.co/coqui/XTTS-v2/blob/6c2b0d75eae4b7047358e3b6bd9325f857d43f77/LICENSE.txt>),
+  also readable at <https://tts-hub.github.io/cpml/>. Pass `--accept-licence` once, or
+  set `COQUI_TOS_AGREED=1` yourself. Your acceptance (the licence, its address and the
+  date) is recorded in `~/.cache/exam-forge/tts/xtts/licence-accepted`. Without it,
+  `forge setup-video` stops before installing, the `xtts` worker refuses to run, and
+  `forge video voice-test` skips `xtts`.
+- **OmniVoice:** its model card states CC BY-NC without a version. Its weights also hold
+  an audio tokenizer, Higgs Audio 2, under the Boson Higgs Audio 2 Community License
+  (<https://huggingface.co/k2-fsa/OmniVoice/blob/3fc979d1cd72492cd679c5ac2611e0d7ac047ba1/audio_tokenizer/LICENSE>),
+  which is based on Meta's Llama 3 licence and binds whoever uses the model. It asks for
+  three things:
+  - When a product or service that uses it is made available, it asks for a prominent
+    "Built with Higgs Materials licensed from Boson AI…" notice on a related website, page
+    or documentation, with a copy of the licence.
+  - Above 100,000 annual active users, it asks for an expanded licence from Boson AI.
+  - Every use must follow Meta's acceptable-use policy for Llama 3.
 
 `setup-video` checks `--voice` before installing anything. A reference voice needs one of
 the cloning engines below, so `--voice cml-fr-296-m` alone (which means piper) stops with a
@@ -214,15 +224,22 @@ speed: 1.1
 lang: fr
 ```
 
-These voices ask for a credit line, as do the weights of OmniVoice and Pocket (CC BY-NC
-and CC BY 4.0). The Coqui licence asks that the address of its terms go with what XTTS-v2
-says. `forge video assemble` keeps these lines in a block of the video's `CREDITS.txt`,
-from `# forge: voice and engine` to `# forge: end`:
+These voices ask for a credit line. So do piper's voices and the weights of three engines:
+
+- **Piper voices:** `fr_FR-siwis-medium` is CC BY 4.0 (the SIWIS and Hi-Fi TTS datasets).
+  `en_US-lessac-medium` was trained on data licensed for research purposes only. Any
+  other piper voice gets a line pointing to its model card.
+- **OmniVoice and Pocket:** their weights are under CC BY-NC and CC BY 4.0.
+- **XTTS-v2:** the Coqui licence asks that the address of its terms go with what XTTS-v2
+  says.
+
+`forge video assemble` keeps these lines in a block of the video's `CREDITS.txt`, from
+`# forge: voice and engine` to `# forge: end`:
 
 - each line names its source, its licence and the licence's address;
 - the block is replaced in place, or added after your own lines;
 - when nothing asks for a credit, the block is taken out;
-- lines outside the block stay as you wrote them.
+- lines outside the block stay as you wrote them, with their line endings.
 
 Mind the weights' licence before publishing: OmniVoice and XTTS-v2 are for non-commercial
 use only.
@@ -237,7 +254,9 @@ To move a pin:
 
 1. Set `REVISION` to the new commit hash, and the engine's `revision` in
    `src/forge/video/engines.py` to name it (a test checks that the two agree). That
-   `revision` is part of every clip's cache key, so the clips are made again.
+   `revision` is part of every clip's cache key, so the clips are made again. The
+   licence addresses forge prints follow the pin. The two in this README do not: a test
+   fails until you update them.
 2. Run `forge setup-video --engine <engine>` to fetch it; the `xtts` worker also makes a
    fresh writable copy.
 3. Check the voice again before using it for a course: the takes change with the weights.

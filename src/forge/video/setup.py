@@ -14,14 +14,13 @@ import sys
 from pathlib import Path
 
 from forge.video.engines import (
-    ENGINES, TRANSCRIBER, EngineInfo, cache_dir, engine_info, path_engines, prepare_engine,
-    prepare_transcriber,
+    ENGINES, TO_ACCEPT, TRANSCRIBER, EngineInfo, acceptance_record, cache_dir, engine_info,
+    licence_recorded, path_engines, prepare_engine, prepare_transcriber,
 )
 from forge.video.util import _download, _run
-from forge.video.voices import NAMED_VOICES, VOICES, fetch_voice
+from forge.video.voices import NAMED_VOICES, VOICES, fetch_voice, voice_url
 
 DEFAULT_VOICE = "fr_FR-siwis-medium"
-_HF_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
 _TOOLS = ("ffmpeg", "ffprobe", "latex", "dvisvgm")
 _TOOL_HINTS = {
     "ffmpeg": "install ffmpeg with your package manager",
@@ -32,13 +31,6 @@ _TOOL_HINTS = {
 }
 # The README's install line: it works outside a checkout of the repository too.
 _VIDEO_EXTRA = "uv tool install --force 'exam-forge[video] @ git+https://github.com/ObvMamut/exam-forge'"
-# Weights whose licence the user accepts before forge installs them: engine -> (licence,
-# its address, the variable by which the user may have accepted it already).
-_TO_ACCEPT = {
-    "xtts": ("Coqui Public Model License 1.0.0", "https://coqui.ai/cpml", "COQUI_TOS_AGREED"),
-}
-# In cache_dir()/<engine>/, next to the venv: the worker reads it.
-ACCEPTED = "licence-accepted"
 
 
 def voice_dir() -> Path:
@@ -49,16 +41,6 @@ def voice_paths(voice: str) -> tuple[Path, Path]:
     """Local ``(.onnx, .onnx.json)`` paths for a piper voice name."""
     d = voice_dir()
     return d / f"{voice}.onnx", d / f"{voice}.onnx.json"
-
-
-def voice_url(voice: str, suffix: str) -> str:
-    """URL in ``rhasspy/piper-voices`` for e.g. ``fr_FR-siwis-medium``."""
-    try:
-        locale, name, quality = voice.split("-")
-    except ValueError:
-        raise ValueError(f"unexpected voice name: {voice!r}") from None
-    lang = locale.split("_")[0]
-    return f"{_HF_BASE}/{lang}/{locale}/{name}/{quality}/{voice}{suffix}"
 
 
 def _import_check(module: str) -> None:
@@ -127,25 +109,29 @@ def _check_voice(info: EngineInfo, voice: str | None) -> None:
 def _accept_licence(info: EngineInfo, accept: bool) -> bool:
     """For weights whose licence must be accepted: whether it is, recording it in the
     engine's cache folder when the user accepts it now."""
-    if info.name not in _TO_ACCEPT:
+    need = TO_ACCEPT.get(info.name)
+    if need is None:
+        if accept:
+            print(f"note     --accept-licence: {info.name} has no licence to accept; nothing "
+                  "recorded")
         return True
-    licence, url, variable = _TO_ACCEPT[info.name]
-    record = cache_dir() / info.name / ACCEPTED
-    if record.exists():
-        print(f"ok       {licence} accepted ({record})")
+    record = acceptance_record(info.name)
+    if licence_recorded(info.name):
+        print(f"ok       {need.licence} accepted ({record})")
         return True
     if accept:
         how = "--accept-licence"
-    elif os.environ.get(variable) == "1":
-        how = f"{variable}=1"
+    elif os.environ.get(need.variable) == "1":
+        how = f"{need.variable}=1"
     else:
-        print(f"MISSING  acceptance of the {licence} ({url}): read it, then run "
-              f"`forge setup-video --engine {info.name} --accept-licence`")
+        print(f"MISSING  acceptance of the {need.licence} ({need.url}, readable at "
+              f"{need.page}): read it, then run `forge setup-video --engine {info.name} "
+              "--accept-licence`")
         return False
     record.parent.mkdir(parents=True, exist_ok=True)
-    record.write_text(f"{licence} ({url}) accepted on {datetime.date.today().isoformat()} "
-                      f"with {how}\n", encoding="utf-8")
-    print(f"ok       {licence} ({url}) accepted with {how}; recorded in {record}")
+    record.write_text(f"{need.licence} ({need.url}) accepted on "
+                      f"{datetime.date.today().isoformat()} with {how}\n", encoding="utf-8")
+    print(f"ok       {need.licence} ({need.url}) accepted with {how}; recorded in {record}")
     return True
 
 
@@ -271,7 +257,7 @@ def register(sub: argparse._SubParsersAction) -> None:
     )
     p.add_argument(
         "--accept-licence", action="store_true",
-        help="accept the weights' licence where one must be accepted first (xtts: the "
-        "Coqui Public Model License, https://coqui.ai/cpml)",
+        help="accept the weights' licence where one must be accepted first: "
+        + "; ".join(f"{name}: the {need.licence}, {need.url}" for name, need in TO_ACCEPT.items()),
     )
     p.set_defaults(func=lambda a: setup_video(a.engine, a.voice, a.accept_licence))

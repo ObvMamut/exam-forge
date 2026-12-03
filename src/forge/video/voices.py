@@ -6,7 +6,8 @@ downloads it into ``cache_dir()/voices/<id>.wav`` (the transcript next to it in
 are French speakers of the CML-TTS dataset as published in ``kyutai/tts-voices``,
 picked by measurement (clean, steady, 8.5 s each), and need the credit line below
 wherever the narration is published: ``forge video assemble`` writes it into
-``CREDITS.txt``.
+``CREDITS.txt``. Piper's voices have credit lines too (``voice_credit``): from their model
+cards for the voices forge names, else a pointer to the voice's own model card.
 """
 
 from __future__ import annotations
@@ -24,17 +25,18 @@ _KYUTAI = (
     "323332d33f997de8394f24a193e1a76df720e01a/cml-tts/fr"
 )
 _CC_BY = "CC BY 4.0 (CML-TTS dataset)"
+_CC_BY_URL = "https://creativecommons.org/licenses/by/4.0/"
+_PIPER = "https://huggingface.co/rhasspy/piper-voices"
 
 
-def _credit(speaker: int, cleaned: bool) -> str:
+def _credit(speaker: int, enhanced: bool) -> str:
     """The attribution CC BY 4.0 asks for: the source, the licence with its address, and
-    the change made to the recording (Kyutai's ``_enhanced`` files are cleaned copies)."""
+    the change made to the recording, said as the voice repository's README says it."""
     return (
         f"Reference voice: French speaker {speaker} of the CML-TTS dataset (Oliveira et al., "
         f"2023, https://www.openslr.org/146/), "
-        + ("cleaned by Kyutai and " if cleaned else "")
-        + "published in https://huggingface.co/kyutai/tts-voices, CC BY 4.0 "
-        "(https://creativecommons.org/licenses/by/4.0/)."
+        + ("enhanced (cleaned) by Kyutai using ai-coustics and " if enhanced else "")
+        + f"published in https://huggingface.co/kyutai/tts-voices, CC BY 4.0 ({_CC_BY_URL})."
     )
 
 
@@ -57,7 +59,7 @@ VOICES: dict[str, VoiceInfo] = {
             transcript="Seigneur, lui répondit le sultan, je vous suis fort obligé de la "
             "bonne opinion que vous avez de moi.",
             licence=_CC_BY,
-            credit=_credit(296, cleaned=True),
+            credit=_credit(296, enhanced=True),
             sha256="ba89d56c2e8ad9e8f17767510e173b0c4bc98ecd3372d7676f477dc336cf88f7",
         ),
         VoiceInfo(
@@ -66,7 +68,7 @@ VOICES: dict[str, VoiceInfo] = {
             transcript="L'affection jalouse d'une femme, cette affection ombrageuse, "
             "inquiète et charnelle, ne tolère point l'attachement vigoureux et franc.",
             licence=_CC_BY,
-            credit=_credit(2154, cleaned=False),
+            credit=_credit(2154, enhanced=False),
             sha256="93117dc5e0e6fba48e48ceeaafec44b846b546b816d466a04858970bbd87922d",
         ),
         VoiceInfo(
@@ -75,7 +77,7 @@ VOICES: dict[str, VoiceInfo] = {
             transcript="D'où vient donc que son influence agit différemment sur ces deux "
             "hommes-ci ?",
             licence=_CC_BY,
-            credit=_credit(4724, cleaned=True),
+            credit=_credit(4724, enhanced=True),
             sha256="04aac864a85570998a590393ec45ceaf6bac7ae5877d1c949abeee85e6c5f328",
         ),
         VoiceInfo(
@@ -84,7 +86,7 @@ VOICES: dict[str, VoiceInfo] = {
             transcript="En disant ces mots, il saisit son pistolet, ajuste l'esprit, la "
             "balle part, frappe sa poitrine et roule à ses pieds.",
             licence=_CC_BY,
-            credit=_credit(6318, cleaned=False),
+            credit=_credit(6318, enhanced=False),
             sha256="8439707dfa4136507851ba527bc97dbf15be3fcaa6999b0b7e395bb71d109d6c",
         ),
     )
@@ -97,6 +99,57 @@ NAMED_VOICES: dict[str, dict[str, str]] = {
     "piper": {"fr": "fr_FR-siwis-medium", "en": "en_US-lessac-medium"},
     "pocket": {"fr": "estelle"},
 }
+
+
+def voice_url(voice: str, suffix: str) -> str:
+    """The file ``voice`` + ``suffix`` of a piper voice (``fr_FR-siwis-medium``) in
+    ``rhasspy/piper-voices``; ``suffix`` ``""`` gives its folder."""
+    try:
+        locale, name, quality = voice.split("-")
+    except ValueError:
+        raise ValueError(f"unexpected voice name: {voice!r}") from None
+    lang = locale.split("_")[0]
+    return f"{_PIPER}/resolve/main/{lang}/{locale}/{name}/{quality}/{voice}{suffix}"
+
+
+def piper_card(voice: str) -> str:
+    """The model card of a piper voice, which gives its dataset and licence."""
+    folder = voice_url(voice, "").removesuffix(f"/{voice}")
+    return folder.replace("/resolve/main/", "/blob/main/") + "/MODEL_CARD"
+
+
+# The piper voices forge names (defaults, README): what their model cards ask credit for.
+PIPER_CREDITS: dict[str, str] = {
+    "fr_FR-siwis-medium": (
+        f"Voice: piper fr_FR-siwis-medium ({piper_card('fr_FR-siwis-medium')}), trained on the "
+        "SIWIS French Speech Synthesis Database (Yamagishi et al., 2017, "
+        f"https://datashare.is.ed.ac.uk/handle/10283/2353), CC BY 4.0 ({_CC_BY_URL}), "
+        "finetuned from a voice trained on reader 92 (Cori Samuel) of the Hi-Fi TTS dataset "
+        "(Bakhturina et al., 2021, https://www.openslr.org/109/), CC BY 4.0."
+    ),
+    "en_US-lessac-medium": (
+        f"Voice: piper en_US-lessac-medium ({piper_card('en_US-lessac-medium')}), trained on "
+        "the Lessac data of the Blizzard Challenge 2013 (Voice Factory International and "
+        "Lessac Technologies), licensed for research purposes only: "
+        "https://www.cstr.ed.ac.uk/projects/blizzard/2013/lessac_blizzard2013/license.html"
+    ),
+}
+
+
+def voice_credit(engine: str, voice: str) -> str:
+    """The credit line ``voice`` asks for: a reference voice's, a piper voice's (from the
+    table, else a pointer to its model card); "" for another engine's own voice."""
+    if voice in VOICES:
+        return VOICES[voice].credit
+    if engine != "piper":
+        return ""
+    if voice in PIPER_CREDITS:
+        return PIPER_CREDITS[voice]
+    try:
+        card = piper_card(voice)
+    except ValueError:
+        return ""
+    return f"Voice: piper {voice}, under its own licence: see its model card, {card}"
 
 
 def voice_file(voice: str) -> Path:

@@ -33,11 +33,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from forge.video.assemble import _loudness
-from forge.video.engines import ENGINES, engine_info, engine_python, run_worker, transcribe
+from forge.video.engines import (
+    ENGINES, TO_ACCEPT, engine_info, engine_python, licence_accepted, path_engines, run_worker,
+    transcribe,
+)
 from forge.video.qc import check_clip, speaking_rate
 from forge.video.tts import SAMPLE_RATE, TRIES, _scene_audio, finish_clip, worker_voice
 from forge.video.util import _ffmpeg
-from forge.video.voices import NAMED_VOICES, VOICES, voice_file
+from forge.video.voices import NAMED_VOICES, VOICES, voice_credit, voice_file
 
 SEED = 1234
 PAUSE = 0.4  # between the paragraph's sentences, as ``pause_sentence`` in a video
@@ -150,6 +153,12 @@ def _candidates(
         info = engine_info(name)
         if not engine_python(name).exists():
             print(f"voice-test: {name} is not installed: run `forge setup-video --engine {name}`",
+                  file=sys.stderr)
+            continue
+        if name not in path_engines() and not licence_accepted(name):
+            # Its worker would refuse to run; the other engines go on.
+            print(f"voice-test: skipping {name}: the {TO_ACCEPT[name].licence} has not been "
+                  f"accepted (`forge setup-video --engine {name} --accept-licence`)",
                   file=sys.stderr)
             continue
         if voices:
@@ -344,7 +353,7 @@ def _report(lang: str, cands: list[_Candidate], stats: list[dict], units: dict[s
         for c in cands for u in units for t in c.takes[u] if t.reason is not None
     ]
     out += ["", "## Takes that failed the check", ""] + (failed or ["None."])
-    credits = sorted({VOICES[c.voice].credit for c in cands if c.voice in VOICES})
+    credits = sorted({voice_credit(c.engine, c.voice) for c in cands} - {""})
     if credits:
         out += ["", "## Voice credits", ""] + [f"- {line}" for line in credits]
     return "\n".join(out) + "\n"
@@ -410,7 +419,7 @@ def voice_test(
             "code_licence": engine_info(c.engine).code_licence,
             "weights_licence": engine_info(c.engine).weights_licence,
             "voice_licence": VOICES[c.voice].licence if c.voice in VOICES else None,
-            "voice_credit": VOICES[c.voice].credit if c.voice in VOICES else None,
+            "voice_credit": voice_credit(c.engine, c.voice) or None,
             **stats[i],
         }
         for i, c in enumerate(cands)

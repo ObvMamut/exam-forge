@@ -15,10 +15,11 @@ are read-only links, so the worker loads from a copy in ``ckpt/`` next to its ve
 first use and again when ``REVISION`` moves (1.8 GB). The model runs on the GPU in fp32
 when there is one (about 3 GB at most), else on the CPU.
 
-Weights: Coqui Public Model License 1.0.0 (https://coqui.ai/cpml), non-commercial use
-only. The worker runs only once the user has accepted it: ``forge setup-video --engine
-xtts --accept-licence`` records that in ``licence-accepted`` next to the venv, or the user
-sets ``COQUI_TOS_AGREED=1`` themselves; otherwise it exits 2.
+Weights: Coqui Public Model License 1.0.0 (``LICENCE_URL``, the licence file at the pinned
+revision; readable at https://tts-hub.github.io/cpml/), non-commercial use only. The worker
+runs only once the user has accepted it: ``forge setup-video --engine xtts
+--accept-licence`` writes a record naming the licence in ``licence-accepted`` next to the
+venv, or the user sets ``COQUI_TOS_AGREED=1`` themselves; otherwise it exits 2.
 """
 
 import argparse
@@ -31,6 +32,8 @@ import time
 
 REPO = "coqui/XTTS-v2"
 REVISION = "6c2b0d75eae4b7047358e3b6bd9325f857d43f77"  # the weights every measurement used
+LICENCE = "Coqui Public Model License 1.0.0"
+LICENCE_URL = f"https://huggingface.co/{REPO}/blob/{REVISION}/LICENSE.txt"
 FILES = ("config.json", "model.pth", "vocab.json", "speakers_xtts.pth", "LICENSE.txt")
 LANGUAGES = {"zh": "zh-cn"}  # XTTS's own codes, where they are not the plain ones
 LIGHTER = "omnivoice (about 2.3 GB of GPU memory), or piper or pocket on the CPU"
@@ -49,16 +52,20 @@ common = load_common()
 
 
 def _accepted() -> bool:
-    """Whether the user has accepted the weights' licence."""
+    """Whether the user has accepted the weights' licence: their own COQUI_TOS_AGREED=1, or
+    the record setup wrote, which names the licence (an empty file does not)."""
+    if os.environ.get("COQUI_TOS_AGREED") == "1":
+        return True
     record = os.path.join(os.path.dirname(sys.prefix), "licence-accepted")
-    return os.environ.get("COQUI_TOS_AGREED") == "1" or os.path.isfile(record)
+    if not os.path.isfile(record):
+        return False
+    with open(record, encoding="utf-8") as f:
+        return LICENCE in f.read()
 
 
 def _checkpoint() -> str:
     """A writable copy of the weights at ``REVISION``, next to this venv."""
-    from huggingface_hub import snapshot_download
-
-    snapshot = snapshot_download(REPO, revision=REVISION, allow_patterns=list(FILES))
+    snapshot = common.snapshot("xtts", REPO, REVISION, allow_patterns=list(FILES))
     ckpt = os.path.join(os.path.dirname(sys.prefix), "ckpt")
     os.makedirs(ckpt, exist_ok=True)
     marker = os.path.join(ckpt, "REVISION")
@@ -87,9 +94,8 @@ def main() -> int:
     os.dup2(2, 1)
 
     if not _accepted():
-        print("xtts: the Coqui Public Model License (https://coqui.ai/cpml) has not been "
-              "accepted: read it, then run `forge setup-video --engine xtts --accept-licence`",
-              file=sys.stderr)
+        print(f"xtts: the {LICENCE} ({LICENCE_URL}) has not been accepted: read it, then run "
+              "`forge setup-video --engine xtts --accept-licence`", file=sys.stderr)
         return 2
     if not os.path.isfile(args.voice):
         print(f"xtts: reference voice not found: {args.voice}", file=sys.stderr)
