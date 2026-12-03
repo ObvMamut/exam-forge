@@ -182,27 +182,36 @@
     for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step) out.push(+v.toPrecision(12));
     return out;
   }
-  const fmt = v => (Number.isFinite(v) ? String(+v.toPrecision(5)) : "-");
+  const fmtNum = v => (Number.isFinite(v) ? String(+v.toPrecision(5)) : "-");
 
+  // Every word and symbol the widget prints; `labels` renames any of them ({name}: a value,
+  // or another label).
   const STRINGS = {
     en: {
       aria: "Gradient descent", step: "Step", play: "Play", pause: "Pause", reset: "Reset", gamma: "γ",
       diverges: "diverges: γ too large", levels: "level curves of f", path: "iterates",
+      f: "f", x: "x", k: "k", curve: "{f}({x})", iterate: "{x}_{i} = {v}",
     },
     fr: {
       aria: "Descente de gradient", step: "Pas suivant", play: "Lecture", pause: "Pause", reset: "Réinitialiser", gamma: "pas γ",
       diverges: "diverge : pas γ trop grand", levels: "lignes de niveau de f", path: "itérés",
+      f: "f", x: "x", k: "k", curve: "{f}({x})", iterate: "{x}_{i} = {v}",
     },
   };
   const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const LABEL_KEYS = Object.keys(STRINGS.en);
+  const fill = (tpl, vars) => String(tpl).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : m));
 
   let uid = 0;
 
   // ---------- widget ----------
   function mount(el, params, ctl) {
     ctl = ctl || {};
-    const T = strings(params.lang);
-    const L = Object.assign({ step: T.step, play: T.play, pause: T.pause, reset: T.reset, gamma: T.gamma, diverges: T.diverges }, params.labels || {});
+    const L = Object.assign({}, strings(params.lang), params.labels || {});
+    const say = (key, vars) => fill(L[key], Object.assign({}, L, vars || {}));
+    const dec = params.decimal === "," ? (t) => t.replace(/\./g, ",") : (t) => t;
+    const fmt = v => dec(fmtNum(v));
+    const sep = params.decimal === "," ? " ; " : ", ";
     const two = Array.isArray(params.x0);
     const vars = two ? ["x", "y"] : ["x"];
     const f = compileExpr(params.f, vars);
@@ -219,8 +228,10 @@
     const gammaMax = params.gammaMax || (Lc > 1e-9 ? 2.5 / Lc : 1);
 
     const wrap = html("div", "font:inherit;color:" + C.fg, el);
-    const W = 640, H = 360, ml = 44, mr = 14, mt = 10, mb = 28, pw = W - ml - mr, ph = H - mt - mb;
-    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": T.aria }, wrap);
+    const tw = (t, px) => (ForgeWidgets.textWidth ? ForgeWidgets.textWidth(t, px, wrap) : String(t).length * px * 0.62);
+    const W = 640, H = 360, mt = 10, mb = 28, ph = H - mt - mb;
+    let ml = 44, mr = 14, pw = W - ml - mr;
+    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": L.aria }, wrap);
     root.setAttribute("style", "width:100%;height:auto;max-height:60vh;display:block");
 
     // domain
@@ -238,28 +249,40 @@
     };
     let [xa, xb] = ext(0), ya, yb;
     if (params.xmin != null) { xa = params.xmin; xb = params.xmax; }
+    let square = null;
     if (two) {
       [ya, yb] = ext(1);
       if (params.ymin != null) { ya = params.ymin; yb = params.ymax; }
       // equal scale on both axes so ellipses look like ellipses
-      const s = Math.max((xb - xa) / pw, (yb - ya) / ph), cx = (xa + xb) / 2, cy = (ya + yb) / 2;
-      xa = cx - s * pw / 2; xb = cx + s * pw / 2; ya = cy - s * ph / 2; yb = cy + s * ph / 2;
+      const raw = [xa, xb, ya, yb];
+      square = () => {
+        const [x0, x1, y0, y1] = raw;
+        const s = Math.max((x1 - x0) / pw, (y1 - y0) / ph), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+        xa = cx - s * pw / 2; xb = cx + s * pw / 2; ya = cy - s * ph / 2; yb = cy + s * ph / 2;
+      };
+      square();
     } else {
       const ys = [];
       for (let i = 0; i <= 300; i++) { const y = f(xa + (xb - xa) * i / 300); if (Number.isFinite(y)) ys.push(y); }
       ya = Math.min(...ys); yb = Math.max(...ys);
       const yp = (yb - ya) * 0.08 || 1; ya -= yp; yb += yp;
     }
+    // margins from the tick labels: the widest y tick on the left, half the outer x ticks
+    let xt = niceTicks(xa, xb, 6), yt = niceTicks(ya, yb, 5);
+    ml = Math.max(30, ...yt.map(t => tw(fmt(t), 11) + 10), tw(fmt(xt[0]), 11) / 2 + 4);
+    mr = Math.max(14, tw(fmt(xt[xt.length - 1]), 11) / 2 + 4);
+    pw = W - ml - mr;
+    if (square) { square(); xt = niceTicks(xa, xb, 6); yt = niceTicks(ya, yb, 5); } // the frame for the new width
     const sx = v => ml + (v - xa) / (xb - xa) * pw;
     const sy = v => mt + (yb - v) / (yb - ya) * ph;
 
     const clipId = `fw-gd-clip-${++uid}`;
     svg("rect", { x: ml, y: mt, width: pw, height: ph }, svg("clipPath", { id: clipId }, svg("defs", {}, root)));
-    for (const t of niceTicks(xa, xb, 6)) {
+    for (const t of xt) {
       svg("line", { x1: sx(t), x2: sx(t), y1: mt, y2: H - mb, stroke: C.grid, "stroke-width": 1 }, root);
       svg("text", { x: sx(t), y: H - mb + 16, "text-anchor": "middle", fill: C.muted, "font-size": 11 }, root, fmt(t));
     }
-    for (const t of niceTicks(ya, yb, 5)) {
+    for (const t of yt) {
       svg("line", { x1: ml, x2: W - mr, y1: sy(t), y2: sy(t), stroke: C.grid, "stroke-width": 1 }, root);
       svg("text", { x: ml - 6, y: sy(t) + 4, "text-anchor": "end", fill: C.muted, "font-size": 11 }, root, fmt(t));
     }
@@ -281,7 +304,7 @@
         d += (pen ? "L" : "M") + sx(x).toFixed(1) + "," + sy(y).toFixed(1); pen = true;
       }
       svg("path", { d, fill: "none", stroke: C.s[0], "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }, clipped);
-      keyItem(C.s[0], "f(x)");
+      keyItem(C.s[0], say("curve"));
     } else {
       // level curves between the minimum and f(x0), light to dark in one hue
       const fmin = f(...xstar), fstart = f(...p0), levels = [0.02, 0.06, 0.14, 0.28, 0.5, 0.75, 1].map(r => fmin + (fstart - fmin) * r);
@@ -291,9 +314,10 @@
         svg("path", { d, fill: "none", stroke: C.s[0], "stroke-width": 1.5, "stroke-opacity": 0.25 + 0.55 * i / (levels.length - 1), "stroke-linecap": "round" }, clipped);
       });
       svg("path", { d: `M${sx(xstar[0]) - 5},${sy(xstar[1])}h10M${sx(xstar[0])},${sy(xstar[1]) - 5}v10`, fill: "none", stroke: C.muted, "stroke-width": 1.5 }, clipped);
-      keyItem(C.s[0], L.levels || T.levels);
+      keyItem(C.s[0], L.levels);
     }
-    keyItem(C.s[1], L.path || T.path);
+    keyItem(C.s[1], L.path);
+    if (ForgeWidgets.keepInside) ForgeWidgets.keepInside(root);
 
     const live = svg("g", { "clip-path": `url(#${clipId})` }, root);
     const readout = html("div", "font-size:.9em;margin:.4em 0 .2em .5em;font-variant-numeric:tabular-nums", wrap);
@@ -318,14 +342,14 @@
         if (!p.every(Number.isFinite)) return;
         const q = point(p), cur = i === k;
         const dot = svg("circle", { cx: q[0], cy: q[1], r: cur ? 5.5 : 3.5, fill: cur ? C.s[1] : C.bg, stroke: C.s[1], "stroke-width": cur ? 2 : 1.5 }, live);
-        svg("title", {}, dot, `x_${i} = ${p.map(fmt).join(", ")}`);
+        svg("title", {}, dot, say("iterate", { i, v: p.map(fmt).join(sep) }));
       });
       const cur = path[k], f0 = f(...p0), fk = f(...cur);
       const div = diverged(cur, p0) || (k > 0 && !(fk <= f0 + 1e-9 * (1 + Math.abs(f0)))); // f went up: the step is too large
-      const bits = [`k = ${k}`, `x = ${cur.map(fmt).join(", ")}`, `f = ${fmt(fk)}`, `${L.gamma} = ${gamma.toFixed(3)}`];
+      const bits = [`${L.k} = ${k}`, `${L.x} = ${cur.map(fmt).join(sep)}`, `${L.f} = ${fmt(fk)}`, `${L.gamma} = ${dec(gamma.toFixed(3))}`];
       if (div) bits.push(L.diverges);
       readout.textContent = bits.join("  |  ");
-      gammaVal.textContent = gamma.toFixed(3);
+      gammaVal.textContent = dec(gamma.toFixed(3));
       playBtn.textContent = playing ? L.pause : L.play;
     }
 
@@ -368,6 +392,13 @@
     const bad = msg => { throw new Error(`${NAME}: ${msg}`); };
     if (!params) bad("params missing");
     if (params.lang !== undefined && params.lang !== "en" && params.lang !== "fr") bad('lang must be "en" or "fr"');
+    if (params.decimal !== undefined && params.decimal !== "." && params.decimal !== ",") bad('decimal must be "." or ","');
+    if (params.labels != null) {
+      if (typeof params.labels !== "object" || Array.isArray(params.labels)) bad("labels must be an object");
+      const unknown = Object.keys(params.labels).filter(k => !LABEL_KEYS.includes(k));
+      if (unknown.length) bad(`unknown labels key(s) ${unknown.join(", ")}; valid keys: ${LABEL_KEYS.join(", ")}`);
+      for (const k in params.labels) if (typeof params.labels[k] !== "string") bad(`labels.${k} must be a string`);
+    }
     const two = Array.isArray(params.x0);
     if (two ? !(params.x0.length === 2 && params.x0.every(Number.isFinite)) : !Number.isFinite(params.x0))
       bad("x0 must be a number (1D) or an [x, y] pair (2D)");
@@ -386,9 +417,10 @@
   }
 
   ForgeWidgets.register(NAME, {
-    defaults: { lang: "en", f: "x^2", x0: 3, gamma: 0.2, steps: 12, gammaMax: null, df: null, xmin: null, xmax: null, ymin: null, ymax: null, labels: null },
+    defaults: { lang: "en", decimal: ".", f: "x^2", x0: 3, gamma: 0.2, steps: 12, gammaMax: null, df: null, xmin: null, xmax: null, ymin: null, ymax: null, labels: null },
     validate,
     mount,
+    labelKeys: LABEL_KEYS,
     math: { compileExpr, numGrad, gradStep, gradRun, diverged, lipschitz, contourSegments, strings },
   });
 })();

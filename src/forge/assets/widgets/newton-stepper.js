@@ -157,27 +157,39 @@
     for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + 1e-9; v += step) out.push(+v.toPrecision(12));
     return out;
   }
-  const fmt = v => (Number.isFinite(v) ? String(+v.toPrecision(5)) : "-");
+  const fmtNum = v => (Number.isFinite(v) ? String(+v.toPrecision(5)) : "-");
 
   let uid = 0;
 
+  // Every word and symbol the widget prints; `labels` renames any of them ({name}: a value,
+  // or another label). xk is the k-th iterate, xMark its name on the plot.
   const STRINGS = {
     en: {
       aria: "Newton's method", step: "Step", play: "Play", pause: "Pause", reset: "Reset",
-      tangent: "tangent", quad: "quadratic model", flat: "flat tangent: stop", zero2: "f'' = 0: stop", done: "done",
+      tangent: "tangent", quad: "quadratic model", flat: "flat tangent: stop", zero2: "{f}'' = 0: stop", done: "done",
+      f: "f", x: "x", curve: "{f}({x})", xk: "{x}_{i}", xMark: "{x}{i}",
+      xIs: "{xk} = {v}", fAt: "{f}({xk}) = {v}", d1At: "{f}'({xk}) = {v}", d2At: "{f}''({xk}) = {v}",
+      rootNext: "{next} = {xk} - {f}/{f}' = {v}", minNext: "{next} = {xk} - {f}'/{f}'' = {v}",
     },
     fr: {
       aria: "Méthode de Newton", step: "Pas suivant", play: "Lecture", pause: "Pause", reset: "Réinitialiser",
-      tangent: "tangente", quad: "modèle quadratique", flat: "tangente horizontale : arrêt", zero2: "f'' = 0 : arrêt", done: "terminé",
+      tangent: "tangente", quad: "modèle quadratique", flat: "tangente horizontale : arrêt", zero2: "{f}'' = 0 : arrêt", done: "terminé",
+      f: "f", x: "x", curve: "{f}({x})", xk: "{x}_{i}", xMark: "{x}{i}",
+      xIs: "{xk} = {v}", fAt: "{f}({xk}) = {v}", d1At: "{f}'({xk}) = {v}", d2At: "{f}''({xk}) = {v}",
+      rootNext: "{next} = {xk} - {f}/{f}' = {v}", minNext: "{next} = {xk} - {f}'/{f}'' = {v}",
     },
   };
   const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const LABEL_KEYS = Object.keys(STRINGS.en);
+  const fill = (tpl, vars) => String(tpl).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : m));
 
   // ---------- widget ----------
   function mount(el, params, ctl) {
     ctl = ctl || {};
-    const T = strings(params.lang);
-    const L = Object.assign({ step: T.step, play: T.play, pause: T.pause, reset: T.reset }, params.labels || {});
+    const L = Object.assign({}, strings(params.lang), params.labels || {});
+    const say = (key, vars) => fill(L[key], Object.assign({}, L, vars || {}));
+    const dec = params.decimal === "," ? (t) => t.replace(/\./g, ",") : (t) => t;
+    const fmt = v => dec(fmtNum(v));
     const isMin = params.mode === "min";
     const f = compileExpr(params.f, ["x"]);
     const df = params.df ? compileExpr(params.df, ["x"]) : null;
@@ -194,14 +206,19 @@
       xa = lo - pad; xb = hi + pad;
     }
     const wrap = html("div", "font:inherit;color:" + C.fg, el);
-    const W = 640, H = 340, ml = 44, mr = 14, mt = 10, mb = 28;
-    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": T.aria }, wrap);
+    const W = 640, H = 340, mt = 10, mb = 28;
+    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": L.aria }, wrap);
+    const tw = (t, px) => (ForgeWidgets.textWidth ? ForgeWidgets.textWidth(t, px, wrap) : String(t).length * px * 0.62);
     root.setAttribute("style", "width:100%;height:auto;max-height:60vh;display:block");
 
     const ys = isMin ? [] : [0];
     for (let i = 0; i <= 300; i++) { const y = f(xa + (xb - xa) * i / 300); if (Number.isFinite(y)) ys.push(y); }
     let ya = Math.min(...ys), yb = Math.max(...ys);
     const yp = (yb - ya) * 0.08 || 1; ya -= yp; yb += yp;
+    const xt = niceTicks(xa, xb, 6), yt = niceTicks(ya, yb, 5);
+    // margins from the tick labels: the widest y tick on the left, half the outer x ticks
+    const ml = Math.max(30, ...yt.map(t => tw(fmt(t), 11) + 10), tw(fmt(xt[0]), 11) / 2 + 4);
+    const mr = Math.max(14, tw(fmt(xt[xt.length - 1]), 11) / 2 + 4);
     const sx = v => ml + (v - xa) / (xb - xa) * (W - ml - mr);
     const sy = v => mt + (yb - v) / (yb - ya) * (H - mt - mb);
 
@@ -209,11 +226,11 @@
     const defs = svg("defs", {}, root);
     svg("rect", { x: ml, y: mt, width: W - ml - mr, height: H - mt - mb }, svg("clipPath", { id: clipId }, defs));
 
-    for (const t of niceTicks(xa, xb, 6)) {
+    for (const t of xt) {
       svg("line", { x1: sx(t), x2: sx(t), y1: mt, y2: H - mb, stroke: C.grid, "stroke-width": 1 }, root);
       svg("text", { x: sx(t), y: H - mb + 16, "text-anchor": "middle", fill: C.muted, "font-size": 11 }, root, fmt(t));
     }
-    for (const t of niceTicks(ya, yb, 5)) {
+    for (const t of yt) {
       svg("line", { x1: ml, x2: W - mr, y1: sy(t), y2: sy(t), stroke: C.grid, "stroke-width": 1 }, root);
       svg("text", { x: ml - 6, y: sy(t) + 4, "text-anchor": "end", fill: C.muted, "font-size": 11 }, root, fmt(t));
     }
@@ -240,8 +257,8 @@
       svg("line", { x1: 1, x2: 17, y1: 4, y2: 4, stroke: color, "stroke-width": 2, "stroke-linecap": "round" }, s);
       html("span", "", it, text);
     };
-    keyItem(C.s[0], "f(x)");
-    keyItem(C.s[1], L.model || (isMin ? T.quad : T.tangent));
+    keyItem(C.s[0], say("curve"));
+    keyItem(C.s[1], isMin ? L.quad : L.tangent);
 
     let k = 0, timer = null, playing = false;
 
@@ -250,6 +267,7 @@
       const x = xs[k], base = isMin ? sy(ya) : sy(0);
       const hasNext = k < last;
       let info;
+      const xk = say("xk", { i: k }), next = say("xk", { i: k + 1 }), at = (key, v) => say(key, { xk, next, v: fmt(v) });
       if (!isMin) {
         const fx = f(x), t = tangentAt(g, dg, x);
         if (hasNext) {
@@ -259,8 +277,8 @@
         }
         svg("line", { x1: sx(x), x2: sx(x), y1: base, y2: sy(fx), stroke: C.muted, "stroke-width": 1, "stroke-dasharray": "3 3" }, liveClipped);
         svg("circle", { cx: sx(x), cy: sy(fx), r: 5, fill: C.s[1], stroke: C.bg, "stroke-width": 2 }, liveClipped);
-        info = [`x_${k} = ${fmt(x)}`, `f(x_${k}) = ${fmt(fx)}`, `f'(x_${k}) = ${fmt(t.slope)}`];
-        info.push(hasNext ? `x_${k + 1} = x_${k} - f/f' = ${fmt(xs[k + 1])}` : (k < n ? T.flat : T.done));
+        info = [at("xIs", x), at("fAt", fx), at("d1At", t.slope)];
+        info.push(hasNext ? at("rootNext", xs[k + 1]) : (k < n ? say("flat") : L.done));
       } else {
         const mdl = quadModel(f, x), fx = mdl.f0;
         if (hasNext) {
@@ -273,15 +291,16 @@
         }
         svg("line", { x1: sx(x), x2: sx(x), y1: base, y2: sy(fx), stroke: C.muted, "stroke-width": 1, "stroke-dasharray": "3 3" }, liveClipped);
         svg("circle", { cx: sx(x), cy: sy(fx), r: 5, fill: C.s[1], stroke: C.bg, "stroke-width": 2 }, liveClipped);
-        info = [`x_${k} = ${fmt(x)}`, `f'(x_${k}) = ${fmt(g(x))}`, `f''(x_${k}) = ${fmt(dg(x))}`];
-        info.push(hasNext ? `x_${k + 1} = x_${k} - f'/f'' = ${fmt(xs[k + 1])}` : (k < n ? T.zero2 : T.done));
+        info = [at("xIs", x), at("d1At", g(x)), at("d2At", dg(x))];
+        info.push(hasNext ? at("minNext", xs[k + 1]) : (k < n ? say("zero2") : L.done));
       }
       // iterates on the horizontal axis; only the current one carries a label
       for (let i = 0; i <= k; i++) {
         const cur = i === k;
         svg("circle", { cx: sx(xs[i]), cy: base, r: cur ? 5 : 3.5, fill: cur ? C.fg : C.muted, stroke: C.bg, "stroke-width": 2 }, live);
       }
-      svg("text", { x: sx(x), y: base - 10, "text-anchor": "middle", fill: C.fg, "font-size": 12 }, live, `x${k}`);
+      svg("text", { x: sx(x), y: base - 10, "text-anchor": "middle", fill: C.fg, "font-size": 12 }, live, say("xMark", { i: k }));
+      if (ForgeWidgets.keepInside) ForgeWidgets.keepInside(root);
       readout.textContent = info.join("  |  ");
       playBtn.textContent = playing ? L.pause : L.play;
     }
@@ -317,6 +336,13 @@
     const bad = msg => { throw new Error(`${NAME}: ${msg}`); };
     if (!params) bad("params missing");
     if (params.lang !== undefined && params.lang !== "en" && params.lang !== "fr") bad('lang must be "en" or "fr"');
+    if (params.decimal !== undefined && params.decimal !== "." && params.decimal !== ",") bad('decimal must be "." or ","');
+    if (params.labels != null) {
+      if (typeof params.labels !== "object" || Array.isArray(params.labels)) bad("labels must be an object");
+      const unknown = Object.keys(params.labels).filter(k => !LABEL_KEYS.includes(k));
+      if (unknown.length) bad(`unknown labels key(s) ${unknown.join(", ")}; valid keys: ${LABEL_KEYS.join(", ")}`);
+      for (const k in params.labels) if (typeof params.labels[k] !== "string") bad(`labels.${k} must be a string`);
+    }
     compileExpr(params.f, ["x"]);
     if (params.df != null) compileExpr(params.df, ["x"]);
     if (params.d2f != null) compileExpr(params.d2f, ["x"]);
@@ -329,9 +355,10 @@
   }
 
   ForgeWidgets.register(NAME, {
-    defaults: { lang: "en", f: "x^2 - 2", x0: 3, mode: "root", df: null, d2f: null, steps: 5, xmin: null, xmax: null, labels: null },
+    defaults: { lang: "en", decimal: ".", f: "x^2 - 2", x0: 3, mode: "root", df: null, d2f: null, steps: 5, xmin: null, xmax: null, labels: null },
     validate,
     mount,
+    labelKeys: LABEL_KEYS,
     math: { compileExpr, deriv, deriv2, newtonStep, newtonRun, derivFns, tangentAt, quadModel, strings },
   });
 })();

@@ -88,29 +88,51 @@
     if (parent) parent.appendChild(e);
     return e;
   };
-  const fmt = (x, d = 2) => String(Math.round(x * 10 ** d) / 10 ** d);
+  const fmtNum = (x, d = 2) => String(Math.round(x * 10 ** d) / 10 ** d);
 
+  // Every word and symbol the widget prints; `labels` renames any of them ({name}: a value,
+  // or another label).
   const STRINGS = {
     en: {
       aria: "Logistic curve with decision threshold", threshold: "threshold", fit: "Fit (maximum likelihood)",
-      constant: "b = 0: π is constant, no boundary", outside: (v) => `boundary x* = ${v} is outside the data range`,
-      cls: "class", wrong: "misclassified", boundary: "decision boundary x*", noBoundary: "no boundary", boundaryAt: "boundary x*",
-      errors: (w, n, pc) => `errors ${w}/${n} (${pc} %)`, loglik: "log-likelihood",
+      a: "a", b: "b", x: "x", pi: "π", P: "P", Y: "Y", e: "e", xStar: "{x}*",
+      xLabel: "{x}", yLabel: "{pi}({x}) = {P}({Y} = 1 | {x})", curve: "{pi}({x})",
+      model: "{pi}({x}) = 1/(1+{e}^−({av} {sign} {bv}{x}))",
+      constant: "{b} = 0: {pi} is constant, no boundary", outside: "boundary {xStar} = {v} is outside the data range",
+      cls: "class", wrong: "misclassified", boundary: "decision boundary {xStar}", noBoundary: "no boundary", boundaryAt: "boundary {xStar}",
+      boundaryMark: "{xStar} = {v}", boundaryHalf: "{xStar} = −{a}/{b} = {v}", thresholdMark: "{threshold} {v}",
+      pointTip: "{x} = {xv}, {cls} {y}, {pi} = {pv}",
+      errors: "errors {w}/{n} ({pc} %)", loglik: "log-likelihood",
     },
     fr: {
       aria: "Courbe logistique et seuil de décision", threshold: "seuil", fit: "Ajuster (maximum de vraisemblance)",
-      constant: "b = 0 : π est constante, pas de frontière", outside: (v) => `frontière x* = ${v} hors de la plage des données`,
-      cls: "classe", wrong: "mal classé", boundary: "frontière de décision x*", noBoundary: "pas de frontière", boundaryAt: "frontière x*",
-      errors: (w, n, pc) => `erreurs ${w}/${n} (${pc} %)`, loglik: "log-vraisemblance",
+      a: "a", b: "b", x: "x", pi: "π", P: "P", Y: "Y", e: "e", xStar: "{x}*",
+      xLabel: "{x}", yLabel: "{pi}({x}) = {P}({Y} = 1 | {x})", curve: "{pi}({x})",
+      model: "{pi}({x}) = 1/(1+{e}^−({av} {sign} {bv}{x}))",
+      constant: "{b} = 0 : {pi} est constante, pas de frontière", outside: "frontière {xStar} = {v} hors de la plage des données",
+      cls: "classe", wrong: "mal classé", boundary: "frontière de décision {xStar}", noBoundary: "pas de frontière", boundaryAt: "frontière {xStar}",
+      boundaryMark: "{xStar} = {v}", boundaryHalf: "{xStar} = −{a}/{b} = {v}", thresholdMark: "{threshold} {v}",
+      pointTip: "{x} = {xv}, {cls} {y}, {pi} = {pv}",
+      errors: "erreurs {w}/{n} ({pc} %)", loglik: "log-vraisemblance",
     },
   };
   const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const LABEL_KEYS = Object.keys(STRINGS.en);
+  const fill = (tpl, vars) => String(tpl).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : m));
 
   ForgeWidgets.register("logistic-threshold", {
-    defaults: { lang: "en", a: -3, b: 0.6, threshold: 0.5, n: 60, seed: 5, trueA: -8, trueB: 1.6, xMin: 0, xMax: 10 },
+    defaults: { lang: "en", decimal: ".", a: -3, b: 0.6, threshold: 0.5, n: 60, seed: 5, trueA: -8, trueB: 1.6, xMin: 0, xMax: 10 },
+    labelKeys: LABEL_KEYS,
     validate(p) {
       if (!p) fail("params missing");
       if (p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") fail('lang must be "en" or "fr"');
+      if (p.decimal !== undefined && p.decimal !== "." && p.decimal !== ",") fail('decimal must be "." or ","');
+      if (p.labels != null) {
+        if (typeof p.labels !== "object" || Array.isArray(p.labels)) fail("labels must be an object");
+        const bad = Object.keys(p.labels).filter((k) => !LABEL_KEYS.includes(k));
+        if (bad.length) fail(`unknown labels key(s) ${bad.join(", ")}; valid keys: ${LABEL_KEYS.join(", ")}`);
+        for (const k in p.labels) if (typeof p.labels[k] !== "string") fail(`labels.${k} must be a string`);
+      }
       for (const k of ["a", "b"]) if (typeof p[k] !== "number" || !isFinite(p[k])) fail(`${k} must be a finite number`);
       const t = p.threshold === undefined ? 0.5 : p.threshold;
       if (typeof t !== "number" || !(t > 0 && t < 1)) fail("threshold must be in (0, 1)");
@@ -121,7 +143,10 @@
     },
     mount(el, params, ctl) {
       const W = 760, Ht = 430, M = { l: 56, r: 24, t: 34, b: 80 };
-      const T = strings(params.lang);
+      const T = Object.assign({}, strings(params.lang), params.labels || {});
+      const say = (key, vars) => fill(T[key], Object.assign({}, T, { xStar: fill(T.xStar, T) }, vars || {}));
+      const dec = params.decimal === "," ? (t) => t.replace(/\./g, ",") : (t) => t;
+      const fmt = (x, d) => dec(fmtNum(x, d));
       const { xMin, xMax } = params;
       const data = makeData(params.n, params.trueA, params.trueB, xMin, xMax, params.seed);
       const jr = mulberry32(params.seed + 101);
@@ -130,6 +155,10 @@
       const MLE = fit(data.x, data.y);
 
       const root = H("div", { style: "width:100%" }, el);
+      const tw = (t, px) => (ForgeWidgets.textWidth ? ForgeWidgets.textWidth(t, px, el) : String(t).length * px * 0.62);
+      // margins from the labels: the y ticks then the rotated axis name; half the outer x ticks
+      M.l = Math.max(40, ...[0, 0.25, 0.5, 0.75, 1].map((p) => tw(fmt(p), 12) + 8 + 26), tw(fmt(xMin, 1), 12) / 2 + 4);
+      M.r = Math.max(24, tw(fmt(xMax, 1), 12) / 2 + 4);
       const svg = S("svg", { viewBox: `0 0 ${W} ${Ht}`, role: "img", "aria-label": T.aria,
         style: "width:100%;max-height:60vh;display:block;font-family:inherit" }, root);
       const g = S("g", {}, svg);
@@ -140,7 +169,7 @@
         const out = H("span", { style: "min-width:3.5em;font-variant-numeric:tabular-nums;text-align:right" }, ctrls);
         return { inp, out };
       }
-      const sa = slider("a", -20, 20, 0.1, a), sb = slider("b", -4, 4, 0.05, b), st = slider(T.threshold, 0.05, 0.95, 0.05, t);
+      const sa = slider(T.a, -20, 20, 0.1, a), sb = slider(T.b, -4, 4, 0.05, b), st = slider(T.threshold, 0.05, 0.95, 0.05, t);
       const bar = H("div", { style: "display:flex;gap:.5rem;margin-top:.25rem" }, root);
       const bFit = H("button", { type: "button" }, bar, T.fit);
       const info = H("div", { style: "margin-top:.25rem;font-size:.9em;color:" + C.fg, "aria-live": "polite" }, root);
@@ -167,12 +196,12 @@
           const v = xMin + ((xMax - xMin) * k) / 5;
           S("text", { x: x(v), y: Ht - M.b + 18, "text-anchor": "middle", fill: C.muted, "font-size": 12 }, g, fmt(v, 1));
         }
-        S("text", { x: (M.l + W - M.r) / 2, y: Ht - 36, "text-anchor": "middle", fill: C.fg, "font-size": 13 }, g, "x");
+        S("text", { x: (M.l + W - M.r) / 2, y: Ht - 36, "text-anchor": "middle", fill: C.fg, "font-size": 13 }, g, say("xLabel"));
         S("text", { x: 14, y: (M.t + Ht - M.b) / 2, "text-anchor": "middle", fill: C.fg, "font-size": 13,
-          transform: `rotate(-90 14 ${(M.t + Ht - M.b) / 2})` }, g, "π(x) = P(Y = 1 | x)");
+          transform: `rotate(-90 14 ${(M.t + Ht - M.b) / 2})` }, g, say("yLabel"));
         // threshold
         S("line", { x1: M.l, x2: W - M.r, y1: y(t), y2: y(t), stroke: C.muted, "stroke-width": 1.2, "stroke-dasharray": "5 4" }, g);
-        S("text", { x: W - M.r - 4, y: y(t) - 6, "text-anchor": "end", fill: C.fg, "font-size": 12 }, g, T.threshold + " " + fmt(t));
+        S("text", { x: W - M.r - 4, y: y(t) - 6, "text-anchor": "end", fill: C.fg, "font-size": 12 }, g, say("thresholdMark", { v: fmt(t) }));
         // curve
         const pts = [];
         for (let i = 0; i <= 300; i++) { const v = xMin + ((xMax - xMin) * i) / 300; pts.push(`${x(v).toFixed(1)},${y(prob(a, b, v)).toFixed(1)}`); }
@@ -181,11 +210,12 @@
         if (xb !== null && xb >= xMin && xb <= xMax) {
           S("line", { x1: x(xb), x2: x(xb), y1: M.t, y2: Ht - M.b, stroke: C.accent, "stroke-width": 2 }, g);
           S("circle", { cx: x(xb), cy: y(t), r: 5, fill: C.accent, stroke: C.bg, "stroke-width": 2 }, g);
-          S("text", { x: Math.min(Math.max(x(xb), M.l + 60), W - M.r - 60), y: M.t - 14, "text-anchor": "middle", fill: C.fg, "font-size": 13, "font-weight": 600 },
-            g, "x* = " + (t === 0.5 ? "−a/b = " : "") + fmt(xb));
+          const mark = say(t === 0.5 ? "boundaryHalf" : "boundaryMark", { v: fmt(xb) }), half = tw(mark, 13) / 2 + 2;
+          S("text", { x: Math.min(Math.max(x(xb), M.l + half), W - M.r - half), y: M.t - 14, "text-anchor": "middle", fill: C.fg, "font-size": 13, "font-weight": 600 },
+            g, mark);
         } else {
           S("text", { x: (M.l + W - M.r) / 2, y: M.t - 14, "text-anchor": "middle", fill: C.fg, "font-size": 13 }, g,
-            xb === null ? T.constant : T.outside(fmt(xb)));
+            xb === null ? say("constant") : say("outside", { v: fmt(xb) }));
         }
         // points: class 0 circles at the bottom (blue), class 1 diamonds at the top (red); misclassified ones are ringed
         let wrong = 0;
@@ -196,25 +226,29 @@
           const col = yi ? C.s2 : C.s1;
           const m = yi ? S("path", { d: `M${cx},${cy - 5.5}L${cx + 5.5},${cy}L${cx},${cy + 5.5}L${cx - 5.5},${cy}Z`, fill: col, stroke: C.bg, "stroke-width": 1.5 }, g)
             : S("circle", { cx, cy, r: 4.5, fill: col, stroke: C.bg, "stroke-width": 1.5 }, g);
-          S("title", {}, m, `x = ${fmt(data.x[i])}, ${T.cls} ${yi}, π = ${fmt(prob(a, b, data.x[i]))}${bad ? ` (${T.wrong})` : ""}`);
+          S("title", {}, m, say("pointTip", { xv: fmt(data.x[i]), y: yi, pv: fmt(prob(a, b, data.x[i])) }) + (bad ? ` (${T.wrong})` : ""));
           if (bad) S("circle", { cx, cy, r: 9, fill: "none", stroke: C.fg, "stroke-width": 1.5 }, g);
         }
-        // legend (below the x axis, clear of the data)
-        const ly = Ht - 12, lx = M.l + 60;
-        S("circle", { cx: lx, cy: ly - 4, r: 4.5, fill: C.s1 }, g);
-        S("text", { x: lx + 10, y: ly, fill: C.fg, "font-size": 12 }, g, `${T.cls} 0`);
-        S("path", { d: `M${lx + 90},${ly - 10}l5.5,5.5l-5.5,5.5l-5.5,-5.5Z`, fill: C.s2 }, g);
-        S("text", { x: lx + 102, y: ly, fill: C.fg, "font-size": 12 }, g, `${T.cls} 1`);
-        S("circle", { cx: lx + 190, cy: ly - 4, r: 8, fill: "none", stroke: C.fg, "stroke-width": 1.5 }, g);
-        S("text", { x: lx + 204, y: ly, fill: C.fg, "font-size": 12 }, g, T.wrong);
-        S("line", { x1: lx + 310, x2: lx + 330, y1: ly - 4, y2: ly - 4, stroke: C.fg, "stroke-width": 2.5 }, g);
-        S("text", { x: lx + 336, y: ly, fill: C.fg, "font-size": 12 }, g, "π(x)");
-        S("line", { x1: lx + 390, x2: lx + 390, y1: ly - 12, y2: ly + 2, stroke: C.accent, "stroke-width": 2 }, g);
-        S("text", { x: lx + 398, y: ly, fill: C.fg, "font-size": 12 }, g, T.boundary);
+        // legend (below the x axis, clear of the data): each entry placed after the previous one's text
+        const ly = Ht - 12, items = [`${T.cls} 0`, `${T.cls} 1`, T.wrong, say("curve"), say("boundary")];
+        const gap = 28, room = W - M.l - 8, pads = [10, 12, 20, 26, 8];
+        const total = items.reduce((s, t, i) => s + pads[i] + tw(t, 12), 0) + gap * (items.length - 1);
+        const size = Math.max(9, Math.min(12, 12 * room / total));
+        const k = size / 12;
+        let lx = M.l + Math.max(0, (room - total * k) / 2);
+        const at = [];
+        items.forEach((t, i) => { at.push(lx); lx += (pads[i] + tw(t, 12) + gap) * k; });
+        S("circle", { cx: at[0], cy: ly - 4, r: 4.5, fill: C.s1 }, g);
+        S("path", { d: `M${at[1]},${ly - 10}l5.5,5.5l-5.5,5.5l-5.5,-5.5Z`, fill: C.s2 }, g);
+        S("circle", { cx: at[2] + 6, cy: ly - 4, r: 8, fill: "none", stroke: C.fg, "stroke-width": 1.5 }, g);
+        S("line", { x1: at[3], x2: at[3] + 20, y1: ly - 4, y2: ly - 4, stroke: C.fg, "stroke-width": 2.5 }, g);
+        S("line", { x1: at[4], x2: at[4], y1: ly - 12, y2: ly + 2, stroke: C.accent, "stroke-width": 2 }, g);
+        items.forEach((t, i) => S("text", { x: at[i] + pads[i] * k, y: ly, fill: C.fg, "font-size": size.toFixed(1) }, g, t));
+        if (ForgeWidgets.keepInside) ForgeWidgets.keepInside(svg);
         sa.out.textContent = fmt(a, 1); sb.out.textContent = fmt(b, 2); st.out.textContent = fmt(t);
-        info.textContent = `π(x) = 1/(1+e^−(${fmt(a)} ${b < 0 ? "−" : "+"} ${fmt(Math.abs(b))}x)) · ` +
-          (xb === null ? T.noBoundary : `${T.boundaryAt} = ${fmt(xb)}`) +
-          ` · ${T.errors(wrong, data.x.length, fmt((100 * wrong) / data.x.length, 1))} · ${T.loglik} ${fmt(logLik(a, b, data.x, data.y), 1)}`;
+        info.textContent = `${say("model", { av: fmt(a), sign: b < 0 ? "−" : "+", bv: fmt(Math.abs(b)) })} · ` +
+          (xb === null ? T.noBoundary : `${say("boundaryAt")} = ${fmt(xb)}`) +
+          ` · ${say("errors", { w: wrong, n: data.x.length, pc: fmt((100 * wrong) / data.x.length, 1) })} · ${T.loglik} ${fmt(logLik(a, b, data.x, data.y), 1)}`;
       }
       const clampA = (v) => Math.max(-20, Math.min(20, v)), clampB = (v) => Math.max(-4, Math.min(4, v));
       function set(na, nb) { a = na; b = nb; sa.inp.value = a; sb.inp.value = b; draw(); }

@@ -7,7 +7,6 @@
   };
   const FAMILIES = ["bernoulli", "poisson", "normal"];
   const DEFAULT_THETA = { bernoulli: 0.35, poisson: 3, normal: 1 };
-  const SYMBOL = { bernoulli: "p", poisson: "λ", normal: "μ" };
   const fail = (msg) => { throw new Error("likelihood-curve: " + msg); };
 
   // ---------- pure maths ----------
@@ -113,29 +112,46 @@
     if (parent) parent.appendChild(e);
     return e;
   };
-  const fmt = (x, d = 3) => String(Math.round(x * 10 ** d) / 10 ** d);
+  const fmtNum = (x, d = 3) => String(Math.round(x * 10 ** d) / 10 ** d);
   let uid = 0;
+  const SYMKEY = { bernoulli: "p", poisson: "lambda", normal: "mu" };
 
+  // Every word and symbol the widget prints; `labels` renames any of them ({name}: a value,
+  // or another label). {sym} is the parameter's symbol (p, lambda or mu), {hat} its estimate.
   const STRINGS = {
     en: {
-      aria: "Log-likelihood curve", model: "Model ", families: { bernoulli: "bernoulli", poisson: "poisson", normal: "normal" },
-      nAria: "Sample size n", play: "Play", pause: "Pause", argmax: "argmax",
-      loglik: (n) => `log-likelihood (n = ${n})`, truth: "true ", sameModel: (r) => `same model with n/4 = ${r}`,
-      drop: "drop", info: (sum, hat, w, sym) => `Σx = ${sum} · ${sym}̂ = ${hat} · width of the 1.92-drop interval = ${w}`,
+      aria: "Log-likelihood curve", model: "Model ", bernoulli: "bernoulli", poisson: "poisson", normal: "normal",
+      nAria: "Sample size n", n: "n", x: "x", play: "Play", pause: "Pause", argmax: "argmax",
+      p: "p", lambda: "λ", mu: "μ", ell: "ℓ", hat: "{sym}̂", xLabel: "{sym}", yLabel: "{ell}({sym}) − {ell}({hat})",
+      loglik: "log-likelihood ({n} = {nv})", truth: "true {sym} = {v}", sameModel: "same model with {n}/4 = {r}",
+      drop: "drop ≤ {c} : {range}", hatIs: "{hat} = {v}", nIs: "{n} = {v}",
+      info: "Σ{x} = {sum} · {hat} = {hv} · width of the {c}-drop interval = {w}",
     },
     fr: {
-      aria: "Courbe de log-vraisemblance", model: "Modèle ", families: { bernoulli: "Bernoulli", poisson: "Poisson", normal: "Normale" },
-      nAria: "Taille de l'échantillon n", play: "Lecture", pause: "Pause", argmax: "estimation",
-      loglik: (n) => `log-vraisemblance (n = ${n})`, truth: "valeur réelle de ", sameModel: (r) => `même modèle avec n/4 = ${r}`,
-      drop: "chute", info: (sum, hat, w, sym) => `Σx = ${sum} · ${sym}̂ = ${hat} · largeur de l'intervalle à chute 1.92 = ${w}`,
+      aria: "Courbe de log-vraisemblance", model: "Modèle ", bernoulli: "Bernoulli", poisson: "Poisson", normal: "Normale",
+      nAria: "Taille de l'échantillon n", n: "n", x: "x", play: "Lecture", pause: "Pause", argmax: "estimation",
+      p: "p", lambda: "λ", mu: "μ", ell: "ℓ", hat: "{sym}̂", xLabel: "{sym}", yLabel: "{ell}({sym}) − {ell}({hat})",
+      loglik: "log-vraisemblance ({n} = {nv})", truth: "valeur réelle de {sym} = {v}", sameModel: "même modèle avec {n}/4 = {r}",
+      drop: "chute ≤ {c} : {range}", hatIs: "{hat} = {v}", nIs: "{n} = {v}",
+      info: "Σ{x} = {sum} · {hat} = {hv} · largeur de l'intervalle à chute {c} = {w}",
     },
   };
   const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const LABEL_KEYS = Object.keys(STRINGS.en);
+  const fill = (tpl, vars) => String(tpl).replace(/\{(\w+)\}/g, (m, k) => (vars[k] !== undefined ? vars[k] : m));
 
   ForgeWidgets.register("likelihood-curve", {
-    defaults: { lang: "en", family: "bernoulli", n: 10, nMax: 200, theta: null, seed: 7, yDrop: 10 },
+    defaults: { lang: "en", decimal: ".", family: "bernoulli", n: 10, nMax: 200, theta: null, seed: 7, yDrop: 10 },
+    labelKeys: LABEL_KEYS,
     validate(p) {
       if (p && p.lang !== undefined && p.lang !== "en" && p.lang !== "fr") fail('lang must be "en" or "fr"');
+      if (p && p.decimal !== undefined && p.decimal !== "." && p.decimal !== ",") fail('decimal must be "." or ","');
+      if (p && p.labels != null) {
+        if (typeof p.labels !== "object" || Array.isArray(p.labels)) fail("labels must be an object");
+        const bad = Object.keys(p.labels).filter((k) => !LABEL_KEYS.includes(k));
+        if (bad.length) fail(`unknown labels key(s) ${bad.join(", ")}; valid keys: ${LABEL_KEYS.join(", ")}`);
+        for (const k in p.labels) if (typeof p.labels[k] !== "string") fail(`labels.${k} must be a string`);
+      }
       if (!p || !FAMILIES.includes(p.family)) fail("family must be one of " + FAMILIES.join(", "));
       const nMax = p.nMax === undefined ? 200 : p.nMax;
       if (!Number.isInteger(nMax) || nMax < 2 || nMax > 2000) fail("nMax must be an integer in [2, 2000]");
@@ -152,21 +168,33 @@
       const id = "fw-lc-" + ++uid;
       let family = params.family, n = params.n, timer = null;
       let theta, data, range;
-      const T = strings(params.lang);
+      const T = Object.assign({}, strings(params.lang), params.labels || {});
+      const dec = params.decimal === "," ? (t) => t.replace(/\./g, ",") : (t) => t;
+      const fmt = (x, d) => dec(fmtNum(x, d));
+      const sep = params.decimal === "," ? " ; " : ", ";
+      const C192 = dec("1.92");
+      // the labels with the current family's symbol and its estimate filled in
+      const say = (key, vars) => {
+        const sym = T[SYMKEY[family]];
+        const base = Object.assign({}, T, { sym });
+        base.hat = fill(T.hat, base);
+        return fill(T[key], Object.assign(base, { c: C192 }, vars || {}));
+      };
       const nMax = params.nMax, yDrop = params.yDrop;
 
       const root = H("div", { style: "width:100%" }, el);
       const svg = S("svg", { viewBox: `0 0 ${W} ${Ht}`, role: "img", style: "width:100%;max-height:60vh;display:block;font-family:inherit",
         "aria-label": T.aria }, root);
+      const tw = (t, px) => (ForgeWidgets.textWidth ? ForgeWidgets.textWidth(t, px, root) : String(t).length * px * 0.62);
       const defs = S("defs", {}, svg);
       S("rect", { x: M.l, y: M.t - 12, width: W - M.l - M.r, height: Ht - M.t - M.b + 12 }, S("clipPath", { id }, defs));
       const plot = S("g", {}, svg);
       const ctrls = H("div", { style: "display:flex;flex-wrap:wrap;gap:.5rem 1.25rem;align-items:center;margin-top:.5rem;font-size:.9em;color:" + C.fg }, root);
       const lblF = H("label", {}, ctrls, T.model);
       const sel = H("select", {}, lblF);
-      for (const f of FAMILIES) H("option", { value: f }, sel, T.families[f] || f);
+      for (const f of FAMILIES) H("option", { value: f }, sel, T[f]);
       sel.value = family;
-      const lblN = H("label", { style: "display:flex;align-items:center;gap:.5rem;flex:1;min-width:220px" }, ctrls, "n");
+      const lblN = H("label", { style: "display:flex;align-items:center;gap:.5rem;flex:1;min-width:220px" }, ctrls, T.n);
       const slider = H("input", { type: "range", min: 1, max: nMax, step: 1, value: n, style: "flex:1", "aria-label": T.nAria }, lblN);
       const nOut = H("span", { style: "min-width:3.5em;font-variant-numeric:tabular-nums" }, lblN);
       const btn = H("button", { type: "button" }, ctrls, T.play);
@@ -184,6 +212,12 @@
 
       function draw() {
         plot.textContent = "";
+        // margins from the labels: the y ticks then the rotated axis name; half the outer x ticks
+        const xt = niceTicks(range[0], range[1], 6);
+        M.l = Math.max(40, ...[0, 1, 2, 3, 4, 5].map((k) => tw(fmt(-yDrop * k / 5, 1), 12) + 8 + 26), tw(fmt(xt[0], 2), 12) / 2 + 4);
+        M.r = Math.max(24, tw(fmt(xt[xt.length - 1], 2), 12) / 2 + 4);
+        plot.parentNode.querySelector("clipPath rect").setAttribute("x", M.l);
+        plot.parentNode.querySelector("clipPath rect").setAttribute("width", W - M.l - M.r);
         const x = (t) => M.l + ((t - range[0]) / (range[1] - range[0])) * (W - M.l - M.r);
         const yMin = -yDrop;
         const y = (v) => M.t + ((0 - v) / (0 - yMin)) * (Ht - M.t - M.b);
@@ -196,12 +230,12 @@
           S("line", { x1: M.l, x2: W - M.r, y1: y(v), y2: y(v), stroke: C.grid, "stroke-width": 1 }, plot);
           S("text", { x: M.l - 8, y: y(v) + 4, "text-anchor": "end", fill: C.muted, "font-size": 12 }, plot, fmt(v, 1));
         }
-        for (const t of niceTicks(range[0], range[1], 6)) {
+        for (const t of xt) {
           S("text", { x: x(t), y: Ht - M.b + 18, "text-anchor": "middle", fill: C.muted, "font-size": 12 }, plot, fmt(t, 2));
         }
-        S("text", { x: (M.l + W - M.r) / 2, y: Ht - 10, "text-anchor": "middle", fill: C.fg, "font-size": 13 }, plot, SYMBOL[family]);
+        S("text", { x: (M.l + W - M.r) / 2, y: Ht - 10, "text-anchor": "middle", fill: C.fg, "font-size": 13 }, plot, say("xLabel"));
         S("text", { x: 14, y: (M.t + Ht - M.b) / 2, "text-anchor": "middle", fill: C.fg, "font-size": 13,
-          transform: `rotate(-90 14 ${(M.t + Ht - M.b) / 2})` }, plot, "ℓ(" + SYMBOL[family] + ") − ℓ(" + SYMBOL[family] + "̂)");
+          transform: `rotate(-90 14 ${(M.t + Ht - M.b) / 2})` }, plot, say("yLabel"));
         const g = S("g", { "clip-path": `url(#${id})` }, plot);
         // curves are normalised so the maximum sits at 0, which makes widths comparable across n
         const curve = (xs) => {
@@ -226,24 +260,28 @@
         // argmax
         S("line", { x1: x(hat), x2: x(hat), y1: y(0), y2: Ht - M.b, stroke: C.s1, "stroke-width": 1, opacity: 0.6 }, g);
         const dot = S("circle", { cx: x(hat), cy: y(0), r: 6, fill: C.s1, stroke: C.bg, "stroke-width": 2 }, plot);
-        S("title", {}, dot, `${T.argmax} ${SYMBOL[family]}̂ = ${fmt(hat)}`);
-        S("text", { x: Math.min(Math.max(x(hat), M.l + 40), W - M.r - 40), y: M.t - 14, "text-anchor": "middle", fill: C.fg, "font-size": 13, "font-weight": 600 },
-          plot, `${SYMBOL[family]}̂ = ${fmt(hat)}`);
-        // legend (direct labels beside the lines)
-        const ly = M.t + 58, lx = W - M.r - 250;
+        S("title", {}, dot, `${T.argmax} ${say("hatIs", { v: fmt(hat) })}`);
+        const hatText = say("hatIs", { v: fmt(hat) }), half = tw(hatText, 13) / 2 + 2;
+        S("text", { x: Math.min(Math.max(x(hat), M.l + half), W - M.r - half), y: M.t - 14, "text-anchor": "middle", fill: C.fg, "font-size": 13, "font-weight": 600 },
+          plot, hatText);
+        // legend (direct labels beside the lines), right-aligned on its widest entry
+        const legendTexts = [say("loglik", { nv: n }), say("truth", { v: fmt(theta, 2) }), say("drop", { range: `[${fmt(si[0], 2)}${sep}${fmt(si[1], 2)}]` })];
+        if (nRef >= 1) legendTexts.push(say("sameModel", { r: nRef }));
+        const ly = M.t + 58, lx = W - M.r - 26 - Math.max(...legendTexts.map((t) => tw(t, 12)));
         S("line", { x1: lx, x2: lx + 20, y1: ly - 28, y2: ly - 28, stroke: C.s1, "stroke-width": 2.5 }, plot);
-        S("text", { x: lx + 26, y: ly - 24, fill: C.fg, "font-size": 12 }, plot, T.loglik(n));
+        S("text", { x: lx + 26, y: ly - 24, fill: C.fg, "font-size": 12 }, plot, legendTexts[0]);
         S("line", { x1: lx, x2: lx + 20, y1: ly - 12, y2: ly - 12, stroke: C.s2, "stroke-width": 1.5, "stroke-dasharray": "5 4" }, plot);
-        S("text", { x: lx + 26, y: ly - 8, fill: C.fg, "font-size": 12 }, plot, T.truth + SYMBOL[family] + " = " + fmt(theta, 2));
+        S("text", { x: lx + 26, y: ly - 8, fill: C.fg, "font-size": 12 }, plot, legendTexts[1]);
         if (nRef >= 1) {
           S("line", { x1: lx, x2: lx + 20, y1: ly - 44, y2: ly - 44, stroke: C.muted, "stroke-width": 2, opacity: 0.6 }, plot);
-          S("text", { x: lx + 26, y: ly - 40, fill: C.fg, "font-size": 12 }, plot, T.sameModel(nRef));
+          S("text", { x: lx + 26, y: ly - 40, fill: C.fg, "font-size": 12 }, plot, legendTexts[3]);
         }
         S("line", { x1: lx, x2: lx + 20, y1: ly + 4, y2: ly + 4, stroke: C.accent, "stroke-width": 5, "stroke-linecap": "round" }, plot);
-        S("text", { x: lx + 26, y: ly + 8, fill: C.fg, "font-size": 12 }, plot, `${T.drop} ≤ 1.92 : [${fmt(si[0], 2)}, ${fmt(si[1], 2)}]`);
-        nOut.textContent = "n = " + n;
+        S("text", { x: lx + 26, y: ly + 8, fill: C.fg, "font-size": 12 }, plot, legendTexts[2]);
+        if (ForgeWidgets.keepInside) ForgeWidgets.keepInside(svg);
+        nOut.textContent = say("nIs", { v: n });
         const sum = sub.reduce((s, v) => s + v, 0);
-        info.textContent = T.info(fmt(sum, 2), fmt(hat), fmt(si[1] - si[0], 3), SYMBOL[family]);
+        info.textContent = say("info", { sum: fmt(sum, 2), hv: fmt(hat), w: fmt(si[1] - si[0], 3) });
       }
       const setN = (v) => { n = v; slider.value = v; draw(); };
 

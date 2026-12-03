@@ -1,5 +1,5 @@
 // Step through a built lecture in headless Chromium and measure every state.
-// usage: node check_page.mjs <index.html> [--shots <dir>] [--size 1280x900] [--no-play]
+// usage: node check_page.mjs <index.html> [--shots <dir>] [--size 1280x900] [--no-play] [--text]
 // (Node >= 22; the browser is $CHROME, else `chromium`.)
 //
 // Presses → until the last step, and Space once on each viz step. With --shots, saves a
@@ -7,9 +7,10 @@
 // Prints one JSON object: {"problems": [...], "warnings": [...]}. Problems are failures
 // (too-wide blocks, KaTeX or widget errors, console errors, → that does not advance);
 // warnings are measured layout defects, per step: content below the fold of the stage,
-// and widget text whose box crosses its own drawing's edge.
+// and widget text whose box crosses its own drawing's edge. With --text, "texts" maps each
+// viz state to every word its widget prints (shown or not yet shown; not tooltips).
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -19,12 +20,14 @@ const opt = (name) => { const i = args.indexOf(name); return i > 0 ? args[i + 1]
 const shots = opt("--shots");
 const [width, height] = (opt("--size") || "1280x900").split("x").map(Number);
 const play = !args.includes("--no-play");
+const withText = args.includes("--text");
 if (shots) mkdirSync(shots, { recursive: true });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const profile = mkdtempSync(path.join(os.tmpdir(), "forge-check-page-"));
-const port = 9300 + Math.floor(Math.random() * 500);
-const chrome = spawn(process.env.CHROME || "chromium", ["--headless=new", `--remote-debugging-port=${port}`,
+// port 0: the browser picks a free port and writes it to DevToolsActivePort in its profile,
+// so several checks can run at once
+const chrome = spawn(process.env.CHROME || "chromium", ["--headless=new", "--remote-debugging-port=0",
   `--user-data-dir=${profile}`, "--hide-scrollbars", "--no-first-run", "about:blank"], { stdio: "ignore" });
 let launchError = null;
 chrome.on("error", (err) => { launchError = err; });
@@ -36,7 +39,10 @@ function finish(code, out) {
 
 let tabs;
 for (let i = 0; i < 75 && !tabs && !launchError; i++) {
-  try { tabs = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json(); } catch { await sleep(200); }
+  try {
+    const port = readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n")[0].trim();
+    tabs = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  } catch { await sleep(200); }
 }
 if (!tabs) {
   process.stderr.write(`cannot start ${process.env.CHROME || "chromium"}${launchError ? ": " + launchError.message : ""}\n`);
@@ -60,7 +66,7 @@ async function run(url) {
   const send = (method, params = {}) => new Promise((r) => { wait.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
   const key = async (k, code, vk) => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: k, code, windowsVirtualKeyCode: vk }); };
   const shot = async (name) => { if (shots) writeFileSync(path.join(shots, name + ".png"), Buffer.from((await send("Page.captureScreenshot")).data, "base64")); };
-  const state = async () => (await send("Runtime.evaluate", { returnByValue: true, expression: `(${measure})()` })).result.value;
+  const state = async () => (await send("Runtime.evaluate", { returnByValue: true, expression: `(${measure})(${withText})` })).result.value;
 
   await send("Page.enable"); await send("Runtime.enable"); await send("Log.enable");
   await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
@@ -68,7 +74,9 @@ async function run(url) {
   await sleep(1500);
 
   const below = new Map(), clipped = new Map(); // step -> worst finding
-  const note = (st) => {
+  const texts = {};
+  const note = (st, tag = "") => {
+    if (st.text != null) texts[st.hash + tag] = st.text;
     for (const b of st.bad) problems.push(`${st.hash} ${b}`);
     const n = st.hash.slice(1).split(".")[0];
     if (st.below && (!below.has(n) || below.get(n).px < st.below.px)) below.set(n, st.below);
@@ -91,7 +99,7 @@ async function run(url) {
       await key(" ", "Space", 32); await sleep(2500);
       const after = await state();
       if (after.hash === st.hash) {
-        note(after);
+        note(after, " space");
         await shot(name(st.hash) + "-space");
         await key(" ", "Space", 32); await sleep(300);
       } else { st = after; continue; } // Space moved on: this widget has nothing to play
@@ -113,12 +121,12 @@ async function run(url) {
     }
   }
   ws.close();
-  finish(0, { problems: [...new Set(problems)].concat(events), warnings });
+  finish(0, withText ? { problems: [...new Set(problems)].concat(events), warnings, texts } : { problems: [...new Set(problems)].concat(events), warnings });
 }
 
 // Runs in the page: the state of the stage, with the layout measured without the
 // entrance transforms (a hidden derivation line sits 8 px low until it is shown).
-function measure() {
+function measure(withText) {
   const freeze = document.createElement("style");
   freeze.textContent = "#stage .step, #stage .line { transform: none !important; transition: none !important; }";
   document.head.appendChild(freeze);
@@ -128,8 +136,15 @@ function measure() {
     bad: [...stage.querySelectorAll(".plate, .katex-display, pre, table")]
       .filter((e) => e.scrollWidth > e.clientWidth + 2).map((e) => "too wide: " + (e.className || e.tagName))
       .concat([...stage.querySelectorAll(".katex-error, .viz-error")].map((e) => "error: " + e.textContent.slice(0, 80))),
-    below: null, clipped: [],
+    below: null, clipped: [], text: null,
   };
+  const box = stage.querySelector(".vizbox");
+  if (withText && box) {
+    const copy = box.cloneNode(true);
+    copy.querySelectorAll("title, style, script").forEach((e) => e.remove());
+    copy.querySelectorAll("*").forEach((e) => { if (e.childNodes.length && e.nextSibling) e.after(" "); });
+    out.text = copy.textContent.replace(/\s+/g, " ").trim();
+  }
   // content below the fold: how far the lowest element reaches past the stage's visible height
   const sr = stage.getBoundingClientRect();
   const fold = stage.clientHeight;

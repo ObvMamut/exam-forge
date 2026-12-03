@@ -38,6 +38,7 @@ class Outcome:
     name: str
     problems: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    texts: dict[str, str] = field(default_factory=dict)  # page check with text=True
 
     def lines(self) -> list[str]:
         head = [f"{self.name}: {p}" for p in self.problems] or [f"{self.name} OK"]
@@ -357,7 +358,11 @@ def find_browser() -> str | None:
 
 
 def check_page(
-    lecture_dir: Path, shots: Path | None = None, size: str = "1280x900", play: bool = True
+    lecture_dir: Path,
+    shots: Path | None = None,
+    size: str = "1280x900",
+    play: bool = True,
+    text: bool = False,
 ) -> Outcome:
     out = Outcome("page")
     browser = find_browser()
@@ -369,6 +374,8 @@ def check_page(
         cmd += ["--shots", str(shots)]
     if not play:
         cmd.append("--no-play")
+    if text:
+        cmd.append("--text")
     proc = subprocess.run(
         cmd, capture_output=True, text=True, encoding="utf-8", env={**os.environ, "CHROME": browser}
     )
@@ -379,6 +386,7 @@ def check_page(
     result = json.loads(lines[-1])
     out.problems += result["problems"]
     out.warnings += result["warnings"]
+    out.texts = result.get("texts", {})
     return out
 
 

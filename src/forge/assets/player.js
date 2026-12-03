@@ -9,6 +9,39 @@
     register: function (name, def) {
       this.registry[name] = def;
     },
+    /* Width in px of `text` set at `px` px in the font of `el` (`weight` optional):
+     * widgets size their margins from their labels with it. */
+    textWidth: function (text, px, el, weight) {
+      var ctx = this._ctx || (this._ctx = document.createElement("canvas").getContext("2d"));
+      var family = el && window.getComputedStyle ? window.getComputedStyle(el).fontFamily : "sans-serif";
+      ctx.font = (weight || "normal") + " " + px + "px " + (family || "sans-serif");
+      return ctx.measureText(String(text)).width;
+    },
+    /* Move every text of `svg` whose box crosses the viewBox back inside it (by a
+     * translate, recomputed on each call). The margins come first; this catches a
+     * label that moves with the data. Returns how many texts moved. */
+    keepInside: function (svg, pad) {
+      var m = svg && svg.getScreenCTM && svg.getScreenCTM();
+      var vb = svg && svg.viewBox && svg.viewBox.baseVal;
+      if (!m || !vb || !(vb.width > 0) || !(m.a > 0) || !(m.d > 0)) return 0;
+      pad = (pad == null ? 1 : pad);
+      var left = m.a * (vb.x + pad) + m.e, right = m.a * (vb.x + vb.width - pad) + m.e;
+      var top = m.d * (vb.y + pad) + m.f, bottom = m.d * (vb.y + vb.height - pad) + m.f;
+      var moved = 0;
+      [].forEach.call(svg.querySelectorAll("text"), function (t) {
+        if (!t.hasAttribute("data-fw-transform")) t.setAttribute("data-fw-transform", t.getAttribute("transform") || "");
+        var own = t.getAttribute("data-fw-transform");
+        if (own) t.setAttribute("transform", own); else t.removeAttribute("transform");
+        var r = t.getBoundingClientRect();
+        if (!(r.width > 0)) return;
+        var dx = r.left < left ? left - r.left : r.right > right ? right - r.right : 0;
+        var dy = r.top < top ? top - r.top : r.bottom > bottom ? bottom - r.bottom : 0;
+        if (!dx && !dy) return;
+        t.setAttribute("transform", "translate(" + dx / m.a + " " + dy / m.d + ")" + (own ? " " + own : ""));
+        moved++;
+      });
+      return moved;
+    },
   });
 
   var LABELS = {

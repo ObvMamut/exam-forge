@@ -132,53 +132,67 @@
     }
   }
 
+  // Every word and symbol the widget prints; `labels` renames any of them ({name}: a value,
+  // or another label).
   const STRINGS = {
     en: {
       aria: "k-means", step: "Step", play: "Play", pause: "Pause", reset: "Reset", iter: "Iteration", cluster: "Cluster",
-      converged: "converged", phase: { init: "initial centres", assigned: "assign", updated: "update" },
+      converged: "converged", phaseInit: "initial centres", phaseAssigned: "assign", phaseUpdated: "update",
+      dIntra: "D_intra", dTotal: "D_total",
     },
     fr: {
       aria: "Algorithme des k-moyennes", step: "Pas suivant", play: "Lecture", pause: "Pause", reset: "Réinitialiser",
       iter: "Itération", cluster: "Groupe",
-      converged: "convergence atteinte", phase: { init: "centres initiaux", assigned: "affectation", updated: "mise à jour" },
+      converged: "convergence atteinte", phaseInit: "centres initiaux", phaseAssigned: "affectation", phaseUpdated: "mise à jour",
+      dIntra: "D_intra", dTotal: "D_total",
     },
   };
   const strings = (lang) => (Object.prototype.hasOwnProperty.call(STRINGS, lang) ? STRINGS[lang] : STRINGS.en);
+  const LABEL_KEYS = Object.keys(STRINGS.en);
+  const PHASE = { init: "phaseInit", assigned: "phaseAssigned", updated: "phaseUpdated" };
 
   function mount(el, params, ctl) {
     ctl = ctl || {};
-    const T = strings(params.lang);
-    const L = Object.assign({ step: T.step, play: T.play, pause: T.pause, reset: T.reset, iter: T.iter, cluster: T.cluster }, params.labels || {});
+    const L = Object.assign({}, strings(params.lang), params.labels || {});
+    const dec = params.decimal === "," ? (t) => t.replace(/\./g, ",") : (t) => t;
+    const fix = (v, d) => dec(v.toFixed(d));
+    const num = (v) => dec(String(v));
+    const sep = params.decimal === "," ? " ; " : ", ";
     const k = params.k;
     const points = params.points || makeData(params.seed, params.n, k);
     const initial = () => initCenters(points, k, mulberry32(params.seed + 1));
 
     const wrap = html("div", "font:inherit;color:" + C.fg, el);
-    const W = 640, H = 380, ml = 36, mr = 12, mt = 10, mb = 26;
-    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": T.aria }, wrap);
+    const W = 640, H = 380, mt = 10, mb = 26;
+    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": L.aria }, wrap);
+    const tw = (t, px) => (ForgeWidgets.textWidth ? ForgeWidgets.textWidth(t, px, wrap) : String(t).length * px * 0.62);
     root.setAttribute("style", "width:100%;height:auto;max-height:60vh;display:block");
 
     const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
     const pad = 0.05;
     const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
     const dx = (x1 - x0 || 1) * pad, dy = (y1 - y0 || 1) * pad;
+    const xt = niceTicks(x0 - dx, x1 + dx, 6), yt = niceTicks(y0 - dy, y1 + dy, 5);
+    // margins from the tick labels: the widest y tick on the left, half the outer x ticks
+    const ml = Math.max(26, ...yt.map(t => tw(num(t), 11) + 10), tw(num(xt[0]), 11) / 2 + 4);
+    const mr = Math.max(12, tw(num(xt[xt.length - 1]), 11) / 2 + 4);
     const sx = v => ml + (v - (x0 - dx)) / (x1 - x0 + 2 * dx) * (W - ml - mr);
     const sy = v => H - mb - (v - (y0 - dy)) / (y1 - y0 + 2 * dy) * (H - mt - mb);
 
     const grid = svg("g", {}, root);
-    for (const t of niceTicks(x0 - dx, x1 + dx, 6)) {
+    for (const t of xt) {
       svg("line", { x1: sx(t), x2: sx(t), y1: mt, y2: H - mb, stroke: C.grid, "stroke-width": 1 }, grid);
-      svg("text", { x: sx(t), y: H - mb + 16, "text-anchor": "middle", fill: C.muted, "font-size": 11 }, grid, String(t));
+      svg("text", { x: sx(t), y: H - mb + 16, "text-anchor": "middle", fill: C.muted, "font-size": 11 }, grid, num(t));
     }
-    for (const t of niceTicks(y0 - dy, y1 + dy, 5)) {
+    for (const t of yt) {
       svg("line", { x1: ml, x2: W - mr, y1: sy(t), y2: sy(t), stroke: C.grid, "stroke-width": 1 }, grid);
-      svg("text", { x: ml - 6, y: sy(t) + 4, "text-anchor": "end", fill: C.muted, "font-size": 11 }, grid, String(t));
+      svg("text", { x: ml - 6, y: sy(t) + 4, "text-anchor": "end", fill: C.muted, "font-size": 11 }, grid, num(t));
     }
 
     const trails = svg("g", {}, root);
     const pointNodes = points.map((p, i) => {
       const g = svg("g", { transform: `translate(${sx(p[0])},${sy(p[1])})` }, root);
-      svg("title", {}, g, `(${p[0].toFixed(2)}, ${p[1].toFixed(2)})`);
+      svg("title", {}, g, `(${fix(p[0], 2)}${sep}${fix(p[1], 2)})`);
       const m0 = marker(0, 4.5);
       const shape = svg(m0.tag, Object.assign({ fill: C.muted, stroke: C.bg, "stroke-width": 1.5, "fill-opacity": 0.55 }, m0.attrs), g);
       return { g, shape, kind: -1 };
@@ -260,9 +274,9 @@
         }, trails);
       });
       const st = labels ? stats(points, labels, centers) : null;
-      const bits = [`${L.iter} ${iter}`, converged ? T.converged : T.phase[phase],
-        `D_intra = ${st ? st.dIntra.toFixed(1) : "-"}`, `D_total = ${dTot.toFixed(1)}`];
-      if (st) bits.push(`D_intra / D_total = ${(100 * st.ratio).toFixed(1)}%`);
+      const bits = [`${L.iter} ${iter}`, converged ? L.converged : L[PHASE[phase]],
+        `${L.dIntra} = ${st ? fix(st.dIntra, 1) : "-"}`, `${L.dTotal} = ${fix(dTot, 1)}`];
+      if (st) bits.push(`${L.dIntra} / ${L.dTotal} = ${fix(100 * st.ratio, 1)} %`);
       readout.textContent = bits.join("  |  ");
       playBtn.textContent = playing ? L.pause : L.play;
     }
@@ -299,6 +313,13 @@
   function validate(params) {
     const bad = msg => { throw new Error(`${NAME}: ${msg}`); };
     if (params && params.lang !== undefined && params.lang !== "en" && params.lang !== "fr") bad('lang must be "en" or "fr"');
+    if (params && params.decimal !== undefined && params.decimal !== "." && params.decimal !== ",") bad('decimal must be "." or ","');
+    if (params && params.labels != null) {
+      if (typeof params.labels !== "object" || Array.isArray(params.labels)) bad("labels must be an object");
+      const unknown = Object.keys(params.labels).filter(k => !LABEL_KEYS.includes(k));
+      if (unknown.length) bad(`unknown labels key(s) ${unknown.join(", ")}; valid keys: ${LABEL_KEYS.join(", ")}`);
+      for (const k in params.labels) if (typeof params.labels[k] !== "string") bad(`labels.${k} must be a string`);
+    }
     if (!params || !Number.isInteger(params.k) || params.k < 2 || params.k > 5) bad("k must be an integer between 2 and 5");
     if (params.points != null) {
       if (!Array.isArray(params.points) || params.points.length < params.k ||
@@ -310,9 +331,10 @@
   }
 
   ForgeWidgets.register(NAME, {
-    defaults: { lang: "en", k: 3, n: 45, seed: 7, steps: 6, points: null, labels: null },
+    defaults: { lang: "en", decimal: ".", k: 3, n: 45, seed: 7, steps: 6, points: null, labels: null },
     validate,
     mount,
+    labelKeys: LABEL_KEYS,
     math: { mulberry32, makeData, initCenters, assign, update, kmeansStep, dintra, dtotal, stats, strings },
   });
 })();

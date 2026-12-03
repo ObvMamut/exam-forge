@@ -53,6 +53,28 @@ for (const name of names) {
       assert.equal(w.math.strings(undefined), en);
       assert.equal(w.math.strings("constructor"), en);
     });
+    await t.test('decimal: defaults to ".", validate accepts "." and "," and rejects anything else', () => {
+      assert.equal(w.defaults.decimal, ".");
+      assert.ok(!meta.required.includes("decimal"), "decimal must not be required");
+      assert.doesNotThrow(() => w.validate({ ...w.defaults, decimal: "," }));
+      for (const bad of [";", "", "comma", 0]) {
+        assert.throws(() => w.validate({ ...w.defaults, decimal: bad }), /decimal/, `decimal ${JSON.stringify(bad)}`);
+      }
+    });
+    await t.test("labels: every key is a string of the en table; an unknown key names the valid ones", () => {
+      const keys = [...w.labelKeys];
+      assert.ok(keys.length > 0, "labelKeys must list the label keys");
+      const en = w.math.strings("en"), fr = w.math.strings("fr");
+      for (const k of keys) {
+        assert.equal(typeof en[k], "string", `labels.${k} has no en default`);
+        assert.equal(typeof fr[k], "string", `labels.${k} has no fr default`);
+      }
+      const all = Object.fromEntries(keys.map((k) => [k, `<${k}>`]));
+      assert.doesNotThrow(() => w.validate({ ...w.defaults, labels: all }));
+      assert.throws(() => w.validate({ ...w.defaults, labels: { noSuchKey: "x" } }),
+        (err) => /noSuchKey/.test(err.message) && err.message.includes("valid keys: " + keys.join(", ")));
+      assert.throws(() => w.validate({ ...w.defaults, labels: { [keys[0]]: 3 } }), /must be a string/);
+    });
     await t.test("mount is a function", () => {
       assert.equal(typeof w.mount, "function");
     });
