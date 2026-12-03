@@ -41,8 +41,12 @@ TRIES = 3  # the spec's seed, then seed + 1 and seed + 2
 
 # Trim leading silence below -45 dB but keep 30 ms of it, so a quiet first
 # consonant is not cut; the chain reverses the clip to trim its tail the same way.
-_TRIM = "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.03"
+_TRIM_DB = -45
+_TRIM = f"silenceremove=start_periods=1:start_threshold={_TRIM_DB}dB:start_silence=0.03"
 _FADE = "afade=t=in:d=0.01"
+# The trim measures loudness as RMS, so a take that peaks below about -42 dBFS (a
+# sine 3 dB above its RMS) is trimmed away whole, and is then silent (``_silent``).
+_SILENT = f"no sound, or too quiet to use (peak below about {_TRIM_DB + 3} dBFS)"
 
 
 @dataclass(frozen=True)
@@ -58,13 +62,22 @@ def spoken_text(sentence: str, pronunciation: dict[str, str]) -> str:
     """``sentence`` with each pronunciation key replaced by its value.
 
     Keys match whole words, case-sensitively, longest first; a replacement is never
-    replaced again.
+    replaced again. A key that ends the sentence with its own stop ("i.i.d." in "… sont
+    i.i.d.") leaves that stop after its value, so the sentence still ends as one.
     """
     if not pronunciation:
         return sentence
     keys = sorted(pronunciation, key=lambda k: (-len(k), k))
     pattern = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, keys)) + r")(?!\w)")
-    return pattern.sub(lambda m: pronunciation[m.group(0)], sentence)
+
+    def spoken(m: re.Match) -> str:
+        key, value = m.group(0), pronunciation[m.group(0)]
+        stop = key[-1]
+        if stop in ".!?…" and not sentence[m.end():].strip() and not value.rstrip().endswith(stop):
+            return value + stop
+        return value
+
+    return pattern.sub(spoken, sentence)
 
 
 def clip_key(spec: VideoSpec, spoken: str) -> str:
@@ -90,7 +103,8 @@ def _frames(wav: Path) -> int:
 
 
 def _silent(wav: Path) -> bool:
-    """Whether a finished take holds no sound: no frames, or only zero samples."""
+    """Whether a finished take holds no sound: no frames (a take too quiet to use is
+    trimmed away whole), or only zero samples."""
     with wave.open(str(wav), "rb") as w:
         return not any(w.readframes(w.getnframes()))
 
@@ -224,13 +238,13 @@ class _Clips:
 
     def checked(
         self, new: list[_Sentence], unchecked: list[_Sentence], checked: list[_Sentence]
-    ) -> dict[str, tuple[str, str]]:
+    ) -> dict[str, tuple[str, str, bool]]:
         """Check ``new`` clips (made here) and ``unchecked`` cached ones, retrying
         failures with the next seeds.
 
         Accepted clips go to the cache and into ``records``, saved after each round;
-        returns, per clip key that failed all tries, the last heard text and the reason
-        (also recorded, with ``failed``).
+        returns, per clip key that failed all tries, the last heard text, the reason
+        (also recorded, with ``failed``) and whether the last take was silent.
         """
         lang = narration_language(self.spec)
         if new:
@@ -249,7 +263,7 @@ class _Clips:
         positive = [r for r in rates if r > 0]
         median_rate = statistics.median(positive) if positive else 0.0
         spelt = spelt_letters(self.spec.pronunciation, lang)
-        failed: dict[str, tuple[str, str, float]] = {}
+        failed: dict[str, tuple[str, str, float, bool]] = {}
         for attempt in range(TRIES):
             seed = self.spec.seed + attempt
             if attempt:
@@ -265,7 +279,7 @@ class _Clips:
                 )
                 silent = _silent(self.take(s.key))  # whatever the transcriber made of it
                 if silent:
-                    error, reason = 1.0, "the take is silent"
+                    error, reason = 1.0, _SILENT
                 else:
                     error, reason = check_clip([s.text, s.spoken], text, spelt=spelt, **checks)
                 listed = reason is not None and not silent and self.listed(s, text, lang)
@@ -277,10 +291,10 @@ class _Clips:
                     if listed:
                         self.records[s.key]["accepted"] = "listed in qc_accept"
                 else:
-                    failed[s.key] = (text, reason, error)
+                    failed[s.key] = (text, reason, error, silent)
             todo = [s for s in todo if s.key in failed]
             if todo and attempt == TRIES - 1:
-                for key, (text, reason, error) in failed.items():
+                for key, (text, reason, error, _) in failed.items():
                     self.path(key).unlink(missing_ok=True)
                     self.records[key] = {
                         "seed": seed, "wer": round(error, 3), "heard": text, "failed": reason,
@@ -288,7 +302,7 @@ class _Clips:
             self.save_records()
             if not todo:
                 break
-        return {key: (text, reason) for key, (text, reason, _) in failed.items()}
+        return {key: (text, reason, silent) for key, (text, reason, _, silent) in failed.items()}
 
 
 def _scene_audio(out: Path, clips: list[Path], gap: int, tail: int) -> None:
@@ -340,8 +354,8 @@ def tts(project: Path, qc: bool = True) -> int:
         clips.save_records()
         if silent:
             print(
-                f"tts: {len(silent)} clip(s) came out silent {TRIES} times (the engine wrote no "
-                "sound) and are not cached; reword the sentence or try another seed:",
+                f"tts: {len(silent)} clip(s) came out {TRIES} times with {_SILENT}, and are "
+                "not cached; reword the sentence or try another seed:",
                 file=sys.stderr,
             )
             for s in sentences:
@@ -358,10 +372,10 @@ def tts(project: Path, qc: bool = True) -> int:
                 "are not cached (sentence indices start at 0, as Lesson cues count):",
                 file=sys.stderr,
             )
-            entries = {}
+            entries = {}  # qc_accept cannot clear a silent take: no hint for one
             for s in sentences:
                 if s.key in failed:
-                    heard, reason = failed[s.key]
+                    heard, reason, no_sound = failed[s.key]
                     print(
                         f"  scene {s.scene}, sentence {s.index}: {reason}\n"
                         f"    expected: \"{s.text}\"\n"
@@ -369,14 +383,16 @@ def tts(project: Path, qc: bool = True) -> int:
                         f"    last take, for a person to listen to: {clips.take(s.key)}",
                         file=sys.stderr,
                     )
-                    entries[s.text] = heard
-            print(
-                "tts: qc_accept is for a take that says its sentence right but that the "
-                "transcriber wrote another way (digits, symbols), never for a different word "
-                "or number. For a take a person has found right, add to video.yaml:\n"
-                "qc_accept:",
-                file=sys.stderr,
-            )
+                    if not no_sound:
+                        entries[s.text] = heard
+            if entries:
+                print(
+                    "tts: qc_accept is for a take that says its sentence right but that the "
+                    "transcriber wrote another way (digits, symbols), never for a different "
+                    "word or number. For a take a person has found right, add to video.yaml:\n"
+                    "qc_accept:",
+                    file=sys.stderr,
+                )
             for text, heard in entries.items():
                 print(
                     f"  - text: {json.dumps(text, ensure_ascii=False)}\n"

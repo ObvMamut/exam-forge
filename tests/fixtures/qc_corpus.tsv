@@ -166,7 +166,7 @@ fr	Un.	1.	PASS	probe rr3/p.py
 fr	Il y a trois groupes de quatre.	Il y a 3 groupes de 4.	PASS	probe rr3/p.py
 fr	Il y a trois groupes de quatre.	Il y a 4 groupes de 3.	FAIL	probe rr3/p.py
 fr	Il y a trois groupes de quatre.	Il y a 3 groupes de 4 4.	FAIL	probe rr3/p.py
-fr	p vaut zéro virgule cinq.	p vaut 0,50.	PASS	probe rr3/p.py: same value
+fr	p vaut zéro virgule cinq.	p vaut 0,50.	FAIL	probe rr3/p.py: decimal tail, 0,50 is read zéro virgule cinquante (numbers)
 fr	p vaut zéro virgule cinq.	p = 0,5.	PASS	probe rr3/p.py
 fr	P de A égale trente pour cent.	P(A) = 30 %.	PASS	probe rr3/p.py
 fr	P de A égale trente pour cent.	P(A) = 0,3.	FAIL	probe rr3/p.py: 30 % vs 0,3: another notation, qc_accept
@@ -233,7 +233,7 @@ fr	Le seuil vaut trente pour cent dans notre exemple simple.	Le seuil vaut 30 po
 fr	Le seuil vaut trente pour cent dans notre exemple simple.	Le seuil vaut 30 % dans notre exemple simple.	PASS	probe rr3/p2.py
 fr	Le seuil vaut trente pour cent dans notre exemple simple.	Le seuil vaut 30 dans notre exemple simple.	FAIL	probe rr3/p2.py
 fr	Le seuil vaut trente dans notre exemple simple.	Le seuil vaut 30 % dans notre exemple simple.	FAIL	probe rr3/p2.py
-fr	Le seuil vaut zéro virgule trente dans notre exemple simple.	Le seuil vaut 0,3 dans notre exemple simple.	PASS	probe rr3/p2.py
+fr	Le seuil vaut zéro virgule trente dans notre exemple simple.	Le seuil vaut 0,3 dans notre exemple simple.	FAIL	probe rr3/p2.py: decimal tail, the recogniser writes 0,30 for zéro virgule trente (numbers)
 fr	Le résultat est de dix à la puissance trois ici.	Le résultat est de 10³ ici.	PASS	probe rr3/p2.py: à la puissance
 fr	La probabilité vaut un demi dans notre exemple simple.	La probabilité vaut 1/2 dans notre exemple simple.	PASS	probe rr3/p2.py
 fr	La probabilité vaut un demi dans notre exemple simple.	La probabilité vaut 0,5 dans notre exemple simple.	FAIL	probe rr3/p2.py: un demi vs 0,5: another notation, qc_accept
@@ -944,3 +944,135 @@ en	The draws are i.i.d. here.	The draws are I I D here.	PASS	spelt: english, spa
 en	The draws are i.i.d.	The draws are IIT.	FAIL	spelt: english, another letter	{"i.i.d.": "eye eye dee"}
 en	We fit a k-NN model.	We fit a KNN model.	PASS	spelt: english k-NN	{"k-NN": "kay en en"}
 en	We fit a k-NN model.	We fit a K NN model.	PASS	spelt: english, letters apart	{"k-NN": "kay en en"}
+fr	Prenons n observations indépendantes.	Prenons une observation indépendante.	FAIL	variable: probe t3d, real transcript, piper and omnivoice ×2 (numbers)
+fr	On cherche les k plus proches voisins.	On cherche les cas plus proches voisins.	PASS	variable: probe t3d, real transcript, piper and omnivoice ×2; cas sounds like ka
+fr	On calcule x barre, la moyenne des x i.	On calcule X bar, la moyenne des XI.	PASS	variable: probe t3d, real transcript, piper and omnivoice
+fr	On calcule x barre, la moyenne des x i.	On calcule x bar la moyenne des x i.	PASS	variable: probe t3d, real transcript, omnivoice
+fr	La droite a pour équation y égale a x plus b.	La droite a pour équation y égal à x plus b.	PASS	variable: probe t3d, real transcript, piper
+fr	La droite a pour équation y égale a x plus b.	La droite a pour équation y égale à x plus b.	PASS	variable: probe t3d, real transcript, omnivoice
+fr	La droite a pour équation y égale a x plus b.	La droite A pour équation irregale à x plus b.	FAIL	variable: probe t3d, real transcript, omnivoice; y lost
+fr	On répète l'expérience n fois.	On répète l'expérience une fois.	FAIL	variable: probe t3d, real transcript, piper (numbers)
+fr	On répète l'expérience n fois.	On répète l'expérience neuf fois.	FAIL	variable: probe t3d, real transcript, omnivoice (numbers)
+fr	On répète l'expérience n fois.	On répète l'expérience n fois.	PASS	variable: probe t3d, real transcript, omnivoice
+fr	La somme va de i égal un à n.	La somme va de i égale 1 à n.	PASS	variable: probe t3d, real transcript, piper
+fr	La somme va de i égal un à n.	La somme va de i égale à n.	FAIL	variable: probe t3d, real transcript, omnivoice ×2 (numbers)
+fr	Il y a p variables et n individus.	Il y a P variable et N individus.	PASS	variable: probe t3d, real transcript, omnivoice; the y of il y a is a word
+fr	Il y a p variables et n individus.	Il y a p variables et n individus.	PASS	variable: probe t3d, real transcript, omnivoice
+fr	Le test t compare deux moyennes.	Le test T compare deux moyennes.	PASS	variable: probe t3d, real transcript, omnivoice
+fr	Le test t compare deux moyennes.	Le test t'écompare de moyenne.	FAIL	variable: probe t3d, real transcript, piper (numbers)
+fr	Le test t compare deux moyennes.	Le test était qu'en part de moyenne.	FAIL	variable: probe t3d, real transcript, omnivoice (numbers)
+fr	On note m la médiane et s l'écart type.	En note M la média n'est-ce l'écart type.	FAIL	variable: probe t3d, real transcript, omnivoice
+fr	On note m la médiane et s l'écart type.	On notime la médiane, les S, l'écart type.	FAIL	variable: probe t3d, real transcript, piper
+fr	Soit z une variable normale centrée réduite.	soit Z une variable normale centrée réduite.	PASS	variable: probe t3d, real transcript, omnivoice ×2
+fr	Soit z une variable normale centrée réduite.	Soisez d'une variable normale centrée réduite.	FAIL	variable: probe t3d, real transcript, piper; z lost, the d of d'une is no z
+fr	Prenons n observations indépendantes tirées de la même loi normale.	Prenons l'observation indépendante tirée de la même loi normale.	FAIL	variable: task 6 measured « Prenons l'observation indépendante » passing at WER 0.18
+fr	Pour n assez grand, la moyenne suit une loi normale.	Pour N assez grand, la moyenne suit une loi normale.	PASS	variable
+fr	Pour n assez grand, la moyenne suit une loi normale.	Pour haine assez grand, la moyenne suit une loi normale.	PASS	variable: haine sounds like ène
+fr	Pour n assez grand, la moyenne suit une loi normale.	Pour ène assez grand, la moyenne suit une loi normale.	PASS	variable: its letter name
+fr	Pour n assez grand, la moyenne suit une loi normale.	Pour en assez grand, la moyenne suit une loi normale.	PASS	variable: en is the name of n
+fr	Pour n assez grand, la moyenne suit une loi normale.	Pour assez grand, la moyenne suit une loi normale.	FAIL	variable: n dropped, WER 0.10
+fr	Pour n assez grand, la moyenne suit une loi normale.	Pour l'assez grand, la moyenne suit une loi normale.	FAIL	variable: an elided l is no n
+fr	On répète l'expérience n fois dans des conditions identiques.	On répète l'expérience fois dans des conditions identiques.	FAIL	variable: n dropped, WER 0.09
+fr	Le k plus proche voisin vote pour la classe majoritaire.	Le K plus proche voisin vote pour la classe majoritaire.	PASS	variable
+fr	Le k plus proche voisin vote pour la classe majoritaire.	Le cas plus proche voisin vote pour la classe majoritaire.	PASS	variable: cas sounds like ka
+fr	Le k plus proche voisin vote pour la classe majoritaire.	Le ka plus proche voisin vote pour la classe majoritaire.	PASS	variable: its letter name
+fr	Le k plus proche voisin vote pour la classe majoritaire.	Le plus proche voisin vote pour la classe majoritaire.	FAIL	variable: k dropped, WER 0.10
+fr	On compare x barre à la moyenne théorique mu.	On compare x̄ à la moyenne théorique μ.	PASS	variable
+fr	On compare x barre à la moyenne théorique mu.	On compare ixe barre à la moyenne théorique μ.	PASS	variable: its letter name
+fr	On compare x barre à la moyenne théorique mu.	On compare la barre à la moyenne théorique μ.	FAIL	variable: x heard as la, WER 0.12
+fr	La variable y dépend de x dans ce modèle linéaire.	La variable Y dépend de X dans ce modèle linéaire.	PASS	variable
+fr	La variable y dépend de x dans ce modèle linéaire.	La variable i grec dépend de ixe dans ce modèle linéaire.	PASS	variable: letter names
+fr	La variable y dépend de x dans ce modèle linéaire.	La variable il dépend de x dans ce modèle linéaire.	FAIL	variable: y heard as il, WER 0.10
+fr	La variable y dépend de x dans ce modèle linéaire.	La variable x dépend de y dans ce modèle linéaire.	FAIL	variable: order
+fr	On tire p au hasard entre zéro et un.	On tire P au hasard entre 0 et 1.	PASS	variable
+fr	On tire p au hasard entre zéro et un.	On tire paie au hasard entre 0 et 1.	PASS	variable: paie sounds like pé
+fr	On tire p au hasard entre zéro et un.	On tire au hasard entre 0 et 1.	FAIL	variable: p dropped, WER 0.11
+fr	Le paramètre m est égal à n divisé par deux.	Le paramètre M est égal à N divisé par 2.	PASS	variable
+fr	Le paramètre m est égal à n divisé par deux.	Le paramètre aime est égal à N divisé par 2.	PASS	variable: aime sounds like ème
+fr	Le paramètre m est égal à n divisé par deux.	Le paramètre est égal à n divisé par 2.	FAIL	variable: m dropped, WER 0.12
+fr	Si t est grand, la loi de Student devient normale.	Si T est grand, la loi de Student devient normale.	PASS	variable
+fr	Si t est grand, la loi de Student devient normale.	Si c'est grand, la loi de Student devient normale.	FAIL	variable: t heard as c', WER 0.10
+fr	Soit z la variable centrée réduite.	Soit zède la variable centrée réduite.	PASS	variable: its letter name
+fr	Soit z la variable centrée réduite.	Soit la variable centrée réduite.	FAIL	variable: z dropped
+fr	Le score vaut a fois x plus b dans ce modèle.	Le score vaut a fois x + b dans ce modèle.	PASS	variable: a is never one in French
+fr	Le score vaut a fois x plus b dans ce modèle.	Le score vaut a fois x plus d dans ce modèle.	FAIL	variable: b heard as d, WER 0.10
+fr	Il y a n individus dans l'échantillon.	Il y a N individus dans l'échantillon.	PASS	variable: the y of il y a is a word
+fr	Il y a n individus dans l'échantillon.	Il y a des individus dans l'échantillon.	FAIL	variable: n heard as des, WER 0.11
+fr	Y a-t-il un écart entre x et y ?	Y a-t-il un écart entre X et Y ?	PASS	variable: y of y a and the euphonic t are words
+fr	On mesure deux n opérations au total.	On mesure 2n opérations au total.	PASS	variable: n after a number is still one
+fr	On mesure deux n opérations au total.	On mesure deux opérations au total.	FAIL	variable: n dropped after a number
+fr	La corde mesure cinq mètres de long dans notre exemple simple.	La corde mesure 5 m de long dans notre exemple simple.	PASS	variable: a unit after a number is none
+en	Take n independent observations.	Take N independent observations.	PASS	variable
+en	For n large enough, the mean is approximately normal.	For N large enough, the mean is approximately normal.	PASS	variable
+en	For n large enough, the mean is approximately normal.	For en large enough, the mean is approximately normal.	PASS	variable: en is the name of n
+en	For n large enough, the mean is approximately normal.	For large enough, the mean is approximately normal.	FAIL	variable: n dropped, WER 0.11
+en	We look for the k nearest neighbours of the point.	We look for the K nearest neighbours of the point.	PASS	variable
+en	We look for the k nearest neighbours of the point.	We look for the kay nearest neighbours of the point.	PASS	variable: its letter name
+en	We look for the k nearest neighbours of the point.	We look for the nearest neighbours of the point.	FAIL	variable: k dropped, WER 0.11
+en	The line is y equals a x plus b.	The line is y = ax + b.	PASS	variable: ax is a product next to a sign
+en	The line is y equals a x plus b.	The line is why equals a x plus b.	PASS	variable: why is the name of y
+en	The line is y equals a x plus b.	The line is i equals a x plus b.	FAIL	variable: y heard as i, WER 0.12
+en	Let x bar be the sample mean.	Let x̄ be the sample mean.	PASS	variable
+en	Let x bar be the sample mean.	Let the bar be the sample mean.	FAIL	variable: x heard as the, WER 0.14
+en	The t statistic follows a Student distribution.	The T statistic follows a Student distribution.	PASS	variable
+en	The t statistic follows a Student distribution.	The tea statistic follows a Student distribution.	PASS	variable: tea is the name of t
+en	The t statistic follows a Student distribution.	The statistic follows a Student distribution.	FAIL	variable: t dropped, WER 0.14
+en	Let m be the median and s the standard deviation.	Let M be the median and S the standard deviation.	PASS	variable
+en	Let m be the median and s the standard deviation.	Let me be the median and as the standard deviation.	FAIL	variable: m and s lost, WER 0.20
+en	A sample of size n is drawn from the population.	A sample of size N is drawn from the population.	PASS	variable: a is never one in English
+en	A sample of size n is drawn from the population.	A sample of size and is drawn from the population.	FAIL	variable: n heard as and, WER 0.11
+en	The model's error is z.	The model's error is Z.	PASS	variable: the s of 's is a word
+en	I take x equal to two in this example.	I take X equal to 2 in this example.	PASS	variable: the pronoun I is a word
+en	Repeat the experiment n times.	Repeat the experiment ten times.	FAIL	variable (numbers)
+fr	Les observations sont i.i.d.	Les observations sont i.	FAIL	spelt: task 6 real transcript, the stop eaten by the key	{"i.i.d.": "i, i, dé"}
+fr	Les observations sont i.i.d.	…sont I, I...	FAIL	spelt: task 6 real transcript	{"i.i.d.": "i, i, dé"}
+fr	Le format HTML décrit une page.	Le format H T M L décrit une page.	PASS	spelt: hache té ème el	{"HTML": "hache té ème el"}
+fr	Le format HTML décrit une page.	Le format H.T.M.L. décrit une page.	PASS	spelt: hache té ème el, dotted	{"HTML": "hache té ème el"}
+fr	Le format HTML décrit une page.	Le format H T N L décrit une page.	FAIL	spelt: another letter	{"HTML": "hache té ème el"}
+fr	La méthode des MCO minimise les erreurs.	La méthode des M C O minimise les erreurs.	PASS	spelt: ème cé o	{"MCO": "ème cé o"}
+fr	Le RMSE mesure l'erreur.	Le R M S E mesure l'erreur.	PASS	spelt: ère ème esse e	{"RMSE": "ère ème esse e"}
+fr	Le modèle VAR prévoit la série.	Le modèle V A R prévoit la série.	PASS	spelt: vé a ère	{"VAR": "vé a ère"}
+fr	Le PIB par habitant augmente.	Le P I B par habitant augmente.	PASS	spelt: pé i bé	{"PIB": "pé i bé"}
+fr	Le XML structure les données.	Le X M L structure les données.	PASS	spelt: ixe ème elle	{"XML": "ixe ème elle"}
+fr	Le GPU calcule vite.	Le G P U calcule vite.	PASS	spelt: gé pé u	{"GPU": "gé pé u"}
+fr	Le QCM compte dix questions.	Le Q C M compte 10 questions.	PASS	spelt: qu cé ème	{"QCM": "qu cé ème"}
+fr	Le WYZ est un code.	Le W Y Z est un code.	PASS	spelt: double vé i grec zède	{"WYZ": "double vé i grec zède"}
+fr	Le JFK est un aéroport.	Le J F K est un aéroport.	PASS	spelt: ji effe ka	{"JFK": "ji effe ka"}
+en	The HTML format describes a page.	The H T M L format describes a page.	PASS	spelt: english aitch tee em el	{"HTML": "aitch tee em el"}
+en	The HTML format describes a page.	The H T M format describes a page.	FAIL	spelt: english, a letter missing	{"HTML": "aitch tee em el"}
+en	The RMSE measures the error.	The R M S E measures the error.	PASS	spelt: english are em ess ee	{"RMSE": "are em ess ee"}
+en	The QTW code is short.	The Q T W code is short.	PASS	spelt: english cue tea double you	{"QTW": "cue tea double you"}
+fr	Le coefficient vaut un virgule vingt.	Le coefficient vaut 1,20.	PASS	decimal tail: probe t3d, real transcript, piper and omnivoice ×2
+fr	Le coefficient vaut un virgule deux.	Le coefficient vaut 1,2.	PASS	decimal tail: probe t3d, real transcript, piper and omnivoice ×2
+fr	Le seuil vaut zéro virgule trente.	Le seuil vaut 0,30.	PASS	decimal tail: probe t3d, real transcript, piper and omnivoice ×2
+fr	On obtient trois virgule zéro cinq.	On obtient 3,05.	PASS	decimal tail: probe t3d, real transcript, piper and omnivoice ×2
+fr	p vaut zéro virgule cinquante.	Paye vos 0,50.	FAIL	decimal tail: probe t3d, real transcript, piper; p lost
+fr	Le coefficient vaut un virgule vingt.	Le coefficient vaut 1,2.	FAIL	decimal tail: vingt is 20 (numbers)
+fr	Le coefficient vaut un virgule deux.	Le coefficient vaut 1,20.	FAIL	decimal tail: deux is 2 (numbers)
+fr	La pente vaut un virgule cinq.	La pente vaut 1,50.	FAIL	decimal tail: another reading (numbers)
+fr	La pente vaut zéro virgule cinq.	La pente vaut 0.5.	PASS	decimal tail
+fr	La pente vaut zéro virgule cinq.	La pente vaut 0,5.	PASS	decimal tail
+fr	On obtient trois virgule zéro cinq.	On obtient 3,5.	FAIL	decimal tail: zéro cinq is 05 (numbers)
+fr	La variance vaut 2,40.	La variance vaut 2,4.	FAIL	decimal tail: 2,40 is read deux virgule quarante (numbers)
+fr	La variance vaut 2,40.	La variance vaut deux virgule quarante.	PASS	decimal tail
+fr	Les ventes atteignent deux virgule cinq millions.	Les ventes atteignent 2 500 000.	PASS	decimal tail: a scale leaves no tail
+en	The coefficient is one point two zero.	The coefficient is 1.20.	PASS	decimal tail
+en	The coefficient is one point two.	The coefficient is 1.20.	FAIL	decimal tail (numbers)
+en	The slope is one point five.	The slope is 1.5.	PASS	decimal tail
+en	The slope is one point five.	The slope is 1.50.	FAIL	decimal tail (numbers)
+fr	Le recueil des mille et une nuits est long.	Le recueil des 1001 nuits est long.	PASS	composition: mille et une
+fr	Le recueil des mille et une nuits est long.	Le recueil des 1000 et 1 nuits est long.	PASS	composition: mille et une, apart
+fr	Le recueil des mille et une nuits est long.	Le recueil des 1000 nuits est long.	FAIL	composition (numbers)
+fr	On compte mille et deux cas.	On compte 1002 cas.	FAIL	composition: only mille et un(e) takes et (numbers)
+fr	L'étude date de deux mille vingt.	L'étude date de 2000 20.	PASS	composition: thousands and the rest apart
+fr	L'étude date de deux mille vingt.	L'étude date de 2020.	PASS	composition
+fr	L'étude date de deux mille vingt.	L'étude date de 2000 21.	FAIL	composition (numbers)
+fr	On a relevé trois mille quatre-vingts mesures.	On a relevé 3000 80 mesures.	PASS	composition: thousands and the rest apart
+fr	On a relevé trois mille quatre-vingts mesures.	On a relevé 3080 mesures.	PASS	composition
+fr	Le cours finit à vingt heures dix.	Le cours finit à 20 h 10.	PASS	composition: h after a number is no variable
+fr	à vingt heures dix	à 20 h 10	PASS	known gap: h for heures is another word, 0.25 of 4 (left as it is); qc_accept
+fr	L'étude date de deux mille vingt et un.	L'étude date de 2000 20 et 1.	PASS	composition: thousands and the rest apart
+fr	Le modèle s'écrit y égale a moins b x dans ce cas.	Le modèle s'écrit y = a - bx dans ce cas.	PASS	variable: bx is a product, an operand of the minus
+fr	Le modèle s'écrit y égale a moins b x dans ce cas.	Le modèle s'écrit y = a - b dans ce cas.	FAIL	variable: x dropped
+en	The model is y equals minus a x plus c here.	The model is y = -ax + c here.	PASS	variable: -ax is a minus and a product
+fr	Une prévision ex-post est faite ici.	Une prévision ex post est faite ici.	PASS	variable: ex-post is a word, no product
