@@ -13,9 +13,11 @@ import shutil
 import subprocess
 import sys
 import wave
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
+import yaml
 
 from forge.video import engines, qc
 from forge.video.spec import read_timings
@@ -93,14 +95,29 @@ TWO_SCENES = [
 ]
 
 
-# --- qc: normalisation, numbers, WER ---------------------------------------------
+# --- qc: tokens, numbers, WER -----------------------------------------------------
 
 
-def test_normalise_strips_case_accents_punctuation_apostrophes_and_hyphens():
-    assert qc.normalise("L'écart-type, c’est ça !", "fr") == [
-        "l", "ecart", "type", "c", "est", "ca",
+def _words(text: str, lang: str = "fr") -> list[str]:
+    found = qc.tokens(text, lang)
+    assert all(t.kind == "word" for t in found)
+    return [t.word for t in found]
+
+
+def _values(text: str, lang: str = "fr") -> list[str]:
+    """The numbers and minus signs of ``text``: "-" or the value."""
+    return [
+        "-" if t.kind == "minus" else f"{t.value.normalize():f}"
+        for t in qc.tokens(text, lang) if t.kind != "word"
     ]
-    assert qc.normalise("  Œuvre « déjà » vue…  ", "fr") == ["oeuvre", "deja", "vue"]
+
+
+def test_tokens_fold_case_accents_punctuation_apostrophes_and_hyphens():
+    assert _words("L'écart-type, c’est ça !") == ["l", "ecart", "type", "c", "est", "ca"]
+    assert _words("  Œuvre « déjà » vue…  ") == ["oeuvre", "deja", "vue"]
+    assert _words("Y a-t-il des biais ?") == ["y", "a", "t", "il", "des", "biais"]
+    assert _words("Y a-t'il des biais ?") == ["y", "a", "t", "il", "des", "biais"]
+    assert _words("Va-t-on y arriver ?") == ["va", "t", "on", "y", "arriver"]
 
 
 @pytest.mark.parametrize("n, words", [
@@ -131,13 +148,21 @@ def test_english_number_words(n, words):
     assert qc.number_words(n, "en") == words
 
 
-def test_digits_in_the_heard_text_compare_as_words():
+def test_digits_and_words_read_as_the_same_tokens():
     written = "La somme vaut deux cent quatre-vingt-onze, soit mille moins sept cent neuf."
     heard = "La somme vaut 291, soit 1 000 moins 709."
-    assert qc.normalise(heard, "fr") == qc.normalise(written, "fr")
-    assert qc.normalise("It costs 1,000 dollars.", "en") == ["it", "costs", "one", "thousand", "dollars"]
+    assert qc.tokens(heard, "fr") == qc.tokens(written, "fr")
+
+    def num(value):
+        return qc.Token("num", value=Decimal(value))
+
+    assert qc.tokens("It costs 1,000 dollars.", "en") == [
+        qc.Token("word", "it"), qc.Token("word", "costs"), num(1000), qc.Token("word", "dollars"),
+    ]
     # Other languages compare digits as digits.
-    assert qc.normalise("Es kostet 291 Euro.", "de") == ["es", "kostet", "291", "euro"]
+    assert qc.tokens("Es kostet 291 Euro.", "de") == [
+        qc.Token("word", "es"), qc.Token("word", "kostet"), num(291), qc.Token("word", "euro"),
+    ]
 
 
 _OK = dict(max_wer=0.2, rate=10.0, median_rate=10.0)
@@ -198,7 +223,7 @@ _SENTENCE = "La moyenne vaut douze et l'écart type vaut trois."
      "numbers differ: expected 12, 3, heard 12"),
     ("fr", _SENTENCE, "La moyenne vaut 12 et l'écart-type vaut 3 et 4.",
      "numbers differ: expected 12, 3, heard 12, 3, 4"),
-    # "un"/"une" as an article is no number, unless the other side wrote 1 there.
+    # "un"/"une" is always the number 1: an article heard as 1 passes, a dropped one fails.
     ("fr", "On tire un échantillon de taille dix.", "On tire un échantillon de taille 10.", None),
     ("fr", "On tire un échantillon de taille dix.", "On tire 1 échantillon de taille 10.", None),
     ("fr", "Il y a une seule racine.", "Il y a une seule racine.", None),
@@ -212,7 +237,7 @@ _SENTENCE = "La moyenne vaut douze et l'écart type vaut trois."
     ("fr", "On pose x un égal à trois.", "On pose x1 égal à 3.", None),
     ("fr", "Puis trois moins deux font un.", "Puis 3 - 2 font 1.", None),
     ("fr", "C'est la deuxième ligne du tableau.", "C'est la 3e ligne du tableau.",
-     "numbers differ: expected 2e, heard 3e"),
+     "numbers differ: expected 2, heard 3"),
     ("en", "The mean is twelve and the variance is three.",
      "The mean is 12 and the variance is 3.", None),
     ("en", "The mean is twelve and the variance is three.",
@@ -222,7 +247,7 @@ _SENTENCE = "La moyenne vaut douze et l'écart type vaut trois."
     ("en", "We draw a sample and one more of size ten.",
      "We draw a sample and one more of size 10.", None),
     ("en", "Take the second row.", "Take the 3rd row.",
-     "numbers differ: expected 2nd, heard 3rd"),
+     "numbers differ: expected 2, heard 3"),
 ])
 def test_numbers_must_match(lang, written, heard, reason):
     assert qc.check_clip([written], heard, lang, **_OK)[1] == reason
@@ -246,7 +271,7 @@ _QUANTILE = "Le quantile vaut moins un virgule quatre-vingt-seize."
     ("fr", "plus ou moins deux écarts types", "Plus ou moins 2 écarts types", None),
     ("en", "We divide by n minus one.", "We divide by n-1.", None),
     ("en", "Plus or minus two standard deviations.", "± 2 standard deviations.", None),
-    # Superscripts: ² and ³ read as carré/cube or as a power, other ones as a power.
+    # Superscripts: ² and carré are both "puissance 2", ³ and cube "puissance 3".
     ("fr", "R carré vaut zéro virgule neuf", "R² vaut 0,9", None),
     ("fr", "sigma carré", "σ²", None),
     ("fr", "x au carré", "x²", None),
@@ -255,10 +280,12 @@ _QUANTILE = "Le quantile vaut moins un virgule quatre-vingt-seize."
     ("fr", "dix puissance moins trois", "10⁻³", None),
     ("fr", "dix puissance six", "10⁶", None),
     ("fr", "On trouve dix puissance quatre.", "On trouve 10³.",
-     "numbers differ: expected 10, 4, heard 10"),
+     "numbers differ: expected 10, 4, heard 10, 3"),
+    ("fr", "Soit z égal x moins mu.", "Soit z égal x mu.",
+     "numbers differ: expected minus, heard none"),
     ("en", "Then x squared and y cubed.", "Then x² and y³.", None),
     ("en", "Ten to the power six.", "10⁶.", None),
-    # A bare un/une/one/a before punctuation, et/ou/and/or or the end is the number 1.
+    # un/une/one is the number 1 wherever it stands.
     ("fr", "Le biais vaut un.", "Le biais vaut.", "numbers differ: expected 1, heard none"),
     ("fr", "Le poids vaut deux.", "Le poids vaut deux un.",
      "numbers differ: expected 2, heard 2, 1"),
@@ -267,7 +294,7 @@ _QUANTILE = "Le quantile vaut moins un virgule quatre-vingt-seize."
      "numbers differ: expected 1, 2, heard 2"),
     ("fr", "x un et x deux", "x1 et x2", None),
     ("en", "The bias is one.", "The bias is.", "numbers differ: expected 1, heard none"),
-    # "un" and "une" are one word.
+    # "un" and "une" are both the number 1.
     ("fr", "Une fois sur deux.", "1 fois sur 2.", None),
     ("fr", "Une fois sur deux.", "Un fois sur deux.", None),
     # Millions.
@@ -301,58 +328,42 @@ def test_number_words_stop_below_a_billion():
         qc.number_words(1_000_000_000, "fr")
 
 
-def test_number_values():
-    def values(text, lang, power=False):
-        found = qc.numbers(text, lang, power=power)
-        return [(f"{n.value.normalize():f}", n.kind, n.optional) for n in found]
-
-    minus = ("0", "-", False)
-    assert values("About a hundred and twenty cases, one of them at -0.5 %.", "en") == [
-        ("120", "", False), ("1", "", True), minus, ("0.5", "%", False),
-    ]
-    assert qc.same_numbers(qc.numbers("a hundred and twenty", "en"), qc.numbers("120", "en"))
-    assert values("Deux mille trois cents, le vingt et unième, quatre-vingt pour mille.", "fr") == [
-        ("2300", "", False), ("21", "ord", False), ("80", "‰", False),
-    ]
-    # A bare "un" before a word may be an article; before punctuation, et/ou or the
-    # end, or after a minus, it is the number 1.
-    assert values("Un virgule zéro huit, un cas et un.", "fr") == [
-        ("1.08", "", False), ("1", "", True), ("1", "", False),
-    ]
-    assert values("Un ou deux, moins un cas.", "fr") == [
-        ("1", "", False), ("2", "", False), minus, ("1", "", False),
-    ]
-    assert values("1", "fr") == [("1", "", False)]
-    assert values("Es kostet 291 Euro.", "de") == [("291", "", False)]
-    # The sign is its own element; a hyphen inside words or compound numbers is not one.
-    assert values("3 - 2, n-1, x−4 et -5", "fr") == [
-        ("3", "", False), minus, ("2", "", False), minus, ("1", "", False),
-        minus, ("4", "", False), minus, ("5", "", False),
-    ]
-    assert values("Quatre-vingt-dix, l'écart-type, peut-être x-barre.", "fr") == [("90", "", False)]
-    assert values("Au moins, plus ou moins deux.", "fr") == [minus, ("2", "", False)]
+@pytest.mark.parametrize("lang, text, values", [
+    ("en", "About a hundred and twenty cases, one of them at -0.5 %.", ["120", "1", "-", "0.5", "100"]),
+    ("fr", "Deux mille trois cents, le vingt et unième, quatre-vingt pour mille.", ["2300", "21", "80", "1000"]),
+    # un, une, one are always 1; moins and minus always a sign, also in prose.
+    ("fr", "Un virgule zéro huit, un cas et un.", ["1.08", "1", "1"]),
+    ("fr", "Un ou deux, moins un cas.", ["1", "2", "-", "1"]),
+    ("fr", "Au moins, plus ou moins deux.", ["-", "-", "2"]),
+    ("en", "A sample of one, minus a hundred.", ["1", "-", "100"]),
+    ("de", "Es kostet 291 Euro.", ["291"]),
+    # Dashes: a range, a separator or a minus, by their neighbours.
+    ("fr", "12-15, 2015–2019", ["12", "15", "2015", "2019"]),
+    ("fr", "Covid-19, GPT-4", ["19", "4"]),
+    ("fr", "3 - 2, n-1, x−4, -5, (n-1)/n, e^-2, -λx, x - μ, 1-p, 1 - exp(-x)",
+     ["3", "-", "2", "-", "1", "-", "4", "-", "5", "-", "1", "-", "2", "-", "-", "1", "-", "1", "-", "-"]),
+    ("fr", "Quatre-vingt-dix, l'écart-type, peut-être x-barre, a-t-il.", ["90"]),
     # Millions, in words or digits, and a decimal before "millions".
-    assert values("Deux millions cinq cent mille, 2 500 000, 1 million, 2,5 millions.", "fr") == [
-        ("2500000", "", False), ("2500000", "", False), ("1000000", "", False),
-        ("2500000", "", False),
-    ]
-    assert values("A million and 1.5 million.", "en") == [
-        ("1000000", "", False), ("1500000", "", False),
-    ]
-    # Superscripts: ² and ³ are carré/cube (not numbers) or a power; others a power.
-    assert values("10³ et x⁻¹", "fr") == [("10", "", False), minus, ("1", "", False)]
-    assert values("10³ et x⁻¹", "fr", power=True) == [
-        ("10", "", False), ("3", "", False), minus, ("1", "", False),
-    ]
-
-
-@pytest.mark.parametrize("n, words", [
-    (2, "deuxième"), (5, "cinquième"), (9, "neuvième"), (11, "onzième"),
-    (21, "vingt et unième"), (80, "quatre-vingtième"), (200, "deux centième"),
-    (1000, "millième"),
+    ("fr", "Deux millions cinq cent mille, 2 500 000, 1 million, 2,5 millions.",
+     ["2500000", "2500000", "1000000", "2500000"]),
+    ("fr", "Trois milliards, 3 000 000 000.", ["3000000000", "3000000000"]),
+    ("en", "A million and 1.5 million.", ["1000000", "1500000"]),
+    # Superscripts and powers: the exponent is a number.
+    ("fr", "10³ et x⁻¹, dix à la puissance trois", ["10", "3", "-", "1", "10", "3"]),
+    # Fractions: numerator, "sur", denominator; a plural ordinal after a cardinal.
+    ("fr", "Trois quarts, 3/4, un treizième, deux centièmes, le deux centième.",
+     ["3", "4", "3", "4", "1", "13", "2", "100", "200"]),
+    ("en", "Two thirds, a quarter, 1/2.", ["2", "3", "1", "4", "1", "2"]),
+    # Ordinals are their number; a Roman one needs two numerals, or "siècle" after it.
+    ("fr", "1er, 1re, 2e, 2nd, premier, vingt et unième, quatre-vingtième", ["1", "1", "2", "2", "1", "21", "80"]),
+    ("fr", "Au XIXe siècle, au IIe, au V siècle. Ce cas, Le cas.", ["19", "2", "5"]),
+    ("fr", "Le siècle des Lumières. Les siècles, des siècles, ces siècles.", []),
+    ("en", "1st, second, twenty-first, 90th", ["1", "2", "21", "90"]),
+    # Spoken years, and scientific notation.
+    ("fr", "Dix-neuf cent quatre-vingt-dix, onze cents, 1e-3", ["1990", "1100", "1", "-", "3"]),
 ])
-def test_french_ordinals(n, words):
-    assert qc.ordinal_words(n, "fr") == words
+def test_token_values(lang, text, values):
+    assert _values(text, lang) == values
 
 
 def test_wer():
@@ -707,8 +718,46 @@ def test_a_wrong_number_is_named_in_the_error_and_qc_json(fake, tmp_path, monkey
     assert _tts(proj) == 1
     reason = "numbers differ: expected 30 %, heard 13 %"
     assert json.loads((proj / "audio" / "qc.json").read_text())[_key(sentence)]["failed"] == reason
-    line = next(x for x in capsys.readouterr().err.splitlines() if "sentence 1" in x)
+    err = capsys.readouterr().err
+    line = next(x for x in err.splitlines() if "sentence 1" in x)
     assert "scene a" in line and f"({reason})" in line
+    # A ready-to-paste qc_accept entry, and when not to use it.
+    assert "never for a different word or number" in err
+    assert yaml.safe_load(err[err.index("qc_accept:"):]) == {
+        "qc_accept": [{"text": sentence, "heard": heard}]
+    }
+
+
+@needs_ffmpeg
+def test_qc_accept_accepts_exactly_the_listed_transcript(fake, tmp_path, monkeypatch, capsys):
+    sentence = "Le seuil vaut trente pour cent."
+    monkeypatch.setenv("FAKE_HEARD", json.dumps(
+        {sentence: {seed: "Le seuil vaut 0,3." for seed in ("1234", "1235", "1236")}}
+    ))
+    other = '"qc_accept": [{"text": "Le seuil vaut trente pour cent.", "heard": "Le seuil vaut 0,4."}]'
+    proj = _project(tmp_path / "other", [_scene("a", sentence)], other)
+    assert _tts(proj) == 1
+    record = json.loads((proj / "audio" / "qc.json").read_text())[_key(sentence)]
+    assert record["failed"].startswith("numbers differ") and "accepted" not in record
+    # Compared as tokens: case and punctuation do not matter, the number does.
+    listed = '"qc_accept": [{"text": "Le seuil vaut trente pour cent.", "heard": "le seuil vaut 0,3"}]'
+    proj = _project(tmp_path / "listed", [_scene("a", sentence)], listed)
+    assert _tts(proj) == 0
+    record = json.loads((proj / "audio" / "qc.json").read_text())[_key(sentence)]
+    assert record == {
+        "seed": 1234, "wer": 0.5, "heard": "Le seuil vaut 0,3.", "accepted": "listed in qc_accept",
+    }
+    assert "unused" not in capsys.readouterr().err
+
+
+@needs_ffmpeg
+def test_a_qc_accept_entry_for_no_sentence_is_reported_unused(fake, tmp_path, capsys):
+    extra = '"qc_accept": [{"text": "Une phrase absente.", "heard": "1 phrase absente."}]'
+    proj = _project(tmp_path / "v", TWO_SCENES, extra)
+    assert _tts(proj) == 0
+    assert 'tts: unused qc_accept entry: no sentence reads "Une phrase absente."' in (
+        capsys.readouterr().err
+    )
 
 
 @needs_ffmpeg
@@ -843,7 +892,8 @@ def test_check_language_comes_from_lang_then_the_voice_name():
     for lang, primary in [("fr", "fr"), ("fr-FR", "fr"), ("fr_FR", "fr"), ("FR", "fr"),
                           ("fra", "fra")]:
         assert narration_language(spec(voice="narrator-1", lang=lang)) == primary
-    for lang in ("french", "f", "f1", "-FR", ""):
+    assert narration_language(spec(voice="narrator-1", lang="zh-Hant-TW")) == "zh"
+    for lang in ("french", "f", "f1", "-FR", "", "fr-", "fr-@@", "fr FR", " fr", "fr-F", "12"):
         with pytest.raises(SystemExit, match="`lang:"):
             narration_language(spec(voice="narrator-1", lang=lang))
     with pytest.raises(SystemExit, match="set `lang:` in video.yaml"):

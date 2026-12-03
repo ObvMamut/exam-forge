@@ -20,6 +20,14 @@ class VideoScene(BaseModel):
     chapter: str | None = None
 
 
+class QcAccept(BaseModel):
+    """A transcript the check accepts for one sentence: ``heard`` is how the transcriber
+    wrote a correct reading of ``text``, the sentence as written."""
+
+    text: str
+    heard: str
+
+
 class VideoSpec(BaseModel):
     title: str
     engine: str = "piper"
@@ -35,6 +43,8 @@ class VideoSpec(BaseModel):
     pause_sentence: float = 0.4
     pause_scene: float = 1.0
     qc_max_wer: float = 0.2
+    # Transcripts accepted for a sentence that the check rejects although it is said right.
+    qc_accept: list[QcAccept] = Field(default_factory=list)
     pronunciation: dict[str, str] = Field(default_factory=dict)
     scenes: list[VideoScene] = Field(default_factory=list)
 
