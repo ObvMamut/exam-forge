@@ -1,7 +1,8 @@
 """Narrated video pipeline: a TTS engine worker (narration) + manim (visuals) +
 ffmpeg (assembly).
 
-A video project is a directory holding ``video.yaml`` and ``scenes.py``. Each
+A video project is a directory holding ``video.yaml`` and ``scenes.py`` (or
+several scene files, each scene naming its own as ``file``). Each
 step writes next to them and is idempotent: an output newer than its inputs is
 left alone.
 

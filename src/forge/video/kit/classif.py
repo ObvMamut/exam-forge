@@ -18,10 +18,11 @@ from collections.abc import Sequence
 import numpy as np
 from manim import (
     DL, DOWN, DR, LEFT, ORIGIN, RIGHT, UL, UP, UR, Animation, AnimationGroup, Circle,
-    DashedLine, Dot, Line, ManimColor, Square, Succession, VGroup, VMobject, ValueTracker,
+    Dot, Line, ManimColor, Square, Succession, VGroup, VMobject, ValueTracker,
     always_redraw, interpolate_color,
 )
 
+from forge.video.kit.data import _Dashed
 from forge.video.kit.proba import (
     _BELOW, _STRIP, _Arrivals, _Cell, _area, _decimal, _fade_with, _go, _graph, _hline,
     _Plane, _Readout, _reveal, _strip, _value_label, _vline,
@@ -33,6 +34,8 @@ __all__ = ["ConfusionTable", "KnnPlot", "LogisticCurve", "SplitShuffle", "TwoDen
 _FALLBACK = ("data", "param", "model")
 # The error areas of class 0 and of class 1: one colour, two densities.
 _ERROR_OPACITY = (0.6, 0.3)
+# Scene units before an edge of the plot over which a threshold's value fades out.
+_EDGE_FADE = 0.3
 
 
 def _class_colour(c: int) -> str:
@@ -64,7 +67,11 @@ class TwoDensities(VGroup):
     predicting one class everywhere errs less (π1 for class 0, π0 for class
     1), as when one weighted density is above the other almost everywhere:
     then ``constant_rule`` is that class and the threshold goes to the edge
-    of the plot where it calls every point of the plot that class.
+    of the plot where it calls every point of the plot that class. At an edge
+    the threshold stands for ±∞: the readout is the error of predicting one
+    class everywhere (π1 or π0 exactly), and no value is printed under the
+    line, which has none to print; the value fades out over the last stretch
+    before the edge, where it could no longer sit under the line.
 
     A single threshold is the Bayes rule only when the variances are equal.
     With unequal variances the weighted densities can cross twice, and the
@@ -97,7 +104,7 @@ class TwoDensities(VGroup):
     ``constant_rule`` (None, or the class to predict everywhere when that
     beats every crossing).
     Methods: ``error()`` (``reveal_readout()`` is the same), ``reveal_errors()``
-    (the areas and the readout), ``reveal_threshold()``, ``to_best_threshold()``
+    (the areas and the readout; ``readout=False``: the areas alone), ``reveal_threshold()``, ``to_best_threshold()``
     (``to_bayes()`` is an alias), ``show_bayes_rule()``, ``best_threshold()``,
     ``error_probability(t=None)``, ``posterior(x)``, ``f0(x)``, ``f1(x)``.
 
@@ -149,10 +156,11 @@ class TwoDensities(VGroup):
         def threshold_on() -> float:
             return (1 - rule()) * self._threshold_on.get_value()
 
+        # The redrawn parts are drawn even while hidden, transparent: a part that starts
+        # empty and fills in later is made of placeholder points, with no extent a camera
+        # could frame.
         def errors() -> VGroup:
             on = (1 - rule()) * self._errors_on.get_value()
-            if on <= 0:
-                return VGroup()
             # Class 0 wrongly called 1 lies on μ1's side, class 1 wrongly called 0 on μ0's.
             ends = (t(), x1) if self._side > 0 else (x0, t())
             other = (x0, t()) if self._side > 0 else (t(), x1)
@@ -161,8 +169,6 @@ class TwoDensities(VGroup):
 
         def bayes_errors() -> VGroup:
             on = rule()
-            if on <= 0:
-                return VGroup()
             cuts = [x0, *self.crossings, x1]
             parts = VGroup()
             for a, b in zip(cuts, cuts[1:]):
@@ -210,19 +216,26 @@ class TwoDensities(VGroup):
 
         def crossing_marks() -> VGroup:
             on = rule()
-            if on <= 0:
-                return VGroup()
             marks = VGroup()
             for r in self.crossings:
-                marks.add(DashedLine(lowest.c2p(r, 0), plane.c2p(r, top), color=param,
-                                     stroke_width=3, dash_length=0.1).set_stroke(opacity=on))
+                marks.add(_Dashed(lowest.c2p(r, 0), plane.c2p(r, top), color=param,
+                                  stroke_width=3, dash_length=0.1).set_stroke(opacity=on))
                 if posterior:
                     marks.add(Dot(low.c2p(r, 0.5), radius=0.08, color=param).set_fill(opacity=on))
             return marks
 
         self.marker = always_redraw(marker)
         self.crossing_marks = always_redraw(crossing_marks)
-        self.label = _value_label(lowest, t, param, opacity=threshold_on)
+        def label_on() -> float:
+            # Gone at an edge, where the threshold stands for ±∞ (and beyond it).
+            x = t()
+            if not x0 < x < x1:
+                return 0.0
+            left, at, right = (lowest.c2p(v, 0)[0] for v in (x0, x, x1))
+            near = min(at - left, right - at)
+            return threshold_on() * min(1.0, near / (_EDGE_FADE * lowest.zoom()))
+
+        self.label = _value_label(lowest, t, param, opacity=label_on)
         self.crossing_labels = VGroup(*(
             _fade_with(_decimal(r, 2, SMALL, param).next_to(lowest.c2p(r, 0), DOWN, buff=0.15), rule)
             for r in self.crossings
@@ -287,8 +300,13 @@ class TwoDensities(VGroup):
         return risk
 
     def error_probability(self, t: float | None = None) -> float:
-        """Error of the single threshold ``t`` (default: the tracker), with exact normal tails."""
-        t = self.threshold.get_value() if t is None else t
+        """Error of the single threshold ``t``, with exact normal tails. By default the
+        tracker's, where a threshold at or past an edge of the plot stands for ±∞:
+        one class predicted everywhere, as for a ``constant_rule``."""
+        if t is None:
+            t = self.threshold.get_value()
+            x0, x1 = self._ends
+            t = -math.inf if t <= x0 else math.inf if t >= x1 else t
         above0 = 1 - _phi((t - self.mu0) / self.s0)
         above1 = 1 - _phi((t - self.mu1) / self.s1)
         if self._side > 0:
@@ -354,9 +372,13 @@ class TwoDensities(VGroup):
 
     reveal_readout = error
 
-    def reveal_errors(self) -> Animation:
-        """Bring in the threshold's error areas and the readout of their total."""
-        return AnimationGroup(_go(self._errors_on, 1.0), self.readout.reveal())
+    def reveal_errors(self, readout: bool = True) -> Animation:
+        """Bring in the threshold's error areas and, unless ``readout=False``, the readout
+        of their total (``reveal_readout()`` brings it in later)."""
+        steps = [_go(self._errors_on, 1.0)]
+        if readout:
+            steps.append(self.readout.reveal())
+        return AnimationGroup(*steps)
 
     def reveal_threshold(self) -> Animation:
         """Bring in the threshold, its value and its point on the posterior."""
@@ -796,9 +818,11 @@ class LogisticCurve(VGroup):
 
         def mark() -> VGroup:
             # Hidden, it is still there (transparent): the block keeps its size and place.
+            # Off the plot (or b = 0) too, at the plot's end: a part that came and went
+            # would be made of placeholder points, with no extent a camera could frame.
             x, on = self.threshold(), self._threshold_on.get_value()
             if x is None or not x0 <= x <= x1:
-                return VGroup()
+                x, on = (x0 if x is None else min(max(x, x0), x1)), 0.0
             # Sized by the plot's zoom: redrawn each frame, it does not scale with the block.
             zoom = plane.zoom()
             number = _decimal(x, decimals, SMALL * zoom, param).set_opacity(on)
@@ -814,8 +838,7 @@ class LogisticCurve(VGroup):
             self.add(self.dots)
         self.readouts = [_Readout(a_label, self.a.get_value, param, decimals, shown=show_readout),
                          _Readout(b_label, self.b.get_value, param, decimals, shown=show_readout)]
-        _strip(self.readouts, plane)
-        self.add(*self.readouts)
+        self.add(_strip(self.readouts, plane))
         self.move_to(ORIGIN)
 
     def p(self, x: float) -> float:

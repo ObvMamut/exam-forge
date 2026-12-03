@@ -178,10 +178,9 @@ def _digit_bottom(n: DecimalNumber) -> float:
 def number(value: float, places: int = 2, **kwargs) -> DecimalNumber:
     """A ``DecimalNumber`` of ``value`` with ``places`` decimals and the separator
     ``DECIMAL`` (read now), for a number that changes: ``set_value`` and updaters work
-    as on any ``DecimalNumber``. Other keywords go to ``DecimalNumber``; with a comma
-    there is no thousands separator."""
-    if DECIMAL == ",":
-        kwargs["group_with_commas"] = False
+    as on any ``DecimalNumber``. Other keywords go to ``DecimalNumber``. No thousands
+    separator, as ``fmt``."""
+    kwargs["group_with_commas"] = False
     return _Number(value, num_decimal_places=places, separator=DECIMAL, **kwargs)
 
 
