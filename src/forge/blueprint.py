@@ -32,6 +32,14 @@ class Occurrence(BaseModel):
 
 
 class Pattern(BaseModel):
+    """One skill a student must have.
+
+    ``source`` is ``exams`` for a skill the past papers ask (its ``occurrences``) and
+    ``slides`` for one this year's slides teach but no paper asks (no occurrences).
+    ``in_slides`` is false when no slide teaches it; ``out_of_scope`` marks a skill the
+    course no longer covers.
+    """
+
     id: str
     kind: Literal["question", "code"]
     chapter: int
@@ -41,12 +49,20 @@ class Pattern(BaseModel):
     occurrences: list[Occurrence] = Field(default_factory=list)
     pitfalls: list[str] = Field(default_factory=list)
     refs: list[str] = Field(default_factory=list)
+    source: Literal["exams", "slides"] = "exams"
+    in_slides: bool = True
+    out_of_scope: bool = False
 
 
 class ChapterInfo(BaseModel):
+    """A chapter; ``notation`` lists the slides' symbols, ``out_of_scope`` the topics
+    they mark as outside the syllabus."""
+
     n: int
     title: str
     doc_ids: list[str] = Field(default_factory=list)
+    notation: list[str] = Field(default_factory=list)
+    out_of_scope: list[str] = Field(default_factory=list)
 
 
 class Theme(BaseModel):
@@ -97,6 +113,11 @@ def validate_blueprint(bp: Blueprint, course: Course) -> list[str]:
         seen.add(p.id)
         if not _KEBAB.match(p.id):
             errors.append(f"pattern id {p.id!r} is not kebab-case")
+        if p.source == "slides" and p.occurrences:
+            errors.append(
+                f"pattern {p.id!r} has source 'slides' but lists occurrences: "
+                "a slides pattern is one no paper asks"
+            )
         for occ in p.occurrences:
             check_doc(occ.doc, f"pattern {p.id!r} occurrence {occ.item}")
     for t in bp.exercise_themes:
@@ -140,12 +161,15 @@ def frequency(
     """(# exams of ``exam_kind`` containing the pattern, # exams of that kind).
 
     An exam is an exam_correction doc whose ``meta['exam_kind']`` equals
-    ``exam_kind``; several occurrences in one exam count once.
+    ``exam_kind``; several occurrences in one exam count once. A ``slides`` pattern
+    is in none.
     """
     pattern = next((p for p in bp.patterns if p.id == pattern_id), None)
     if pattern is None:
         raise ValueError(f"unknown pattern id {pattern_id!r}")
     exams = {doc for doc, k in _corrections(course).items() if k == exam_kind}
+    if pattern.source == "slides":
+        return 0, len(exams)
     hits = {o.doc for o in pattern.occurrences} & exams
     return len(hits), len(exams)
 
@@ -164,32 +188,64 @@ def render_markdown(bp: Blueprint, course: Course) -> str:
     """Patterns grouped by chapter, with a column per exam kind of the manifest.
 
     Within a chapter, patterns are ranked by their frequency in the kind with the
-    most papers (``exam_kinds``).
+    most papers (``exam_kinds``). After them come, each only when non-empty, the
+    chapter's "Notation", "Taught, never asked" (its ``slides`` patterns) and "Out of
+    scope" (its ``out_of_scope`` topics, then its ``out_of_scope`` patterns).
     """
-    titles = {c.n: c.title for c in bp.chapters}
+    chapters = {c.n: c for c in bp.chapters}
     by_chapter: dict[int, list[Pattern]] = defaultdict(list)
     for p in bp.patterns:
         by_chapter[p.chapter].append(p)
     kinds = exam_kinds(course)
 
     out = [f"# Blueprint — {bp.course}", ""]
-    for n in sorted(set(titles) | set(by_chapter)):
+    for n in sorted(set(chapters) | set(by_chapter)):
+        chapter = chapters.get(n)
         patterns = by_chapter.get(n, [])
-        heading = f"## Chapter {n}" + (f" — {titles[n]}" if n in titles else "")
+        heading = f"## Chapter {n}" + (f" — {chapter.title}" if chapter else "")
         out += [heading, ""]
         counts = {p.id: [frequency(bp, course, p.id, k) for k in kinds] for p in patterns}
-        ranked = sorted(patterns, key=lambda p: (-counts[p.id][0][0] if kinds else 0, p.id))
-        for p in ranked:
-            columns = " · ".join(f"{k} {hits}/{total}" for k, (hits, total) in zip(kinds, counts[p.id]))
-            line = f"- **{p.title}** ({p.kind.capitalize()})" + (f" {columns}" if columns else "")
-            if p.occurrences:
-                mean = sum(o.points for o in p.occurrences) / len(p.occurrences)
-                line += f" · ~{_fmt_points(mean)} pt"
-            if p.pitfalls:
-                line += " — " + "; ".join(p.pitfalls)
-            out.append(line)
-        out.append("")
+        asked = [p for p in patterns if p.source == "exams" and not p.out_of_scope]
+        taught = [p for p in patterns if p.source == "slides" and not p.out_of_scope]
+        dropped = [p for p in patterns if p.out_of_scope]
+        notation = chapter.notation if chapter else []
+        topics = chapter.out_of_scope if chapter else []
+        asked_lines = _ranked_lines(asked, kinds, counts)
+        if asked_lines:
+            out += [*asked_lines, ""]
+        sections = {
+            "Notation": [f"- {item}" for item in notation],
+            "Taught, never asked": _ranked_lines(taught, kinds, counts),
+            "Out of scope": [f"- {topic}" for topic in topics] + _ranked_lines(dropped, kinds, counts),
+        }
+        for title, lines in sections.items():
+            if lines:
+                out += [f"### {title}", "", *lines, ""]
     return "\n".join(out).rstrip("\n") + "\n"
+
+
+def _ranked_lines(
+    group: list[Pattern], kinds: list[str], counts: dict[str, list[tuple[int, int]]]
+) -> list[str]:
+    """``group``'s lines, most frequent in the first exam kind first."""
+    order = sorted(group, key=lambda p: (-counts[p.id][0][0] if kinds else 0, p.id))
+    return [_pattern_line(p, kinds, counts[p.id]) for p in order]
+
+
+def _pattern_line(p: Pattern, kinds: list[str], counts: list[tuple[int, int]]) -> str:
+    """``- **title** (Kind)``, the per-kind frequencies of an exam pattern, its mean
+    points, a "not in this year's slides" tag, then its pitfalls."""
+    line = f"- **{p.title}** ({p.kind.capitalize()})"
+    if p.source == "exams" and kinds:
+        line += " " + " · ".join(f"{k} {hits}/{total}" for k, (hits, total) in zip(kinds, counts))
+    if p.occurrences:
+        mean = sum(o.points for o in p.occurrences) / len(p.occurrences)
+        line += f" · ~{_fmt_points(mean)} pt"
+    if not p.in_slides:
+        line += " · not in this year's slides"
+    if p.pitfalls:
+        line += " — " + "; ".join(p.pitfalls)
+    return line
 
 
 def _cmd_blueprint_md(args: argparse.Namespace) -> int:

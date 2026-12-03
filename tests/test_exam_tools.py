@@ -1,5 +1,6 @@
 """``forge exam stats`` and ``forge exam selfcheck``: the exam skill's helpers."""
 
+import json
 import re
 import shutil
 from pathlib import Path
@@ -28,6 +29,35 @@ def test_stats_reports_frequencies_and_mix(capsys):
     assert re.search(r"describe-a-sample\s+1/2", out)
     assert re.search(r"2/2\s+question\s+ch2\s+least-squares-coefficients", out)
     assert re.search(r"1/2\s+code\s+ch1\s+code-groupby-statistics", out)
+
+
+def test_stats_lists_what_the_slides_change_per_theme_chapter(tmp_path, capsys):
+    course = tmp_path / "course"
+    shutil.copytree(FIXTURES / "course_min", course)
+    assert main(["exam", "stats", "final", "--course", str(course)]) == 0
+    assert "slides" not in capsys.readouterr().out  # nothing to say without slides
+
+    path = course / "blueprint.json"
+    bp = json.loads(path.read_text(encoding="utf-8"))
+    bp["chapters"][0]["out_of_scope"] = ["Loi de Student"]
+    bp["patterns"][0]["in_slides"] = False  # histogram-code
+    new = {"kind": "question", "title": "T", "description": "D", "source": "slides"}
+    bp["patterns"] += [
+        {**new, "id": "trimmed-mean", "chapter": 1},
+        {**new, "id": "weighted-mean", "chapter": 1, "out_of_scope": True},
+        {**new, "id": "bootstrap-interval", "chapter": 2},  # chapter 2 is in no final theme
+    ]
+    path.write_text(json.dumps(bp), encoding="utf-8")
+    assert main(["exam", "stats", "final", "--course", str(course)]) == 0
+    out = capsys.readouterr().out
+    assert out.endswith(
+        "\n\nslides, per chapter of these themes:\n"
+        "  ch1 Statistiques descriptives\n"
+        "    taught this year, never asked: trimmed-mean\n"
+        "    not in this year's slides: histogram-code\n"
+        "    out of scope: Loi de Student; pattern weighted-mean\n"
+    )
+    assert "bootstrap-interval" not in out
 
 
 def test_stats_unknown_kind_fails(capsys):

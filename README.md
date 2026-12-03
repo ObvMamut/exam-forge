@@ -59,7 +59,8 @@ correction before you hand them out.**
 - **Claude Code**, logged in with a Claude subscription.
 - **[uv](https://docs.astral.sh/uv/)**. It also installs Python 3.12 or later if needed.
 - **TeX Live** with XeLaTeX and latexmk, to typeset exams.
-- **poppler** (`pdftotext`, `pdftoppm`), to read PDFs and check exam layouts.
+- **poppler** (`pdftotext`, `pdfinfo`, `pdfimages`, `pdftoppm`), to read PDFs and check exam
+  layouts.
 - **Node.js 22 or later**, to render lecture maths and check lecture pages. The check
   also needs **Chromium**.
 - For videos only: **ffmpeg**, **dvisvgm** and the `video` extra (manim, piper-tts).
@@ -112,7 +113,7 @@ Work in a folder that holds your course PDFs. Claude writes everything there.
 
 | In Claude Code | What it does | Output |
 |---|---|---|
-| `/exam-forge:ingest` | reads the PDFs and notebooks, finds the chapters and past papers, maps every past question to a skill | `course/` |
+| `/exam-forge:ingest` | reads the PDFs (notes, slides, past papers) and notebooks, finds the chapters and past papers, maps every past question to a skill | `course/` |
 | `/exam-forge:exam final -d 3` | a new exam of kind `final` at difficulty 3; also `--seed N`, `--course <dir>` | `exams/<date>_final_d3/` |
 | `/exam-forge:lecture 2` | a lecture on chapter 2, or on a topic: `/exam-forge:lecture "linear regression"` | `lectures/02-<slug>/index.html` |
 | `/exam-forge:video <topic>` | a narrated video on a chapter, a lecture or a topic | `videos/NN-<slug>/lecture.mp4` and `.srt` |
@@ -155,8 +156,8 @@ The skills call these commands. You can also run them yourself.
 
 | Command | What it does |
 |---|---|
-| `forge pages <pdf> <outdir>` | extract a PDF page by page, with an index |
-| `forge split <course>` | cut the sources into one text file per document, per `sources/manifest.yaml` |
+| `forge pages <pdf> <outdir>` | extract a PDF page by page, with an index that flags slide overlays and pages that are only a picture |
+| `forge split <course>` | cut the sources into one text file per document, per `sources/manifest.yaml`; slide decks page by page, overlays dropped, transcripts added |
 | `forge nb2txt <notebook.ipynb>` | a notebook as text, outputs dropped |
 | `forge course check <course>` | validate `course.yaml`, the manifest and `blueprint.json` |
 | `forge blueprint md <course>` | write `blueprint.md`, the readable version of the blueprint |
@@ -184,18 +185,29 @@ course/
   sources/manifest.yaml     # every document: id, kind, PDF and pages (or notebook), meta
   sources/pages/<pdf>/      # the PDFs page by page
   sources/docs/<id>.txt     # one text file per document
+  sources/transcripts/<id>/ # slides that are pictures, transcribed to LaTeX
   refcard.pdf               # only if the exams come with a reference card
   blueprint.json            # chapters, exercise themes, question patterns
   blueprint.md              # the same, for people to read
 ```
 
-Each document has a kind: `chapter`, `exam_subject`, `exam_correction`, `refcard`, `lab`
-or `other`. A past paper's meta gives its exam kind and year.
+Each document has a kind: `chapter`, `slides`, `exam_subject`, `exam_correction`,
+`refcard`, `lab` or `other`. A past paper's meta gives its exam kind and year; a slide
+deck's gives its chapter.
+
+Slide decks need two extra steps. Beamer repeats a slide once per build (`\pause`):
+`forge pages` flags those earlier builds and `forge split` drops them. A proof pasted
+into a slide as a picture has no text to extract: `forge pages` flags the page, Claude
+reads its image and writes it out in LaTeX under `sources/transcripts/`, re-deriving
+every line, and `forge split` adds the transcript to the deck's text.
 
 `blueprint.json` maps every item of every past correction to a **pattern**: one skill,
 such as "least-squares coefficients" or "a confidence interval for a proportion". Each
 pattern records where it occurs, its pitfalls and where the course teaches it. Exams draw
-themes and patterns in proportion to how often they appear in the real papers.
+themes and patterns in proportion to how often they appear in the real papers. From the
+slides, the blueprint also records each chapter's notation, the skills the slides teach
+that no paper has asked yet, what they mark as out of scope, and the patterns no slide
+teaches this year.
 
 `course.yaml` of the toy course, shortened:
 
