@@ -95,6 +95,7 @@ def _write_project(d: Path, scenes: list[tuple[str, str]]) -> None:
 @needs_stack
 def test_scene_padded_to_audio(tmp_path):
     from forge.video import pipeline
+    from forge.video.spec import SceneTiming, SentenceTiming, Timings, write_timings
 
     _write_project(tmp_path, [("a", "Bonjour tout le monde.")])
     (tmp_path / "audio").mkdir()
@@ -105,10 +106,13 @@ def test_scene_padded_to_audio(tmp_path):
          "sine=frequency=440:duration=3", str(tmp_path / "audio" / "a.wav")],
         check=True,
     )
-    (tmp_path / "durations.json").write_text(json.dumps({"a": 3.0}))
     # Render with a deliberately short budget so the video is shorter than audio.
+    timing = SceneTiming(duration=1.0, sentences=[
+        SentenceTiming(text="Bonjour tout le monde.", start=0.0, end=1.0),
+    ])
+    write_timings(tmp_path, Timings(scenes={"a": timing}))
     spec = pipeline.load_spec(tmp_path)
-    pipeline.render_scene(tmp_path, spec, spec.scenes[0], duration=1.0)
+    pipeline.render_scene(tmp_path, spec, spec.scenes[0], timing)
     assert _duration(tmp_path / "render" / "a.mp4") < 2.0
     pipeline.assemble(tmp_path)
     assert _duration(tmp_path / "lecture.mp4") == pytest.approx(3.0, abs=0.15)
@@ -123,8 +127,7 @@ def test_two_second_scene_end_to_end(tmp_path):
     _write_project(tmp_path, [("a", "Bonjour tout le monde.")])
     assert main(["video", "build", str(tmp_path)]) == 0
     assert (tmp_path / "audio" / "a.wav").exists()
-    assert (tmp_path / "frames" / "a_mid.png").exists()
-    assert (tmp_path / "frames" / "a_end.png").exists()
+    assert (tmp_path / "frames" / "a.png").exists()
     assert (tmp_path / "lecture.srt").exists()
     durations = json.loads((tmp_path / "durations.json").read_text())
     assert _duration(tmp_path / "lecture.mp4") == pytest.approx(

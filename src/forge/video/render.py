@@ -1,54 +1,144 @@
-"""Scene rendering with manim."""
+"""Scene rendering with manim, several scenes at a time.
+
+A scene's render is ``render/<id>.mp4``; ``render/<id>.json`` holds the scene
+timing it was rendered against. A scene is rendered again when ``scenes.py``
+or the course's ``video_style.yaml`` is newer than its render, or when its
+timing changed, so a narration edit re-renders only the scenes it touches.
+"""
 
 from __future__ import annotations
 
 import os
+import re
 import shutil
+import subprocess
 import sys
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
-from forge.video.spec import VideoScene, VideoSpec, load_spec
-from forge.video.util import _fresh, _partial, _read_durations, _run
+from forge.video.spec import (
+    SceneTiming, Timings, VideoScene, VideoSpec, load_spec, read_timings,
+)
+from forge.video.util import _fresh, _partial
+
+# Lines a Lesson prints at the end of a scene (see scene_base).
+_FINDING = re.compile(r"^(LAYOUT|LATE) ")
+# Lines of manim's output shown when a scene fails.
+_TAIL = 25
+
+
+class RenderFailed(Exception):
+    """manim failed on one scene; ``detail`` is the end of its output."""
+
+    def __init__(self, scene_id: str, detail: str):
+        super().__init__(scene_id, detail)
+        self.scene_id = scene_id
+        self.detail = detail
+
+    def __str__(self) -> str:
+        return f"{self.scene_id}: {self.detail}"
+
+
+def default_jobs() -> int:
+    """Half the CPUs (manim and ffmpeg each use more than one), at most 8."""
+    return max(1, min(8, (os.cpu_count() or 1) // 2))
+
+
+def scenes_timed(
+    project: Path, scenes: list[VideoScene], timings: Timings
+) -> dict[str, SceneTiming] | None:
+    """Each scene's timing; None, after naming the tts step, when one has none."""
+    untimed = [s.id for s in scenes if s.id not in timings.scenes]
+    if untimed:
+        print(f"no timing for {', '.join(untimed)} in timings.json: "
+              f"run `forge video tts {project}`", file=sys.stderr)
+        return None
+    return {s.id: timings.scenes[s.id] for s in scenes}
+
+
+def is_stale(project: Path, scene_id: str, timing: SceneTiming) -> bool:
+    render_dir = project / "render"
+    out = render_dir / f"{scene_id}.mp4"
+    dump = render_dir / f"{scene_id}.json"
+    if not dump.exists():
+        return True
+    if not _fresh(out, project / "scenes.py", project.resolve().parent / "video_style.yaml"):
+        return True
+    return SceneTiming.model_validate_json(dump.read_text(encoding="utf-8")) != timing
 
 
 def render_scene(
-    project: Path, spec: VideoSpec, scene: VideoScene, duration: float
-) -> Path:
-    """Render one scene with manim into ``render/<id>.mp4`` (always)."""
+    project: Path, spec: VideoSpec, scene: VideoScene, timing: SceneTiming
+) -> list[str]:
+    """Render one scene into ``render/<id>.mp4`` (always); return its findings.
+
+    Each scene gets its own media directory: manim processes sharing one
+    corrupt each other's LaTeX files.
+    """
     project = project.resolve()  # manim runs with cwd=project
-    media = project / "render" / "_media"
-    env = {**os.environ, "FORGE_SCENE_DURATION": str(duration)}
-    _run(
+    media = project / "render" / "_media" / scene.id
+    env = {**os.environ, "FORGE_SCENE_ID": scene.id}
+    proc = subprocess.run(
         [sys.executable, "-m", "manim", f"-q{spec.quality}", "--disable_caching",
-         "--media_dir", str(media), "-o", scene.id, "scenes.py", scene.cls],
-        cwd=project, env=env,
+         "--progress_bar", "none", "--media_dir", str(media), "-o", scene.id,
+         "scenes.py", scene.cls],
+        cwd=project, env=env, capture_output=True, text=True,
     )
+    if proc.returncode != 0:
+        lines = (proc.stderr.strip() or proc.stdout.strip()).splitlines()
+        raise RenderFailed(scene.id, "\n".join(lines[-_TAIL:]))
     produced = list(media.glob(f"videos/scenes/*/{scene.id}.mp4"))
     if not produced:
-        raise RuntimeError(f"manim produced no {scene.id}.mp4 under {media}")
+        raise RenderFailed(scene.id, f"manim produced no {scene.id}.mp4 under {media}")
     # Several quality dirs can coexist; take the newest.
     newest = max(produced, key=lambda p: p.stat().st_mtime_ns)
     dest = project / "render" / f"{scene.id}.mp4"
     tmp = _partial(dest)
     shutil.copyfile(newest, tmp)
     tmp.replace(dest)
-    return dest
+    # Written last: a run killed before this point leaves the scene stale.
+    dump = project / "render" / f"{scene.id}.json"
+    tmp = _partial(dump)
+    tmp.write_text(timing.model_dump_json(), encoding="utf-8")
+    tmp.replace(dump)
+    return [line for line in proc.stderr.splitlines() if _FINDING.match(line)]
 
 
-def render(project: Path, only: str | None = None) -> int:
+def render(project: Path, only: str | None = None, jobs: int | None = None) -> int:
+    """Render the stale scenes, ``jobs`` at a time; 1 when any scene failed.
+
+    Layout and timing findings are printed under each scene; they are for the
+    author and do not fail the step.
+    """
     project = project.resolve()
     spec = load_spec(project)
-    durations = _read_durations(project)
     scenes = [s for s in spec.scenes if only in (None, s.id)]
     if only and not scenes:
         print(f"no scene {only!r} in video.yaml", file=sys.stderr)
         return 1
+    timed = scenes_timed(project, scenes, read_timings(project))
+    if timed is None:
+        return 1
+    stale = [s for s in scenes if is_stale(project, s.id, timed[s.id])]
+    if not stale:
+        return 0
     (project / "render").mkdir(exist_ok=True)
-    for scene in scenes:
-        out = project / "render" / f"{scene.id}.mp4"
-        wav = project / "audio" / f"{scene.id}.wav"
-        if _fresh(out, project / "scenes.py", wav):
-            continue
-        print(f"render: {scene.id}")
-        render_scene(project, spec, scene, durations[scene.id])
+    failed: list[str] = []
+    with ProcessPoolExecutor(max_workers=min(jobs or default_jobs(), len(stale))) as pool:
+        futures = {
+            pool.submit(render_scene, project, spec, s, timed[s.id]): s.id
+            for s in stale
+        }
+        for future in as_completed(futures):
+            scene_id = futures[future]
+            try:
+                findings = future.result()
+            except RenderFailed as e:
+                failed.append(scene_id)
+                print(f"render: {scene_id} FAILED\n{e.detail}", file=sys.stderr, flush=True)
+                continue
+            print("\n".join([f"render: {scene_id}", *(f"  {f}" for f in findings)]), flush=True)
+    if failed:
+        print(f"render: {len(failed)} scene(s) failed: {', '.join(failed)}", file=sys.stderr)
+        return 1
     return 0
