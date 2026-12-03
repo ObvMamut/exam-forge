@@ -37,12 +37,66 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
 WORKERS = Path(__file__).parent / "workers"
+
+
+def worker_pin(worker: str) -> str:
+    """The weights revision a worker pins (its ``REVISION``), read from the file: a worker
+    runs in its own venv and is never imported here."""
+    source = (WORKERS / worker).read_text(encoding="utf-8")
+    return re.search(r'^REVISION = "([0-9a-f]{40})"', source, re.M).group(1)
+
+
+_CC_BY = "https://creativecommons.org/licenses/by/4.0/"
+_OMNIVOICE = "https://huggingface.co/k2-fsa/OmniVoice"
+# The licences' own files at the pinned revisions, so the address moves with the pin.
+HIGGS_LICENCE_URL = f"{_OMNIVOICE}/blob/{worker_pin('omnivoice.py')}/audio_tokenizer/LICENSE"
+XTTS_LICENCE_URL = (
+    f"https://huggingface.co/coqui/XTTS-v2/blob/{worker_pin('xtts.py')}/LICENSE.txt"
+)
+CPML_PAGE = "https://tts-hub.github.io/cpml/"  # the same licence as a readable page
+
+
+@dataclass(frozen=True)
+class Acceptance:
+    """A licence the user accepts before forge installs the weights under it."""
+    licence: str
+    url: str  # the licence's own file, at the pinned revision
+    page: str  # the same licence as a readable page
+    variable: str  # set to 1 by the user, it counts as acceptance too
+
+
+# Engine -> the licence its weights need accepted. ``forge setup-video --accept-licence``
+# records the acceptance in ``cache_dir()/<engine>/licence-accepted``, which the worker
+# also reads.
+TO_ACCEPT: dict[str, Acceptance] = {
+    "xtts": Acceptance("Coqui Public Model License 1.0.0", XTTS_LICENCE_URL, CPML_PAGE,
+                       "COQUI_TOS_AGREED"),
+}
+ACCEPTED = "licence-accepted"
+
+
+def acceptance_record(name: str) -> Path:
+    return cache_dir() / name / ACCEPTED
+
+
+def licence_recorded(name: str) -> bool:
+    """Whether a record of the acceptance names the licence (an empty file does not)."""
+    record = acceptance_record(name)
+    return record.is_file() and TO_ACCEPT[name].licence in record.read_text(encoding="utf-8")
+
+
+def licence_accepted(name: str) -> bool:
+    """Whether the user has accepted the licence ``name``'s weights need (True when they
+    need none): the variable set to 1, or the record. The worker checks the same."""
+    need = TO_ACCEPT.get(name)
+    return need is None or os.environ.get(need.variable) == "1" or licence_recorded(name)
 
 
 @dataclass(frozen=True)
@@ -57,9 +111,9 @@ class EngineInfo:
     speed_control: bool  # honours --speed
     code_licence: str
     weights_licence: str  # piper's weights are its voices, each under its own licence
-    # The line ``forge video assemble`` puts in CREDITS.txt when the weights' licence asks
-    # for one with what the engine reads (an attribution, or the licence's address); "" when
-    # it asks for none.
+    # The lines ``forge video assemble`` puts in CREDITS.txt (one per line of the string)
+    # when the weights' licences ask for them with what the engine reads (an attribution,
+    # or the licence's address); "" when they ask for none.
     credit: str
     # Names what the worker makes of a text: part of every clip's cache key. It changes
     # whenever the worker's output for the same text, voice, seed and speed would change:
@@ -99,9 +153,10 @@ ENGINES: dict[str, EngineInfo] = {
         # repository (Higgs Audio 2) has a licence of its own.
         weights_licence="CC BY-NC (k2-fsa/OmniVoice), non-commercial use only, with an audio "
         "tokenizer under the Boson Higgs Audio 2 Community License",
-        credit="Speech synthesis: OmniVoice (k2-fsa), model weights from "
-        "https://huggingface.co/k2-fsa/OmniVoice, CC BY-NC as stated there: non-commercial "
-        "use only.",
+        credit=f"Speech synthesis: OmniVoice (k2-fsa), model weights from {_OMNIVOICE}, whose "
+        "model card states the licence CC BY-NC, without a version: non-commercial use only.\n"
+        "Audio tokenizer in those weights: Higgs Audio 2 (Boson AI), under the Boson Higgs "
+        f"Audio 2 Community License, {HIGGS_LICENCE_URL}",
         revision="omnivoice-16steps-3fc979d",
     ),
     "qwen3": EngineInfo(
@@ -130,7 +185,7 @@ ENGINES: dict[str, EngineInfo] = {
         "only",
         # The licence asks that whoever gets the output also gets its terms or their address.
         credit="Speech synthesis: XTTS-v2 (Coqui), under the Coqui Public Model License 1.0.0, "
-        "https://coqui.ai/cpml: non-commercial use only.",
+        f"{XTTS_LICENCE_URL} (readable at {CPML_PAGE}): non-commercial use only.",
         revision="xtts-6c2b0d7",
     ),
     "pocket": EngineInfo(
@@ -143,8 +198,7 @@ ENGINES: dict[str, EngineInfo] = {
         code_licence="MIT",
         weights_licence="CC BY 4.0 (kyutai/pocket-tts-without-voice-cloning)",
         credit="Speech synthesis: Pocket TTS by Kyutai, model weights from "
-        "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning, CC BY 4.0 "
-        "(https://creativecommons.org/licenses/by/4.0/).",
+        f"https://huggingface.co/kyutai/pocket-tts-without-voice-cloning, CC BY 4.0 ({_CC_BY}).",
         revision="pocket-1",
     ),
 }

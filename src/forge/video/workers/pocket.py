@@ -50,8 +50,9 @@ def _join_threads() -> None:
             thread.join(60)
 
 
-def _ungated_config(directory: str) -> str:
-    """The packaged config, rewritten to name only the ungated weights."""
+def _ungated_config(directory: str) -> tuple[str, str]:
+    """The packaged config, rewritten to name only the ungated weights; its path, and the
+    weights' ``hf://<repo>/<file>@<revision>``."""
     import pocket_tts
     import yaml
 
@@ -65,7 +66,13 @@ def _ungated_config(directory: str) -> str:
     path = os.path.join(directory, f"{MODEL}.yaml")
     with open(path, "w", encoding="utf-8") as f:
         yaml.safe_dump(config, f, allow_unicode=True)
-    return path
+    return path, config["weights_path"]
+
+
+def _not_cached(weights: str):
+    """``NotCached`` naming ``hf://<org>/<repo>/<file>@<revision>`` as repo@revision."""
+    where, _, revision = weights.removeprefix("hf://").partition("@")
+    return common.not_cached("pocket", "/".join(where.split("/")[:2]), revision)
 
 
 def main() -> int:
@@ -89,13 +96,19 @@ def main() -> int:
     with open(args.jobs, encoding="utf-8") as f:
         jobs = json.load(f)
 
+    from huggingface_hub.errors import LocalEntryNotFoundError
     from pocket_tts import TTSModel
     from pocket_tts.utils.utils import get_predefined_voice
 
     start = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix="forge-pocket-") as tmp:
-        model = TTSModel.load_model(config=_ungated_config(tmp))
-    state = model.get_state_for_audio_prompt(get_predefined_voice(language=MODEL, name=args.voice))
+        config, weights = _ungated_config(tmp)
+        try:
+            model = TTSModel.load_model(config=config)
+            voice = get_predefined_voice(language=MODEL, name=args.voice)
+            state = model.get_state_for_audio_prompt(voice)
+        except LocalEntryNotFoundError:
+            raise _not_cached(weights) from None
     rate = model.sample_rate
     load_s = time.perf_counter() - start
     for job in jobs:
@@ -111,4 +124,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(common.run(main, "pocket"))

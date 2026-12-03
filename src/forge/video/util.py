@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import shutil
 import subprocess
 import urllib.request
@@ -50,15 +51,23 @@ def _probe(path: Path) -> float:
 
 def _download(url: str, dest: Path) -> None:
     """Fetch ``url`` into ``dest`` through a ``.part`` file, so a broken download never
-    looks complete. A download shorter than the length the server announced is an
-    ``OSError`` (urllib itself returns a cut-off body as if it were whole)."""
+    looks complete. A download cut short is an ``OSError`` and leaves no ``.part``: shorter
+    than the length the server announced (urllib itself returns such a body as if it were
+    whole), or a chunked body that stops (``http.client.IncompleteRead``)."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".part")
-    with urllib.request.urlopen(url, timeout=60) as resp, tmp.open("wb") as out:
-        shutil.copyfileobj(resp, out)
-        announced = resp.headers.get("Content-Length")
-        written = out.tell()
-    if announced is not None and written != int(announced):
-        tmp.unlink()
-        raise OSError(f"{url}: got {written} bytes of the {announced} announced")
+    try:
+        with urllib.request.urlopen(url, timeout=60) as resp, tmp.open("wb") as out:
+            try:
+                shutil.copyfileobj(resp, out)
+            except http.client.IncompleteRead as exc:
+                got = out.tell() + len(exc.partial)
+                raise OSError(f"{url}: the download stopped after {got} bytes") from None
+            announced = resp.headers.get("Content-Length")
+            written = out.tell()
+        if announced is not None and written != int(announced):
+            raise OSError(f"{url}: got {written} bytes of the {announced} announced")
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     tmp.replace(dest)

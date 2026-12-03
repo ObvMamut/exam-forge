@@ -211,3 +211,20 @@ def test_unknown_language_and_no_candidate(monkeypatch, tmp_path, capsys):
     assert voice_test(tmp_path / "out", ["fake"], ["cml-fr-296-m"], "fr") == 1
     err = capsys.readouterr().err
     assert "no voice for fake in 'fr'" in err and "no engine and voice to test" in err
+
+
+def test_an_engine_whose_licence_is_not_accepted_is_skipped(monkeypatch, tmp_path, capsys):
+    # xtts installed but its licence not accepted: its worker would refuse, so it is left
+    # out with one line and the other engines' clips are made.
+    _register(monkeypatch, tmp_path, "fake")
+    monkeypatch.delenv("COQUI_TOS_AGREED", raising=False)
+    python = tmp_path / "cache" / "xtts" / "venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.touch()
+    out = tmp_path / "out"
+    assert voice_test(out, ["xtts", "fake"], ["a"], "fr") == 0
+    assert ("voice-test: skipping xtts: the Coqui Public Model License 1.0.0 has not been "
+            "accepted (`forge setup-video --engine xtts --accept-licence`)"
+            in capsys.readouterr().err.splitlines())
+    key = json.loads((out / "key.json").read_text(encoding="utf-8"))
+    assert [(v["engine"], v["voice"]) for v in key.values()] == [("fake", "a")]

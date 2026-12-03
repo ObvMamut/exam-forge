@@ -86,14 +86,13 @@ def main() -> int:
         jobs = json.load(f)
 
     import torch
-    from huggingface_hub import snapshot_download
     from omnivoice import OmniVoice
 
     device = common.device("omnivoice", args.device)
     gpu = device.startswith("cuda")
     start = time.perf_counter()
     model = OmniVoice.from_pretrained(
-        snapshot_download(REPO, revision=REVISION), device_map=device,
+        common.snapshot("omnivoice", REPO, REVISION), device_map=device,
         dtype=torch.float16 if gpu else torch.float32,
     )
     # Upstream encodes the reference with autograd on, which runs a 4 GB GPU out of memory.
