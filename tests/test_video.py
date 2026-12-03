@@ -147,9 +147,10 @@ def test_voice_url():
 
 def test_tts_names_the_voice_to_fetch(monkeypatch, tmp_path, capsys):
     """A missing voice tells the exact setup command, voice included."""
+    import forge.video.tts as tts_module
     from forge.video import pipeline
 
-    monkeypatch.setattr(pipeline, "voice_paths", lambda name: (tmp_path / "v.onnx", tmp_path / "v.onnx.json"))
+    monkeypatch.setattr(tts_module, "voice_paths", lambda name: (tmp_path / "v.onnx", tmp_path / "v.onnx.json"))
     (tmp_path / "video.yaml").write_text("title: T\nvoice: en_US-lessac-medium\nscenes: []\n", encoding="utf-8")
     assert pipeline.tts(tmp_path) == 1
     assert "run `forge setup-video --voice en_US-lessac-medium`" in capsys.readouterr().err
@@ -208,6 +209,7 @@ def test_tts_passes_length_scale(monkeypatch, tmp_path):
     import types
     import wave
 
+    import forge.video.tts as tts_module
     from forge.video import pipeline
 
     seen = []
@@ -235,7 +237,7 @@ def test_tts_passes_length_scale(monkeypatch, tmp_path):
     voice = (tmp_path / "v.onnx", tmp_path / "v.onnx.json")
     for p in voice:
         p.write_text("x")
-    monkeypatch.setattr(pipeline, "voice_paths", lambda name: voice)
+    monkeypatch.setattr(tts_module, "voice_paths", lambda name: voice)
 
     for yaml_extra, expected in (("length_scale: 1.3\n", 1.3), ("", None)):
         proj = tmp_path / f"p{len(seen)}"
@@ -249,3 +251,81 @@ def test_tts_passes_length_scale(monkeypatch, tmp_path):
         assert seen[-1] == expected
         with wave.open(str(proj / "audio" / "a.wav")) as w:
             assert w.getnframes() == 500
+
+
+def test_length_scale_converts_to_speed():
+    from forge.video.spec import VideoSpec
+
+    spec = VideoSpec.model_validate({"title": "T", "length_scale": 1.25})
+    assert spec.speed == pytest.approx(0.8)
+
+
+def test_speed_and_length_scale_together_is_an_error():
+    from pydantic import ValidationError
+
+    from forge.video.spec import VideoSpec
+
+    with pytest.raises(ValidationError, match="not both"):
+        VideoSpec.model_validate({"title": "T", "speed": 1.0, "length_scale": 1.25})
+
+
+def test_old_video_yaml_loads(tmp_path):
+    from forge.video.spec import load_spec
+
+    (tmp_path / "video.yaml").write_text(
+        "title: T\nvoice: en_US-lessac-medium\nlength_scale: 1.25\n"
+        "scenes:\n  - id: a\n    cls: S1\n    narration: Bonjour.\n",
+        encoding="utf-8",
+    )
+    spec = load_spec(tmp_path)
+    assert spec.engine == "piper"
+    assert spec.speed == pytest.approx(0.8)
+    assert spec.voice == "en_US-lessac-medium"
+    assert spec.scenes[0].chapter is None
+    assert (spec.seed, spec.pause_sentence, spec.pause_scene, spec.qc_max_wer) == (
+        1234, 0.4, 1.0, 0.2,
+    )
+    assert spec.pronunciation == {}
+
+
+def test_timings_round_trip(tmp_path):
+    from forge.video.spec import (
+        SceneTiming, SentenceTiming, Timings, read_timings, write_timings,
+    )
+
+    timings = Timings(scenes={
+        "a": SceneTiming(duration=3.5, sentences=[
+            SentenceTiming(text="Bonjour.", start=0.0, end=1.2),
+            SentenceTiming(text="Merci.", start=1.6, end=2.5),
+        ]),
+    })
+    write_timings(tmp_path, timings)
+    assert json.loads((tmp_path / "timings.json").read_text()) == {
+        "scenes": {"a": {"duration": 3.5, "sentences": [
+            {"text": "Bonjour.", "start": 0.0, "end": 1.2},
+            {"text": "Merci.", "start": 1.6, "end": 2.5},
+        ]}},
+    }
+    assert read_timings(tmp_path) == timings
+
+
+def test_read_timings_missing_names_the_tts_step(tmp_path):
+    from forge.video.spec import read_timings
+
+    with pytest.raises(SystemExit, match="forge video tts"):
+        read_timings(tmp_path)
+
+
+def test_unchanged_timings_keep_the_file_mtime(tmp_path):
+    import os
+
+    from forge.video.spec import SceneTiming, Timings, write_timings
+
+    timings = Timings(scenes={"a": SceneTiming(duration=1.0, sentences=[])})
+    write_timings(tmp_path, timings)
+    path = tmp_path / "timings.json"
+    os.utime(path, ns=(1_000_000_000, 1_000_000_000))
+    write_timings(tmp_path, timings)
+    assert path.stat().st_mtime_ns == 1_000_000_000
+    write_timings(tmp_path, Timings(scenes={"a": SceneTiming(duration=2.0, sentences=[])}))
+    assert path.stat().st_mtime_ns != 1_000_000_000
