@@ -24,6 +24,7 @@ from forge.exam.render import (
     render_exam,
     sujet_page_count,
 )
+from forge.exam.selfcheck import PREDATES_MARKING
 from forge.exam.verify import verify_exam, write_log
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -415,7 +416,7 @@ def many_answer_spaces(spec: dict) -> None:
     """Five 10 cm answer spaces: the sujet runs to more pages than its short correction."""
     item = {
         "kind": "question", "points": 2, "pattern": "mean-variance", "solution": "s", "ref": "r", "trap": "t",
-        "space": "L",
+        "space": "L", "marking": [{"points": 2, "for": "m"}], "hint": "h",
     }
     spec["exercises"][0]["intro"] = "Cinq questions."
     spec["exercises"][0]["body"] = [{**item, "prompt": f"Question numéro {i}"} for i in range(5)]
@@ -515,7 +516,7 @@ def test_cli_render_refuses_without_verify_log(exam, course_dir, capsys):
     assert main(["render", str(exam), "--course", str(course_dir)]) == 1
     err = capsys.readouterr().err
     assert "forge verify" in err and "verify.log" in err
-    assert not (exam / "sujet.pdf").exists()
+    assert not [p for p in ("sujet.pdf", "corrige.pdf", "indices.pdf") if (exam / p).exists()]
 
 
 @pytest.mark.parametrize("name", ["spec.yaml", "exam.py"])
@@ -613,3 +614,82 @@ def test_english_course_without_labels_gets_english_words(exam, course_dir):
     assert "Solutions" in corrige and "Solution:" in corrige and "Reference:" in corrige
     for french in ("Durée :", "Corrigé", "Référence", "Ce sujet", "Exercice"):  # title "Durées de trajet" is spec text
         assert french not in sujet + corrige
+
+
+# --- marking scheme and hints ----------------------------------------------------------
+
+HINTS = [
+    "Calculer d'abord la moyenne, puis les écarts à la moyenne.",
+    "Soustraire à chaque durée la moyenne de la série, puis appeler \\texttt{plt.hist}.",
+    "Partir de la moyenne et de l'écart-type corrigé de l'exercice 1.",
+]
+# Only in the correction: a solution, a ref, a trap, a marking line, the code.
+CORRECTION_ONLY = ["n - 1 = 39", "TEST101 ch", "Diviser par", "les étiquettes des deux axes", "return x - np.mean(x)"]
+
+
+def test_corrige_prints_the_marking_scheme_under_each_solution(exam, course):
+    corrige = build_tex(exam, course, "corrige")
+    assert corrige.count(r"\textbf{Barème :}") == 3
+    box = corrige.split(r"\begin{solutionbox}")[2].split(r"\end{solutionbox}")[0]  # Code 1.2
+    assert box.index(r"\end{lstlisting}") < box.index("Barème") < box.index("Référence")
+    assert r"\item \texttt{centrer} renvoie les écarts à la moyenne\hfill 4~pt." in box
+    assert r"\item l'histogramme de \texttt{centrer(duree)}\hfill 3~pt." in box
+    first = corrige.split(r"\begin{solutionbox}")[1]
+    assert r"\item la moyenne $\bar{x}$\hfill 0,5~pt." in first  # French decimal comma
+    assert "Barème" not in build_tex(exam, course, "sujet")
+
+
+def test_hints_source_holds_the_hints_and_no_correction(exam, course):
+    tex = build_tex(exam, course, "indices", sujet_pages=3)
+    assert "Examen final --- Indices" in tex
+    assert "Le sujet comporte 3 pages." in tex
+    for hint in HINTS:
+        assert hint in tex
+    assert r"\textbf{\color{navy}Code 1.2 (9 pt.) :} Soustraire" in tex
+    assert [s for s in CORRECTION_ONLY + ["Solution", "Barème", r"\begin{solutionbox}", "Calculer la moyenne"] if s in tex] == []
+    assert r"\vspace{3cm}" not in tex and r"\includepdf" not in tex
+
+
+def test_marking_and_hints_labels_in_english(exam, course_dir):
+    edit_course(course_dir, lambda d: d.update(language="en"))
+    course = load_course(course_dir)
+    assert r"\textbf{Marking scheme:}" in build_tex(exam, course, "corrige")
+    assert "Examen final --- Hints" in build_tex(exam, course, "indices")
+    assert r"\item la moyenne $\bar{x}$\hfill 0.5~pts" in build_tex(exam, course, "corrige")
+
+
+@needs_latex
+def test_cli_render_writes_the_hints_sheet(exam, course_dir):
+    fake_refcard(course_dir / "refcard.pdf", pages=2)
+    verified(exam, course_dir)
+    assert main(["render", str(exam), "--course", str(course_dir)]) == 0
+    text = flat(pdf_text(exam / "indices.pdf"))
+    assert "Examen final — Indices" in text
+    assert "Question 1.1 (1 pt.) : Calculer d’abord la moyenne, puis les écarts à la moyenne." in text
+    assert "Code 1.2 (9 pt.) : Soustraire à chaque durée" in text
+    assert "fake card" not in text  # the reference card goes with the paper and the correction
+    assert [s for s in ("en divisant par", "TEST101 ch", "Diviser par", "étiquettes des deux axes") if s in text] == []
+    assert pages_stated(exam / "indices.pdf") == len(PdfReader(exam / "sujet.pdf").pages) - 2
+    corrige = flat(pdf_text(exam / "corrige.pdf"))
+    assert "Barème :" in corrige and "les étiquettes des deux axes 2 pt." in corrige
+
+
+@needs_latex
+def test_exam_written_before_marking_and_hints_verifies_and_renders(exam, course_dir, capsys):
+    """An exam from before marking, hint and answer: one warning at verify, then sujet and corrigé."""
+    def strip(spec):
+        for ex in spec["exercises"]:
+            for item in ex["body"]:
+                for key in ("marking", "hint", "answer"):
+                    item.pop(key, None)
+
+    edit_spec(exam, strip)
+    report = verify_exam(exam, load_course(course_dir))
+    assert report.ok, report.text()
+    assert PREDATES_MARKING in report.warnings
+    write_log(exam, report)
+    assert main(["render", str(exam), "--course", str(course_dir)]) == 0
+    assert (exam / "sujet.pdf").is_file() and (exam / "corrige.pdf").is_file()
+    assert not (exam / "indices.pdf").exists()
+    assert "no hint: indices.pdf not written" in capsys.readouterr().err
+    assert "Barème" not in flat(pdf_text(exam / "corrige.pdf"))

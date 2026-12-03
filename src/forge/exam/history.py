@@ -4,7 +4,9 @@ The exam skill runs ``forge history recent`` before planning an exam and
 ``forge history add <exam_dir>`` once the exam is verified and rendered (``add``
 refuses an exam whose ``verify.log`` is missing, failing or stale). The
 history is a JSON list in file order, oldest first; it normally lives at
-``exams/history.json``, next to the exam directories.
+``exams/history.json``, next to the exam directories. ``sat`` says whether the
+solver (``claude -p``) sat the exam as verified: its ``sit.json``, not one scored from
+a ``--reply`` file.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ class HistoryEntry(BaseModel):
     context_summary: str
     patterns: list[str]  # one pattern id per gradable item, in exam order
     created: str  # local time, ISO 8601 with offset
+    sat: bool = False  # the solver's sit.json bound to the recorded spec existed (older entries: false)
 
 
 def _load(history_path: Path) -> list[HistoryEntry]:
@@ -45,7 +48,7 @@ def _load(history_path: Path) -> list[HistoryEntry]:
     return [HistoryEntry.model_validate(entry) for entry in data]
 
 
-def record(history_path: Path, spec: ExamSpec, exam_dir: Path) -> None:
+def record(history_path: Path, spec: ExamSpec, exam_dir: Path, *, sat: bool = False) -> None:
     """Append ``spec``'s entry; an entry for the same directory is replaced and moves last."""
     history_path = Path(history_path)
     where = os.path.relpath(Path(exam_dir).resolve(), history_path.parent.resolve())
@@ -57,6 +60,7 @@ def record(history_path: Path, spec: ExamSpec, exam_dir: Path) -> None:
         context_summary=spec.context_summary,
         patterns=[item.pattern for _, item in item_numbers(spec)],
         created=datetime.now().astimezone().isoformat(timespec="seconds"),
+        sat=sat,
     )
     entries = [e for e in _load(history_path) if e.dir != where] + [entry]
     history_path.parent.mkdir(parents=True, exist_ok=True)
@@ -84,12 +88,14 @@ def _cmd_add(args: argparse.Namespace) -> int:
     import yaml
 
     from forge.exam.render import RenderError, check_verified
+    from forge.exam.sit import sit_matches
 
     exam_dir = Path(args.exam_dir)
     history = Path(args.history) if args.history else exam_dir.resolve().parent / "history.json"
     try:
-        check_verified(exam_dir)  # only verified exams enter the history
-        record(history, load_spec(exam_dir / "spec.yaml"), exam_dir)
+        state = check_verified(exam_dir)  # only verified exams enter the history
+        sat = sit_matches(exam_dir, state["hashes"])
+        record(history, load_spec(exam_dir / "spec.yaml"), exam_dir, sat=sat)
     except (OSError, ValueError, yaml.YAMLError, RenderError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

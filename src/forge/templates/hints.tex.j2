@@ -1,0 +1,17 @@
+<% extends "exam.tex.j2" %>
+<# The hints sheet (indices.pdf): the paper's header, then each item's head and hint, under
+   its exercise's heading. Only the hint is printed: never a solution, a ref or a trap. #>
+<% block body %>
+<% for ex in exercises %>
+
+\Needspace{4\baselineskip}
+\bigskip
+\noindent{\color{navy}\large << labels.exercise >> << ex.number >><< colon >> << ex.title >>}\\[-6pt]
+{\color{navy}\rule{\linewidth}{0.5pt}}
+
+<% for b in ex.blocks if b.kind == "item" %>
+\noindent\textbf{\color{navy}<< b.head >>} << b.hint >>\par
+
+<% endfor %>
+<% endfor %>
+<% endblock %>

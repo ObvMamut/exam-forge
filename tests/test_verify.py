@@ -20,6 +20,7 @@ from forge.cli import main
 from forge.course import load_course
 from forge.exam import verify
 from forge.exam.compare import close
+from forge.exam.selfcheck import PREDATES_MARKING, selfcheck
 from forge.exam.verify import verify_exam
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -145,6 +146,7 @@ def test_total_points_mismatch_fails(exam, course):
     def change(spec):
         spec["exercises"][1]["points"] = 11
         body(spec, 1, 1)["points"] = 11
+        body(spec, 1, 1)["marking"][0]["points"] += 1  # the item's marking still adds up
 
     edit_spec(exam, change)
     report = verify_exam(exam, course)
@@ -939,3 +941,175 @@ def test_edit_in_same_second_is_not_hidden_by_bytecode_cache(exam, course):
     assert report.ok
     assert not report.values["moyenne"].startswith("21.627")
     assert not (exam / "__pycache__").exists()
+
+
+# --- marking, hint, answer ----------------------------------------------------------
+
+
+def strip_new_keys(spec) -> None:
+    """The spec as written before marking, hint and answer existed."""
+    for ex in spec["exercises"]:
+        for item in ex["body"]:
+            for key in ("marking", "hint", "answer"):
+                item.pop(key, None)
+
+
+PRESENCE_ERRORS = [
+    "Question 1.1: no marking (one line per point a marker awards)",
+    "Question 1.1: no hint",
+    "Question 1.1: numeric but no answer (the final number, an expression over the build values)",
+    "Code 1.2: no marking (one line per point a marker awards)",
+    "Code 1.2: no hint",
+    "Question 2.1: no marking (one line per point a marker awards)",
+    "Question 2.1: no hint",
+    "Question 2.1: numeric but no answer (the final number, an expression over the build values)",
+]
+
+
+def test_exam_written_before_marking_and_hints_passes_with_one_warning(exam, course, capsys):
+    edit_spec(exam, strip_new_keys)
+    report = verify_exam(exam, course)
+    assert report.ok, report.text()
+    assert report.warnings == [PREDATES_MARKING]
+    assert main(["verify", str(exam), "--course", str(COURSE)]) == 0
+    log = (exam / "verify.log").read_text(encoding="utf-8")
+    assert log.splitlines()[:2] == ["OK: 0 errors, 1 warning", f"warning: {PREDATES_MARKING}"]
+    assert [e for e in PRESENCE_ERRORS if e in log] == []
+
+
+def test_selfcheck_keeps_the_presence_rules_for_an_old_exam(exam):
+    edit_spec(exam, strip_new_keys)
+    assert selfcheck(exam) == PRESENCE_ERRORS
+
+
+def test_one_new_key_makes_every_missing_one_an_error(exam, course):
+    """As soon as one item has a marking, a hint or an answer, every item needs all three."""
+    def one_hint(spec):
+        strip_new_keys(spec)
+        body(spec, 0, 1)["hint"] = "Calculer d'abord la moyenne."
+
+    edit_spec(exam, one_hint)
+    report = verify_exam(exam, course)
+    assert not report.ok
+    assert report.errors == [f"selfcheck: {e}" for e in PRESENCE_ERRORS if e != "Question 1.1: no hint"]
+    assert PREDATES_MARKING not in report.warnings
+
+
+def test_empty_marking_list_is_a_new_key(exam, course):
+    def empty_marking(spec):
+        strip_new_keys(spec)
+        body(spec, 1, 1)["marking"] = []
+
+    edit_spec(exam, empty_marking)
+    errors = verify_exam(exam, course).errors
+    assert "selfcheck: Question 2.1: no marking (one line per point a marker awards)" in errors
+    assert len(errors) == len(PRESENCE_ERRORS)
+
+
+def test_out_of_scope_pattern_fails_an_old_exam_too(exam, tmp_path):
+    course_dir = tmp_path / "course"
+    shutil.copytree(COURSE, course_dir)
+    path = course_dir / "blueprint.json"
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        '"id": "confidence-interval",', '"id": "confidence-interval", "out_of_scope": true,'), encoding="utf-8")
+    edit_spec(exam, strip_new_keys)
+    report = verify_exam(exam, load_course(course_dir))
+    assert report.errors == [
+        "selfcheck: Question 2.1: pattern 'confidence-interval' is out of scope in the blueprint "
+        "(the course no longer covers it)"
+    ]
+    assert report.warnings == [PREDATES_MARKING]
+
+
+def test_marking_must_sum_to_the_item_points(exam, course):
+    edit_spec(exam, lambda spec: body(spec, 1, 1)["marking"].append({"points": 0.5, "for": "la rédaction"}))
+    report = verify_exam(exam, course)
+    assert report.errors == ["Question 2.1: marking sums to 10.5 points, but the item is worth 10"]
+
+
+@pytest.mark.parametrize(("excess", "ok"), [(1e-12, True), (1e-8, False)])
+def test_marking_sum_tolerance(exam, course, excess, ok):
+    marks = [{"points": 0.5, "for": "la moyenne"}, {"points": 0.5 + excess, "for": "l'écart-type"}]
+    edit_spec(exam, lambda spec: body(spec, 0, 1).update(marking=marks))
+    assert verify_exam(exam, course).ok is ok
+
+
+@pytest.mark.parametrize(
+    ("answer", "message"),
+    [
+        ("nope", "Question 1.1: answer `nope` raised NameError: name 'nope' is not defined"),
+        ("'4.9'", "Question 1.1: answer `'4.9'` gives 4.9 (str), not a number"),
+        ("ecart_type > 0", "Question 1.1: answer `ecart_type > 0` gives True (bool), not a number"),
+        ("duree", "(ndarray), not a number"),
+        ("ecart_type / 0.0", "Question 1.1: answer `ecart_type / 0.0` raised ZeroDivisionError"),
+        ("np.nan * n", "Question 1.1: answer `np.nan * n` gives nan, not a finite number"),
+    ],
+    ids=["undefined", "string", "bool", "array", "raises", "nan"],
+)
+def test_answer_must_be_a_finite_number(exam, course, answer, message):
+    edit_spec(exam, lambda spec: body(spec, 0, 1).update(answer=answer))
+    report = verify_exam(exam, course)
+    assert not report.ok
+    assert len(report.errors) == 1 and message in report.errors[0], report.errors
+
+
+def test_answer_evaluates_in_the_check_namespace(exam, course):
+    """Bare names, v as a dict, np: as in a check's expect."""
+    from forge.exam.spec import load_spec
+
+    edit_spec(exam, lambda spec: body(spec, 0, 1).update(answer='np.float32(v["ecart_type"]) + 0 * n'))
+    assert verify_exam(exam, course).ok
+    answers = verify.evaluate_answers(load_spec(exam / "spec.yaml"), verify.run_build(exam))
+    assert answers["1.1"] == (pytest.approx(4.922839888123781), None)
+    assert answers["2.1"] == (pytest.approx(20.101896112925637), None)
+    assert set(answers) == {"1.1", "2.1"}  # Code items have no answer
+
+
+@pytest.mark.parametrize("where", ["hint", "marking"])
+def test_hint_and_marking_are_templated_and_checked_like_prompts(exam, course, where):
+    def change(spec):
+        q = body(spec, 0, 1)
+        text = "Le quantile << v.z | num(2) >>, soit 1.5 fois << 21.63 | num(2) >>."
+        if where == "hint":
+            q["hint"] = text
+        else:
+            q["marking"][0]["for"] = text
+
+    edit_spec(exam, change)
+    report = verify_exam(exam, course)
+    field = "hint" if where == "hint" else "marking 1"
+    assert f"selfcheck: Question 1.1 {field}: << 21.63 | num(2) >> types the number 21.63: return it from build() and print it from v" in report.errors
+    assert "selfcheck: Question 1.1: printed v.z not covered by its checks" in report.errors
+    assert "Question 1.1: literal 1.5 not templated" in report.warnings
+
+
+@pytest.mark.parametrize("where", ["hint", "marking"])
+def test_hint_and_marking_must_render(exam, course, where):
+    def change(spec):
+        q = body(spec, 0, 1)
+        if where == "hint":
+            q["hint"] = "<< v.nope | num(2) >>"
+        else:
+            q["marking"][1]["for"] = "<< v.nope | num(2) >>"
+
+    edit_spec(exam, change)
+    field = "hint" if where == "hint" else "marking 2"
+    assert any(e.startswith(f"Question 1.1 {field}: UndefinedError") for e in verify_exam(exam, course).errors)
+
+
+def test_out_of_scope_pattern_fails_verify(exam, tmp_path):
+    course_dir = tmp_path / "course"
+    shutil.copytree(COURSE, course_dir)
+    path = course_dir / "blueprint.json"
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        '"id": "confidence-interval",', '"id": "confidence-interval", "out_of_scope": true,'), encoding="utf-8")
+    report = verify_exam(exam, load_course(course_dir))
+    assert report.errors == [
+        "selfcheck: Question 2.1: pattern 'confidence-interval' is out of scope in the blueprint "
+        "(the course no longer covers it)"
+    ]
+
+
+def test_answer_too_large_for_a_float_is_not_finite(exam, course):
+    edit_spec(exam, lambda spec: body(spec, 0, 1).update(answer="10 ** 400"))
+    assert verify_exam(exam, course).errors == ["Question 1.1: answer `10 ** 400` gives 1" + "0" * 98 + "…, not a finite number"]

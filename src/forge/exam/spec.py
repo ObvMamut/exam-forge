@@ -25,7 +25,17 @@ class Check(_Strict):
     timeout: float = Field(default=10.0, gt=0, le=600)  # seconds
 
 
+class Mark(_Strict):
+    """One line of an item's marking scheme: ``points`` for ``for`` (what a marker ticks)."""
+
+    points: float = Field(gt=0)
+    for_: str = Field(alias="for")
+
+
 class Question(_Strict):
+    """``answer`` is a Python expression over the build values (as in a check) giving the
+    final number the question asks for; ``forge exam sit`` scores the solver against it."""
+
     kind: Literal["question"]
     points: float = Field(gt=0)
     pattern: str
@@ -36,6 +46,9 @@ class Question(_Strict):
     ref: str
     trap: str | None = None
     space: Literal["S", "M", "L"] = "M"
+    marking: list[Mark] = Field(default_factory=list)
+    hint: str | None = None
+    answer: str | None = None
 
     @model_validator(mode="after")
     def _numeric_needs_checks(self) -> Question:
@@ -55,6 +68,8 @@ class Code(_Strict):
     ref: str
     trap: str | None = None
     space: Literal["S", "M", "L"] = "M"
+    marking: list[Mark] = Field(default_factory=list)
+    hint: str | None = None
 
 
 class Text(_Strict):

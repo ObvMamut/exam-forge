@@ -1,13 +1,15 @@
-"""``forge render``: compile an exam's blank paper and correction with XeLaTeX.
+"""``forge render``: compile an exam's blank paper, correction and hints with XeLaTeX.
 
 The exam directory holds ``exam.py`` and ``spec.yaml`` (see ``forge verify``).
 ``render_exam`` rebuilds the values ``v`` with ``run_build``, fills
-``templates/exam.tex.j2`` and runs ``latexmk`` in ``exam_dir/build/``; the PDF is
-copied to ``exam_dir/<which>.pdf``.
+``templates/exam.tex.j2`` (``hints.tex.j2`` for the hints sheet) and runs ``latexmk``
+in ``exam_dir/build/``; the PDF is copied to ``exam_dir/<which>.pdf``: ``sujet`` (the
+blank paper), ``corrige`` (a solution box, with the marking scheme, under every item)
+and ``indices`` (the paper's header, then each item's head and hint).
 
 ``forge render`` (the CLI) first checks that the last ``forge verify`` passed on these
 very sources and course (``check_verified``), then builds once and refuses values that
-differ from the ones verify checked.
+differ from the ones verify checked (``verified_build``).
 
 Spec text is LaTeX already and is rendered as is. Plain strings (course header,
 labels, the ``tex`` filter on data values) are escaped.
@@ -26,7 +28,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import jinja2
 
-from forge.course import exam_labels
+from forge.course import exam_labels, load_course
 from forge.exam.spec import Code, ExamSpec, Figure, Question, Text, item_numbers, load_spec
 from forge.exam.textfmt import make_env, tex
 from forge.exam.verify import (
@@ -43,7 +45,7 @@ from forge.exam.verify import (
 if TYPE_CHECKING:
     from forge.course import Course
 
-Which = Literal["sujet", "corrige"]
+Which = Literal["sujet", "corrige", "indices"]
 LATEX_TIMEOUT = 300.0  # seconds
 LOG_TAIL = 30
 REFCARD = "refcard.pdf"
@@ -115,8 +117,13 @@ def _header(
 
 
 def _blocks(
-    spec: ExamSpec, labels: dict[str, str], language: str, render: Any
+    spec: ExamSpec, labels: dict[str, str], language: str, render: Any, which: Which = "sujet"
 ) -> list[dict[str, Any]]:
+    """The exercises as the template prints them; an item holds only what ``which`` shows.
+
+    Every item has its head, prompt and answer space; the solution, code, ref, trap and
+    marking come only with ``corrige``, the hint only with ``indices``.
+    """
     numbers = {id(item): n for n, item in item_numbers(spec)}
     exercises: list[dict[str, Any]] = []
     for i, ex in enumerate(spec.exercises, start=1):
@@ -137,18 +144,26 @@ def _blocks(
                 assert isinstance(item, (Question, Code))
                 word = labels["code" if isinstance(item, Code) else "question"]
                 head = f"{word} {numbers[id(item)]} ({_points(item.points, language)} {labels['points']})"
-                blocks.append(
-                    {
-                        "kind": "item",
-                        "head": head + _colon(language),
-                        "prompt": render(item.prompt),
+                block = {
+                    "kind": "item",
+                    "head": head + _colon(language),
+                    "prompt": render(item.prompt),
+                    "space": SPACE_CM[item.space],
+                }
+                if which == "corrige":
+                    block |= {
                         "solution": render(item.solution),
                         "code": item.code.rstrip("\n") if isinstance(item, Code) else "",
                         "ref": render(item.ref),
                         "trap": render(item.trap) if item.trap else "",
-                        "space": SPACE_CM[item.space],
+                        "marking": [
+                            {"what": render(m.for_), "points": _points(m.points, language)}
+                            for m in item.marking
+                        ],
                     }
-                )
+                elif which == "indices":
+                    block["hint"] = render(item.hint) if item.hint else ""
+                blocks.append(block)
         exercises.append(
             {
                 "number": i,
@@ -171,6 +186,25 @@ def _colon(language: str) -> str:
     return " :" if language == "fr" else ":"
 
 
+def _labels(course: Course) -> dict[str, str]:
+    """The exam's words, escaped for LaTeX."""
+    return {k: tex(w) for k, w in exam_labels(course.config).items()}
+
+
+def printed_exercises(spec: ExamSpec, course: Course, v: dict[str, Any], which: Which) -> list[dict[str, Any]]:
+    """The exercises as ``which`` prints them, every text templated with the values ``v``.
+
+    ``forge exam sit`` builds the solver's paper from the ``sujet`` ones: what a
+    student reads, nothing more (see ``_blocks``).
+    """
+    spec_env = make_env()  # guarded: data strings must use | tex
+
+    def render(text: str) -> str:
+        return spec_env.from_string(text).render(v=v)
+
+    return _blocks(spec, _labels(course), course.config.language, render, which)
+
+
 def build_tex(
     exam_dir: Path,
     course: Course,
@@ -184,30 +218,28 @@ def build_tex(
     """The LaTeX source of ``which``; ``values`` defaults to ``run_build(exam_dir)``.
 
     The pages line states the number of body pages of the *sujet*: the sujet counts
-    them itself (``\\pageref``); the corrigé prints ``sujet_pages``, and has no pages
-    line when it is not given, as its own page count would be wrong.
+    them itself (``\\pageref``); the corrigé and the hints print ``sujet_pages``, and
+    have no pages line when it is not given, as their own page count would be wrong.
     """
     exam_dir = Path(exam_dir)
     spec = load_spec(exam_dir / "spec.yaml")
     v = run_build(exam_dir) if values is None else values
     language = course.config.language
-    labels = {k: tex(w) for k, w in exam_labels(course.config).items()}
-    spec_env = make_env()  # guarded: data strings must use | tex
-
-    def render(text: str) -> str:
-        return spec_env.from_string(text).render(v=v)
-
+    labels = _labels(course)
     pages = rf"\pageref{{{PAGES_LABEL}}}" if which == "sujet" else (
         str(sujet_pages) if sujet_pages is not None else None
     )
     env = make_env(jinja2.PackageLoader("forge", "templates"), guard=False)
-    return env.get_template("exam.tex.j2").render(
+    template = "hints.tex.j2" if which == "indices" else "exam.tex.j2"
+    subtitle = {"sujet": "", "corrige": labels["correction"], "indices": labels["hints"]}[which]
+    return env.get_template(template).render(
         babel=BABEL.get(language, "english"),
         corrige=which == "corrige",
+        subtitle=subtitle,
         colon=_colon(language),
         header=_header(course, spec, today or date.today(), pages, which),
         labels=labels,
-        exercises=_blocks(spec, labels, language, render),
+        exercises=printed_exercises(spec, course, v, which),
         refcard=refcard,
     )
 
@@ -250,6 +282,31 @@ def check_verified(exam_dir: Path, course_dir: Path | None = None) -> dict[str, 
     return state
 
 
+def verified_build(exam_dir: Path, course_dir: Path) -> tuple[dict[str, Any], Course, dict[str, Any]]:
+    """The verify state, the course and a fresh build's values of a verified exam.
+
+    ``RenderError`` unless the last verify still holds (``check_verified``) and
+    ``build()`` gives exactly the values it checked.
+    """
+    state = check_verified(exam_dir, course_dir)
+    course = load_course(Path(course_dir))
+    values = run_build(exam_dir)
+    changed = changed_values(state, values)
+    if changed:
+        raise RenderError(
+            "build() is not deterministic: it gave other values than at verify for "
+            f"{', '.join(changed)}. Draw all randomness from np.random.default_rng(SEED), "
+            "read no clock, never iterate a set; then run forge verify again"
+        )
+    return state, course, values
+
+
+def refcard_pdf(course: Course) -> Path | None:
+    """The reference card students get with the paper (``forge split`` writes it), if any."""
+    card = course.dir / REFCARD
+    return card if card.is_file() else None
+
+
 def render_exam(
     exam_dir: Path,
     course: Course,
@@ -264,12 +321,13 @@ def render_exam(
     ``values`` are the exam values (``run_build`` is called if omitted); pass
     them to render several PDFs from a single build.
 
-    The corrigé states the page count of the sujet. Pass ``sujet_pages`` (see
-    ``sujet_page_count``); if it is omitted the sujet is rendered first, with the same
-    values, and its count is used (so ``sujet.pdf`` is rewritten as a side effect).
+    The corrigé and the hints state the page count of the sujet. Pass ``sujet_pages``
+    (see ``sujet_page_count``); if it is omitted the sujet is rendered first, with the
+    same values, and its count is used (so ``sujet.pdf`` is rewritten as a side effect).
+    The reference card is appended to the sujet and the corrigé.
     """
     exam_dir = Path(exam_dir).resolve()
-    if which == "corrige" and sujet_pages is None:
+    if which != "sujet" and sujet_pages is None:
         if values is None:
             values = run_build(exam_dir)
         render_exam(exam_dir, course, "sujet", today, values=values)
@@ -277,9 +335,9 @@ def render_exam(
     (exam_dir / f"{which}.pdf").unlink(missing_ok=True)  # a failed render leaves no old PDF
     build = exam_dir / "build"
     build.mkdir(exist_ok=True)
-    card_src = course.dir / REFCARD
+    card_src = refcard_pdf(course)
     card_name = None
-    if card_src.is_file():
+    if card_src is not None and which != "indices":
         shutil.copyfile(card_src, build / REFCARD)
         card_name = REFCARD
     source = build_tex(
@@ -329,26 +387,21 @@ def _tail(log: Path, proc: subprocess.CompletedProcess[str]) -> str:
 def _cmd_render(args: argparse.Namespace) -> int:
     import yaml
 
-    from forge.course import load_course
-
     exam_dir = Path(args.exam_dir)
     if not exam_dir.is_dir():
         print(f"error: {exam_dir} is not a directory", file=sys.stderr)
         return 1
     try:
-        state = check_verified(exam_dir, Path(args.course))
-        course = load_course(Path(args.course))
-        values = run_build(exam_dir)  # one build, shared by both PDFs
-        changed = changed_values(state, values)
-        if changed:
-            raise RenderError(
-                "build() is not deterministic: render got other values than verify for "
-                f"{', '.join(changed)}. Draw all randomness from np.random.default_rng(SEED), "
-                "read no clock, never iterate a set; then run forge verify again"
-            )
+        _, course, values = verified_build(exam_dir, Path(args.course))  # one build for every PDF
         print(render_exam(exam_dir, course, "sujet", values=values))
-        pages = sujet_page_count(exam_dir)  # the corrigé states the sujet's count
+        pages = sujet_page_count(exam_dir)  # the corrigé and the hints state the sujet's count
         print(render_exam(exam_dir, course, "corrige", values=values, sujet_pages=pages))
+        spec = load_spec(exam_dir / "spec.yaml")
+        if any(item.hint for _, item in item_numbers(spec)):
+            print(render_exam(exam_dir, course, "indices", values=values, sujet_pages=pages))
+        else:  # an exam written before hints existed
+            (exam_dir / "indices.pdf").unlink(missing_ok=True)
+            print("note: spec.yaml has no hint: indices.pdf not written", file=sys.stderr)
     except (OSError, ValueError, yaml.YAMLError, BuildError, RenderError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -356,7 +409,9 @@ def _cmd_render(args: argparse.Namespace) -> int:
 
 
 def register(sub: argparse._SubParsersAction) -> None:
-    p = sub.add_parser("render", help="compile sujet.pdf and corrige.pdf of an exam with XeLaTeX")
+    p = sub.add_parser(
+        "render", help="compile sujet.pdf, corrige.pdf and indices.pdf (hints) of an exam with XeLaTeX"
+    )
     p.add_argument("exam_dir", help="exam directory holding exam.py and spec.yaml")
     p.add_argument("--course", default="course", help="course directory (default: ./course)")
     p.set_defaults(func=_cmd_render)

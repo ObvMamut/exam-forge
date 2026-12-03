@@ -1,9 +1,11 @@
+import fnmatch
+import re
 import subprocess
 
 import pytest
 
 from forge.cli import main
-from forge.run import run_skill
+from forge.run import ALLOWED_TOOLS, DISALLOWED_TOOLS, run_skill
 
 
 @pytest.fixture
@@ -105,3 +107,20 @@ def test_cli_run_help_names_only_exam(capsys):
     out = " ".join(capsys.readouterr().out.split())
     assert "{exam}" in out
     assert "run ingest, lecture and video inside Claude Code" in out
+
+
+def _matches(rule: str, command: str) -> bool:
+    """Whether a ``Bash(...)`` rule covers ``command`` (``*`` matches any text)."""
+    m = re.fullmatch(r"Bash\((.*)\)", rule)
+    return m is not None and fnmatch.fnmatchcase(command, m.group(1))
+
+
+def test_headless_lists_let_the_exam_skill_sit_its_paper():
+    """``forge exam sit`` runs under the unchanged lists; the denials still hold."""
+    assert ALLOWED_TOOLS == ("Bash(forge *)", "Bash(pdftoppm *)", "Read", "Write", "Edit", "Glob", "Grep")
+    assert DISALLOWED_TOOLS == ("Bash(forge run *)", "Bash(forge render *--n*)")
+    for command in ("forge exam sit exams/2026-12-03_final_d3 --course course", "forge exam sit exams/x"):
+        assert any(_matches(rule, command) for rule in ALLOWED_TOOLS)
+        assert not any(_matches(rule, command) for rule in DISALLOWED_TOOLS)
+    assert any(_matches(rule, "forge run exam final") for rule in DISALLOWED_TOOLS)
+    assert any(_matches(rule, "forge render exams/x --no-verify") for rule in DISALLOWED_TOOLS)

@@ -23,15 +23,17 @@ import hashlib
 import importlib.machinery
 import importlib.util
 import math
+import numbers
 import pickle
 import re
 import signal
 import sys
+import tempfile
 import time
 import traceback
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Iterator, Set
+from contextlib import chdir, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import FrameType, ModuleType
@@ -58,6 +60,7 @@ _REARM_MIN = 0.05  # seconds: an outer alarm whose deadline passed meanwhile fir
 _MISSING = object()
 _DEFAULT_REL = Check.model_fields["rel"].default
 _DEFAULT_ABS = Check.model_fields["abs"].default
+_DEFAULT_TIMEOUT = Check.model_fields["timeout"].default
 _PATCHED = "shared modules must not be patched; undone"
 
 
@@ -96,9 +99,10 @@ def verify_exam(exam_dir: Path, course: Course) -> VerifyReport:
     """Build the exam's data, run every check and cross-check the spec.
 
     First the static rules of ``forge exam selfcheck`` (each problem is an error
-    prefixed ``selfcheck:``). Order after ``build()``: the figures (mtimes only, before any expect or
-    check code could save over them), the expected values, the checks, then the
-    texts, on a copy. ``_run_checks`` states what that order leaves open.
+    prefixed ``selfcheck:``), then each item's marking against its points. Order after
+    ``build()``: the figures (mtimes only, before any expect or check code could save over
+    them), the expected values and the Questions' answers, the checks, then the texts, on
+    a copy. ``_run_checks`` states what that order leaves open.
     Always writes ``exam_dir/verify.log``; ``ok`` is false if there is any error.
     When ``ok``, also writes ``exam_dir/verify.state`` (see ``write_state``):
     ``forge render`` typesets only what this run checked.
@@ -124,8 +128,9 @@ def verify_exam(exam_dir: Path, course: Course) -> VerifyReport:
     values = {name: _short(value) for name, value in (v or {}).items()}
 
     if spec is not None:
-        errors += _selfcheck(exam_dir, spec)
+        errors += _selfcheck(exam_dir, spec, course)
         errors += _check_points(spec, course)
+        errors += _check_marking(spec)
         errors += _check_patterns(spec, course)
         warnings += _decimal_warnings(spec)
         warnings += _selfcheck_warnings(spec)
@@ -143,7 +148,8 @@ def verify_exam(exam_dir: Path, course: Course) -> VerifyReport:
                 expected = None
             else:
                 # First, before any reference code or expr can touch v.
-                expected = _expected_values(spec, v, libs)
+                expected = _expected_values(_labelled(spec), v, libs)
+                errors += [err for _, err in evaluate_answers(spec, v, libs).values() if err]
                 errors += _run_checks(spec, v, libs, expected)
             # Last, and on a copy: Jinja is not sandboxed (``<< v.x.sort() or '' >>``).
             errors += _check_texts(spec, _copy_or_self(v))
@@ -406,17 +412,25 @@ def _check_figures(exam_dir: Path, spec: ExamSpec, before: dict[str, int | None]
     return errors
 
 
-def _selfcheck(exam_dir: Path, spec: ExamSpec) -> list[str]:
-    """The exam skill's static rules (``forge exam selfcheck``), as errors: verify OK implies them."""
-    from forge.exam.selfcheck import check_exam_py, check_spec
+def _selfcheck(exam_dir: Path, spec: ExamSpec, course: Course) -> list[str]:
+    """The exam skill's static rules (``forge exam selfcheck``), as errors: verify OK implies them.
 
-    return [f"selfcheck: {p}" for p in check_exam_py(exam_dir, spec.seed) + check_spec(spec)]
+    But for an exam that ``predates_marking``: its missing markings, hints and answers
+    are one warning (``_selfcheck_warnings``), so that it still verifies and renders.
+    The out-of-scope rule needs the blueprint; without one ``_check_patterns`` reports it.
+    """
+    from forge.exam.selfcheck import check_exam_py, check_spec, predates_marking
+
+    problems = check_exam_py(exam_dir, spec.seed)
+    problems += check_spec(spec, course.blueprint, presence=not predates_marking(spec))
+    return [f"selfcheck: {p}" for p in problems]
 
 
 def _selfcheck_warnings(spec: ExamSpec) -> list[str]:
-    from forge.exam.selfcheck import integer_warnings
+    from forge.exam.selfcheck import PREDATES_MARKING, integer_warnings, predates_marking
 
-    return [f"selfcheck: {w}" for w in integer_warnings(spec)]
+    old = [PREDATES_MARKING] if predates_marking(spec) else []
+    return old + [f"selfcheck: {w}" for w in integer_warnings(spec)]
 
 
 def _check_points(spec: ExamSpec, course: Course) -> list[str]:
@@ -438,6 +452,16 @@ def _check_points(spec: ExamSpec, course: Course) -> list[str]:
             f"exercises sum to {total:g} points, but a {spec.kind} exam "
             f"is worth {fmt.total_points:g}"
         )
+    return errors
+
+
+def _check_marking(spec: ExamSpec) -> list[str]:
+    """An item's marking scheme, when it has one, awards exactly the item's points."""
+    errors = []
+    for label, item in _labelled(spec):
+        total = sum(mark.points for mark in item.marking)
+        if item.marking and not math.isclose(total, item.points, rel_tol=0, abs_tol=1e-9):
+            errors.append(f"{label}: marking sums to {total:g} points, but the item is worth {item.points:g}")
     return errors
 
 
@@ -463,12 +487,14 @@ def _tolerances(spec: ExamSpec) -> list[str]:
 
 
 def _decimal_warnings(spec: ExamSpec) -> list[str]:
-    """Decimal literals typed into a prompt or solution instead of templated."""
+    """Decimal literals typed into a prompt, solution, hint or marking line instead of templated."""
+    from forge.exam.selfcheck import worded
+
     warnings = []
     for label, item in _labelled(spec):
         literals: list[str] = []
-        for text in (item.prompt, item.solution):
-            for match in _DECIMAL.finditer(_TEMPLATE_SPAN.sub(" ", text)):
+        for text in worded(item):
+            for match in _DECIMAL.finditer(_TEMPLATE_SPAN.sub(" ", text or "")):
                 if match.group() not in literals:
                     literals.append(match.group())
         warnings += [f"{label}: literal {lit} not templated" for lit in literals]
@@ -487,10 +513,12 @@ def _texts(spec: ExamSpec) -> Iterator[tuple[str, str]]:
             elif isinstance(item, Figure):
                 yield f"Exercise {i} figure {item.path} caption", item.caption
             else:
-                for name in ("prompt", "solution", "ref", "trap"):
+                for name in ("prompt", "solution", "ref", "trap", "hint"):
                     text = getattr(item, name)
                     if text is not None:
                         yield f"{labels[id(item)]} {name}", text
+                for k, mark in enumerate(item.marking, start=1):
+                    yield f"{labels[id(item)]} marking {k}", mark.for_
 
 
 def _check_texts(spec: ExamSpec, v: dict[str, Any]) -> list[str]:
@@ -542,9 +570,9 @@ def _undo_patches(modules: dict[str, ModuleType], before: dict[str, dict[str, An
 
 
 def _expected_values(
-    spec: ExamSpec, v: dict[str, Any], libs: dict[str, Any]
+    items: list[tuple[str, Question | Code]], v: dict[str, Any], libs: dict[str, Any]
 ) -> dict[tuple[str, int], tuple[Any, str | None]]:
-    """Every check's ``expect``, each evaluated in its own fresh namespace.
+    """The ``expect`` of every check of ``items`` (labelled), each in its own fresh namespace.
 
     Called before any reference ``code`` or ``expr`` runs (and before any text
     is rendered). Each value is snapshotted at once by a pickle round trip: a
@@ -555,7 +583,7 @@ def _expected_values(
     """
     modules = _watched(libs)
     expected: dict[tuple[str, int], tuple[Any, str | None]] = {}
-    for label, item in _labelled(spec):
+    for label, item in items:
         for k, check in enumerate(item.checks, start=1):
             before = _snapshot(modules)
             what = f"check {k} expect `{check.expect}`"
@@ -625,37 +653,133 @@ def _run_checks(
       anything (``unittest.mock.ANY``), returned as is or rebuilt by a
       crafted ``__reduce__``.
     """
-    modules = _watched(libs)
     errors: list[str] = []
     for label, item in _labelled(spec):
-        patched: list[str] = []
-        for k, check in enumerate(item.checks, start=1):
-            before = _snapshot(modules)
-            code_err = err = None
-            try:
-                ns = _fresh(v, libs)
-                if isinstance(item, Code):
-                    timeout = max(c.timeout for c in item.checks)
-                    _, code_err = _run(item.code, "exec", ns, timeout, label, "code")
-                if code_err is None:
-                    got, err = _run(check.expr, "eval", ns, check.timeout, label, f"check {k} `{check.expr}`")
-                if code_err is None and err is None:  # watched: pickling runs exam code
-                    got, err = _frozen_result(got, check.timeout, label, k)
-            finally:
-                libs["plt"].close("all")
-                patched += [n for n in _undo_patches(modules, before) if n not in patched]
-            if code_err:
-                errors.append(code_err)
-                break  # the same code would fail the same way for every check
-            if err is None:
-                want, err = expected[label, k]
-            if err is None:
-                err = _compare(got, want, check, label)
-            if err:
-                errors.append(err)
-        if patched:
-            errors.append(f"{label}: changed {', '.join(patched)} ({_PATCHED})")
+        code = item.code if isinstance(item, Code) else None
+        errors += _item_checks(label, item, code, v, libs, expected)
     return errors
+
+
+def _item_checks(
+    label: str,
+    item: Question | Code,
+    code: str | None,
+    v: dict[str, Any],
+    libs: dict[str, Any],
+    expected: dict[tuple[str, int], tuple[Any, str | None]],
+    own: Set[str] = frozenset(),
+    functions: Set[str] = frozenset(),
+) -> list[str]:
+    """Run ``item``'s checks, each after ``code`` (a Code item's) in the same fresh namespace.
+
+    ``code`` is the item's reference code at verify and a solver's code in ``forge exam
+    sit``: both run under the same limits. For a solver's code, ``own`` names what the
+    reference code defines, taken out of each namespace before ``code`` runs (``build()``
+    may export the same names), and ``functions`` are those of them ``code`` must define.
+    The errors, in check order.
+    """
+    modules = _watched(libs)
+    errors: list[str] = []
+    patched: list[str] = []
+    for k, check in enumerate(item.checks, start=1):
+        before = _snapshot(modules)
+        code_err = err = None
+        try:
+            ns = _fresh(v, libs)
+            for name in own:
+                ns.pop(name, None)
+            if code is not None:
+                timeout = max(c.timeout for c in item.checks)
+                _, code_err = _run(code, "exec", ns, timeout, label, "code")
+            missing = sorted(f for f in functions if f not in ns)
+            if code_err is None and missing:
+                code_err = f"{label}: function{'s' if len(missing) > 1 else ''} {', '.join(missing)} not defined"
+            if code_err is None:
+                got, err = _run(check.expr, "eval", ns, check.timeout, label, f"check {k} `{check.expr}`")
+            if code_err is None and err is None:  # watched: pickling runs exam code
+                got, err = _frozen_result(got, check.timeout, label, k)
+        finally:
+            libs["plt"].close("all")
+            patched += [n for n in _undo_patches(modules, before) if n not in patched]
+        if code_err:
+            errors.append(code_err)
+            break  # the same code would fail the same way for every check
+        if err is None:
+            want, err = expected[label, k]
+        if err is None:
+            err = _compare(got, want, check, label)
+        if err:
+            errors.append(err)
+    if patched:
+        errors.append(f"{label}: changed {', '.join(patched)} ({_PATCHED})")
+    return errors
+
+
+def run_solver_code(spec: ExamSpec, v: dict[str, Any], codes: dict[str, str]) -> dict[str, list[str]]:
+    """Each Code item's checks, run with ``codes[<n.m>]`` in place of its reference code.
+
+    ``forge exam sit`` scores a solver's code this way: the runner and the limits of
+    ``_run_checks``, and every expected value computed and frozen before any of this
+    code runs. What an item's reference code defines is out of its namespace, so that a
+    function the solver did not write (or misnamed) is not found in the values of
+    ``build()``; a later item still sees the reference one there. Everything runs in a
+    new temporary working directory, removed after: a relative path (``plt.savefig("x.png")``)
+    writes nothing into the workspace. Code items missing from ``codes`` are skipped.
+    The errors per item number; an empty list means every check passed.
+    """
+    from forge.exam.selfcheck import defined
+
+    libs = _libs()
+    items = [(n, f"Code {n}", item) for n, item in item_numbers(spec) if isinstance(item, Code) and n in codes]
+    with tempfile.TemporaryDirectory(prefix="forge-sit-code-") as tmp, chdir(tmp):
+        expected = _expected_values([(label, item) for _, label, item in items], v, libs)
+        failures: dict[str, list[str]] = {}
+        for n, label, item in items:
+            functions, own, _ = defined(item.code)
+            failures[n] = _item_checks(label, item, codes[n], v, libs, expected, own, functions)
+    return failures
+
+
+def evaluate_answers(
+    spec: ExamSpec, v: dict[str, Any], libs: dict[str, Any] | None = None
+) -> dict[str, tuple[float | None, str | None]]:
+    """Each Question's ``answer``, evaluated like an ``expect``: (value, error) per item number.
+
+    Each runs in its own fresh check namespace, under the default check time limit. The
+    value must be a finite real number (a bool is not one); it is returned as a float.
+    """
+    libs = _libs() if libs is None else libs
+    modules = _watched(libs)
+    out: dict[str, tuple[float | None, str | None]] = {}
+    for n, item in item_numbers(spec):
+        if not isinstance(item, Question) or item.answer is None:
+            continue
+        label, what = f"Question {n}", f"answer `{item.answer}`"
+        before = _snapshot(modules)
+        try:
+            value, err = _run(item.answer, "eval", _fresh(v, libs), _DEFAULT_TIMEOUT, label, what)
+        finally:
+            libs["plt"].close("all")
+        changed = _undo_patches(modules, before)
+        if changed:
+            out[n] = None, f"{label}: {what} changed {', '.join(changed)} ({_PATCHED})"
+        elif err is not None:
+            out[n] = None, err
+        elif isinstance(value, bool) or not isinstance(value, numbers.Real):
+            out[n] = None, f"{label}: {what} gives {_short(value)} ({type(value).__name__}), not a number"
+        elif not math.isfinite(number := _as_float(value)):
+            out[n] = None, f"{label}: {what} gives {_short(value)}, not a finite number"
+        else:
+            out[n] = number, None
+    return out
+
+
+def _as_float(value: numbers.Real) -> float:
+    """``float(value)``; an integer too large for a float is infinite."""
+    try:
+        return float(value)
+    except OverflowError:
+        return math.inf
 
 
 def _frozen_result(value: Any, timeout: float, label: str, k: int) -> tuple[Any, str | None]:

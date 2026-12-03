@@ -25,10 +25,16 @@ It reads ``spec.yaml`` and ``exam.py`` and runs nothing; it reports:
   that uses what a Code item's code defines (imports and libraries aside);
 - a Code item defining a function without a check on the exam data and a check on
   hand-made literal inputs, or defining no function with fewer than two checks;
-- a gradable item without a ``trap``.
+- a gradable item without a ``trap``, a ``marking`` or a ``hint``, a ``numeric: true``
+  Question without an ``answer`` (``forge verify`` lets an exam written before these
+  three keys existed pass with one warning: see ``predates_marking``);
+- with the course's blueprint, an item whose pattern is ``out_of_scope``.
 
-It also *warns*, without failing, about multi-digit integers typed into a prompt or a
-solution (outside ``<< >>``, ``<% %>``, ``<# #>``, sub- and superscripts and TeX
+The ``hint`` and each ``marking[].for`` are templated text like the prompt: every rule
+above on printed values applies to them.
+
+It also *warns*, without failing, about multi-digit integers typed into a prompt, a
+solution, a hint or a marking line (outside ``<< >>``, ``<% %>``, ``<# #>``, sub- and superscripts and TeX
 dimensions): a count or a sample size must come from ``build()``, a constant the
 statement itself sets may stay.
 """
@@ -40,13 +46,22 @@ import builtins
 import re
 from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import jinja2
 from jinja2 import nodes
 
 from forge.exam.spec import Code, ExamSpec, Figure, Question, Text, item_numbers, load_spec
 
+if TYPE_CHECKING:
+    from forge.blueprint import Blueprint
+
 LIBS = frozenset({"np", "pd", "plt", "v"})
+MARKING_KEYS = frozenset({"marking", "hint", "answer"})
+PREDATES_MARKING = (
+    "exam written before marking schemes and hints: no marking, hint or answer; "
+    "`forge exam sit` unavailable"
+)
 BUILTINS = frozenset(dir(builtins))
 _INTERP = re.compile(r"<<(.*?)>>", re.DOTALL)
 _TEMPLATE = re.compile(r"<<(.*?)>>|<%(.*?)%>", re.DOTALL)
@@ -156,11 +171,16 @@ def typed_integers(text: str | None) -> list[str]:
     return list(dict.fromkeys(_INTEGER.findall(plain)))
 
 
+def worded(it: Question | Code) -> list[str | None]:
+    """The texts of an item a student or a marker reads as prose: prompt, solution, hint, marking."""
+    return [it.prompt, it.solution, it.hint, *(m.for_ for m in it.marking)]
+
+
 def integer_warnings(spec: ExamSpec) -> list[str]:
-    """One warning per integer typed into a prompt or solution, per item."""
+    """One warning per integer typed into a prompt, solution, hint or marking line, per item."""
     warnings = []
     for n, it in item_numbers(spec):
-        found = list(dict.fromkeys(lit for text in (it.prompt, it.solution) for lit in typed_integers(text)))
+        found = list(dict.fromkeys(lit for text in worded(it) for lit in typed_integers(text)))
         warnings += [f"{it.kind.capitalize()} {n}: integer {lit} not templated" for lit in found]
     return warnings
 
@@ -330,9 +350,27 @@ def _varying(text: str) -> list[tuple[int, str]]:
     return sorted(set(found))
 
 
-def check_spec(spec: ExamSpec) -> list[str]:
+def predates_marking(spec: ExamSpec) -> bool:
+    """True when no item of ``spec`` sets ``marking``, ``hint`` or ``answer``: an exam
+    written before they existed. As soon as one item sets one, every item needs them."""
+    return not any(MARKING_KEYS & it.model_fields_set for _, it in item_numbers(spec))
+
+
+def check_spec(spec: ExamSpec, blueprint: Blueprint | None = None, *, presence: bool = True) -> list[str]:
+    """The rules on ``spec``; with ``blueprint``, also no pattern it marks ``out_of_scope``.
+
+    ``presence=False`` leaves out the rules that each item has a marking, a hint and,
+    numeric, an answer (``forge verify`` on an exam that ``predates_marking``).
+    """
     problems: list[str] = []
     labelled = [(f"{it.kind.capitalize()} {n}", int(n.split(".")[0]), it) for n, it in item_numbers(spec)]
+    if blueprint is not None:
+        dropped = {p.id for p in blueprint.patterns if p.out_of_scope}
+        problems += [
+            f"{label}: pattern {it.pattern!r} is out of scope in the blueprint (the course no longer covers it)"
+            for label, _, it in labelled
+            if it.pattern in dropped
+        ]
     code_funcs: dict[str, str] = {}  # function name -> the Code item defining it
     for label, _, it in labelled:
         if isinstance(it, Code):
@@ -344,7 +382,7 @@ def check_spec(spec: ExamSpec) -> list[str]:
 
     covered: dict[int, set[str]] = {i: set() for i in range(1, len(spec.exercises) + 1)}
     for label, i, it in labelled:
-        problems += _check_item(label, it, code_funcs, covered[i])
+        problems += _check_item(label, it, code_funcs, covered[i], presence)
 
     for i, ex in enumerate(spec.exercises, start=1):
         fields = [(f"Exercise {i} title", ex.title), (f"Exercise {i} intro", ex.intro)]
@@ -362,14 +400,23 @@ def check_spec(spec: ExamSpec) -> list[str]:
     return problems
 
 
-def _check_item(label: str, it: Question | Code, code_funcs: dict[str, str], covered: set[str]) -> list[str]:
+def _check_item(
+    label: str, it: Question | Code, code_funcs: dict[str, str], covered: set[str], presence: bool = True
+) -> list[str]:
     problems: list[str] = []
-    texts = {"prompt": it.prompt, "solution": it.solution, "ref": it.ref, "trap": it.trap}
+    texts = {"prompt": it.prompt, "solution": it.solution, "ref": it.ref, "trap": it.trap, "hint": it.hint}
+    texts |= {f"marking {k}": m.for_ for k, m in enumerate(it.marking, start=1)}
     for name, text in texts.items():
         problems += [f"{label} {name}: << {s} >> has no | num(d), | int or | tex filter" for s in unfiltered(text)]
         problems += _typed_problems(f"{label} {name}", text)
     if not (it.trap or "").strip():
         problems.append(f"{label}: no trap")
+    if presence and not it.marking:
+        problems.append(f"{label}: no marking (one line per point a marker awards)")
+    if presence and not (it.hint or "").strip():
+        problems.append(f"{label}: no hint")
+    if presence and isinstance(it, Question) and it.numeric and not (it.answer or "").strip():
+        problems.append(f"{label}: numeric but no answer (the final number, an expression over the build values)")
 
     funcs: set[str] = set()
     names: set[str] = set()
@@ -432,8 +479,12 @@ def _check_item(label: str, it: Question | Code, code_funcs: dict[str, str], cov
     return problems
 
 
-def selfcheck(exam_dir: Path) -> list[str]:
-    """Every problem found in ``exam_dir``'s spec.yaml and exam.py; empty when clean."""
+def selfcheck(exam_dir: Path, course_dir: Path | None = None) -> list[str]:
+    """Every problem found in ``exam_dir``'s spec.yaml and exam.py; empty when clean.
+
+    With ``course_dir``, its ``blueprint.json`` also rules out the patterns it marks
+    ``out_of_scope`` (``forge verify`` always checks them).
+    """
     import yaml
 
     exam_dir = Path(exam_dir)
@@ -441,7 +492,17 @@ def selfcheck(exam_dir: Path) -> list[str]:
         spec = load_spec(exam_dir / "spec.yaml")
     except (OSError, ValueError, yaml.YAMLError) as exc:  # the spec must load before the rest
         return [f"spec.yaml: {exc}"]
-    return check_exam_py(exam_dir, spec.seed) + check_spec(spec)
+    blueprint = None
+    if course_dir is not None:
+        from forge.course import load_course
+
+        try:
+            blueprint = load_course(Path(course_dir)).blueprint
+        except (OSError, ValueError, yaml.YAMLError) as exc:  # the course must load to check scope
+            return [f"course {course_dir}: {exc}"]
+        if blueprint is None:
+            return [f"{Path(course_dir) / 'blueprint.json'} not found: cannot check out-of-scope patterns"]
+    return check_exam_py(exam_dir, spec.seed) + check_spec(spec, blueprint)
 
 
 def selfcheck_warnings(exam_dir: Path) -> list[str]:

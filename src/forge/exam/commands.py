@@ -1,4 +1,4 @@
-"""``forge exam``: the exam skill's helpers, ``stats`` and ``selfcheck``."""
+"""``forge exam``: the exam skill's helpers, ``stats``, ``selfcheck`` and ``sit``."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ def _cmd_stats(args: argparse.Namespace) -> int:
 def _cmd_selfcheck(args: argparse.Namespace) -> int:
     from forge.exam.selfcheck import selfcheck, selfcheck_warnings
 
-    problems = selfcheck(Path(args.exam_dir))
+    problems = selfcheck(Path(args.exam_dir), Path(args.course) if args.course else None)
     warnings = selfcheck_warnings(Path(args.exam_dir))
     for p in problems:
         print(p)
@@ -38,8 +38,14 @@ def _cmd_selfcheck(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_sit(args: argparse.Namespace) -> int:
+    from forge.exam.sit import run_sit
+
+    return run_sit(Path(args.exam_dir), Path(args.course), Path(args.reply) if args.reply else None)
+
+
 def register(sub: argparse._SubParsersAction) -> None:
-    p = sub.add_parser("exam", help="helpers of the exam skill: stats of the real papers, selfcheck")
+    p = sub.add_parser("exam", help="helpers of the exam skill: stats of the real papers, selfcheck, sit")
     esub = p.add_subparsers(dest="exam_command", metavar="<subcommand>", required=True)
 
     stats = esub.add_parser(
@@ -53,4 +59,21 @@ def register(sub: argparse._SubParsersAction) -> None:
         "selfcheck", help="static checks of an exam's spec.yaml and exam.py, before forge verify"
     )
     check.add_argument("exam_dir", help="exam directory holding exam.py and spec.yaml")
+    check.add_argument(
+        "--course",
+        help="course directory: also refuse the patterns its blueprint marks out of scope "
+        "(default: not checked here; forge verify always checks them)",
+    )
     check.set_defaults(func=_cmd_selfcheck)
+
+    sit = esub.add_parser(
+        "sit",
+        help="have a fresh claude sit the blank paper of a verified exam, then score its answers "
+        "against the verified values (writes sit.json and sit.log)",
+    )
+    sit.add_argument("exam_dir", help="exam directory, verified by forge verify")
+    sit.add_argument("--course", default="course", help="course directory (default: ./course)")
+    sit.add_argument(
+        "--reply", metavar="FILE", help="score the reply saved in FILE instead of running claude"
+    )
+    sit.set_defaults(func=_cmd_sit)
