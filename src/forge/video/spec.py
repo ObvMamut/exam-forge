@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from forge.video.setup import DEFAULT_VOICE
 
@@ -18,6 +18,16 @@ class VideoScene(BaseModel):
     cls: str
     narration: str
     chapter: str | None = None
+    # The Python file of the project folder that defines ``cls``: scenes can be shared
+    # out over several files, for several authors at once.
+    file: str = "scenes.py"
+
+    @field_validator("file")
+    @classmethod
+    def _file_of_the_project(cls, name: str) -> str:
+        if "/" in name or "\\" in name or not name.endswith(".py") or name.startswith("."):
+            raise ValueError(f"file is a .py file name of the project folder, without a path: {name!r}")
+        return name
 
 
 class QcAccept(BaseModel):

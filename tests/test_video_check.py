@@ -92,6 +92,32 @@ def test_check_without_scenes_py_says_so_in_one_line(tmp_path, capsys):
     assert err.splitlines() == [f"no scenes.py in {project}: write the scenes before checking them"]
 
 
+def test_check_reads_each_scene_from_its_own_file(tmp_path, capsys):
+    """Scenes in several files (``file`` in video.yaml): each class is looked for in its
+    scene's file, and a missing class or file is named with that file."""
+    shutil.copy(FIXTURES / "slides.py", tmp_path / "scenes.py")
+    shutil.copy(FIXTURES / "animated.py", tmp_path / "scenes_b.py")
+    (tmp_path / "video.yaml").write_text(
+        "title: T\nscenes:\n"
+        "  - id: s1\n    cls: Intro\n    narration: Un.\n"
+        "  - id: s2\n    cls: Morph\n    narration: Un.\n    file: scenes_b.py\n",
+        encoding="utf-8",
+    )
+    assert check(tmp_path) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[1].split() == ["s1", "Intro", "3", "static"]
+    assert lines[2].split() == ["s2", "Morph", "2", "transform"]
+    # Intro is in scenes.py, not in scenes_b.py: the message names the scene's file.
+    yaml = (tmp_path / "video.yaml").read_text(encoding="utf-8")
+    (tmp_path / "video.yaml").write_text(yaml.replace("cls: Morph", "cls: Intro"), encoding="utf-8")
+    assert check(tmp_path) == 1
+    assert capsys.readouterr().err.splitlines() == ["Intro not defined in scenes_b.py"]
+    (tmp_path / "scenes_b.py").unlink()
+    assert check(tmp_path) == 1
+    assert capsys.readouterr().err.splitlines() == [
+        f"no scenes_b.py in {tmp_path}: write the scenes before checking them"]
+
+
 def test_check_reports_a_syntax_error(tmp_path, capsys):
     project = _project(tmp_path, "slides.py", ["Intro"])
     (project / "scenes.py").write_text("class Intro(:\n", encoding="utf-8")
