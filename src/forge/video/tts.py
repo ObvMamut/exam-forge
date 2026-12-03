@@ -26,7 +26,7 @@ import wave
 from dataclasses import dataclass
 from pathlib import Path
 
-from forge.video.engines import run_worker, transcribe
+from forge.video.engines import engine_info, run_worker, transcribe
 from forge.video.qc import check_clip, speaking_rate, tokens
 from forge.video.setup import voice_paths
 from forge.video.spec import (
@@ -34,6 +34,7 @@ from forge.video.spec import (
     write_timings,
 )
 from forge.video.util import _ffmpeg, _fresh, _partial, _write_if_changed
+from forge.video.voices import voice_file
 
 SAMPLE_RATE = 48_000
 TRIES = 3  # the spec's seed, then seed + 1 and seed + 2
@@ -85,14 +86,25 @@ def _frames(wav: Path) -> int:
         return w.getnframes()
 
 
-def _worker_voice(spec: VideoSpec) -> str | None:
-    """What the engine's ``--voice`` gets; None, after saying why, when it is missing."""
-    if spec.engine != "piper":
-        return spec.voice
-    onnx, config = voice_paths(spec.voice)
+def worker_voice(engine: str, voice: str) -> str | None:
+    """What ``engine``'s ``--voice`` gets for ``voice``; None, after saying why, when it
+    is missing: a cloning engine gets the reference WAV, piper the voice's ``.onnx``."""
+    if engine_info(engine).needs_reference:
+        wav = voice_file(voice)
+        if not (wav.exists() and wav.with_suffix(".txt").exists()):
+            print(
+                f"voice {voice} not found: run `forge setup-video --engine {engine} "
+                f"--voice {voice}`",
+                file=sys.stderr,
+            )
+            return None
+        return str(wav)
+    if engine != "piper":
+        return voice
+    onnx, config = voice_paths(voice)
     if not (onnx.exists() and config.exists()):
         print(
-            f"voice {spec.voice} not found: run `forge setup-video --voice {spec.voice}`",
+            f"voice {voice} not found: run `forge setup-video --voice {voice}`",
             file=sys.stderr,
         )
         return None
@@ -103,9 +115,9 @@ _PIPER_VOICE = re.compile(r"([a-z]{2,3})_[A-Z]{2}-")
 _LANGUAGE_TAG = re.compile(r"[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})*")
 
 
-def narration_language(spec: VideoSpec) -> str:
-    """The language the transcript check listens for: ``lang`` (its primary subtag,
-    lowercase: "fr-FR" is "fr"), else the voice's locale."""
+def spoken_language(spec: VideoSpec) -> str | None:
+    """The narration's language: ``lang`` (its primary subtag, lowercase: "fr-FR" is
+    "fr"), else the voice's locale; None when neither says."""
     if spec.lang is not None:
         if not _LANGUAGE_TAG.fullmatch(spec.lang):
             raise SystemExit(
@@ -114,13 +126,19 @@ def narration_language(spec: VideoSpec) -> str:
             )
         return re.split(r"[-_]", spec.lang, maxsplit=1)[0].lower()
     match = _PIPER_VOICE.match(spec.voice)
-    if not match:
+    return match.group(1) if match else None
+
+
+def narration_language(spec: VideoSpec) -> str:
+    """The language the transcript check listens for (``spoken_language``)."""
+    lang = spoken_language(spec)
+    if lang is None:
         raise SystemExit(
             f"cannot tell the narration's language from the voice {spec.voice!r}: "
             "set `lang:` in video.yaml (e.g. `lang: fr`), or skip the transcript "
             "check with --no-qc"
         )
-    return match.group(1)
+    return lang
 
 
 class _Clips:
@@ -172,7 +190,7 @@ class _Clips:
         run_worker(self.spec.engine, self.voice, self.spec.seed, self.spec.speed, [
             {"text": s.spoken, "out": str(self.raw / f"{s.key}.wav"), "seed": seed}
             for s in todo
-        ])
+        ], lang=spoken_language(self.spec))
         for s in todo:
             finish_clip(self.raw / f"{s.key}.wav", self.take(s.key))
 
@@ -268,7 +286,7 @@ def _scene_audio(out: Path, clips: list[Path], gap: int, tail: int) -> None:
 def tts(project: Path, qc: bool = True) -> int:
     project = project.resolve()
     spec = load_spec(project)
-    voice = _worker_voice(spec)
+    voice = worker_voice(spec.engine, spec.voice)
     if voice is None:
         return 1
     sentences = []

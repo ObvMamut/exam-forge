@@ -4,12 +4,28 @@ Each engine is a script under ``workers/`` that never imports ``forge``: it runs
 the Python of ``cache_dir()/<name>/venv``, which ``forge setup-video`` creates. The
 engine worker contract:
 
-    python <worker>.py --voice V --seed N --speed F jobs.json
+    python <worker>.py --voice V --seed N --speed F [--lang L] jobs.json
 
-``jobs.json`` is ``[{"text": str, "out": "/abs.wav", "seed": int?}]``; the worker writes
-one 16-bit PCM mono WAV per job at the engine's native rate, prints one JSON line
-``{"out": ..., "seconds": ...}`` per job and exits non-zero on any failure. The
-transcriber (``workers/transcribe.py``, name ``whisper``) takes ``--lang L jobs.json``
+- ``--voice``: a voice the engine knows by name or file; for an engine that clones a
+  reference recording (``needs_reference``), the path of the reference WAV, with its
+  exact transcript in the ``.txt`` next to it.
+- ``--speed``: pace, higher is faster. An engine without pace control (``speed_control``
+  false) exits 2 for anything but 1; ``run_worker`` refuses before it starts.
+- ``--lang``: the narration's language code (``fr``), given when it is known.
+- ``jobs.json`` is ``[{"text": str, "out": "/abs.wav", "seed": int?}]``; a job's ``seed``
+  overrides ``--seed``, so one model load serves every retry.
+
+The worker loads its model once (also for an empty job list, which is how ``forge
+setup-video`` fetches the weights), writes one 16-bit PCM mono WAV per job at the
+engine's native rate, prints one JSON line ``{"out": ..., "seconds": ...}`` per job
+(``seconds``: the take's length) and exits non-zero on any failure. A take that comes out
+empty or silent is not a failure of the run: the worker writes it as a short silence and
+adds ``"empty": true``, the transcript check fails it and the next seed is tried. Other
+keys are allowed: ``compute_s`` (synthesis time, model load excluded), ``load_s``,
+``seed``, ``peak_vram_mb``. Workers run with ``HF_HUB_DISABLE_IMPLICIT_TOKEN=1``, and
+offline (``HF_HUB_OFFLINE=1``) except when ``prepare_engine`` fetches their weights.
+
+The transcriber (``workers/transcribe.py``, name ``whisper``) takes ``--lang L jobs.json``
 with ``[{"wav": path}]`` and prints ``{"wav": ..., "text": ...}`` per job.
 
 ``FORGE_TTS_ENGINE_PATH=<name>=<python>:<worker>`` (several entries joined by commas)
@@ -42,6 +58,10 @@ class EngineInfo:
     licence: str
 
 
+# torch and torchaudio are pinned as a pair: torchaudio 2.11.1 declares torch>=2.11 but
+# fails to import with torch 2.11.0. The PyPI torch 2.11.0 wheel is built for CUDA 13.0.
+_TORCH = ["torch==2.11.0", "torchaudio==2.11.0"]
+
 ENGINES: dict[str, EngineInfo] = {
     "piper": EngineInfo(
         name="piper",
@@ -51,6 +71,44 @@ ENGINES: dict[str, EngineInfo] = {
         needs_reference=False,
         speed_control=True,
         licence="GPL-3.0-or-later",
+    ),
+    "omnivoice": EngineInfo(
+        name="omnivoice",
+        python="3.12",
+        packages=[*_TORCH, "omnivoice==0.2.1", "transformers==5.25.1"],
+        worker=WORKERS / "omnivoice.py",
+        needs_reference=True,
+        speed_control=True,
+        licence="code Apache-2.0; weights (k2-fsa/OmniVoice) CC BY-NC: non-commercial use only",
+    ),
+    "qwen3": EngineInfo(
+        name="qwen3",
+        python="3.12",
+        packages=[*_TORCH, "qwen-tts==0.1.1"],
+        worker=WORKERS / "qwen3.py",
+        needs_reference=True,
+        speed_control=False,
+        licence="code Apache-2.0; weights (Qwen/Qwen3-TTS-12Hz-0.6B-Base) Apache-2.0",
+    ),
+    "xtts": EngineInfo(
+        name="xtts",
+        python="3.12",
+        # coqui-tts 0.28 fails at inference with transformers 5, and forgets six.
+        packages=[*_TORCH, "coqui-tts[codec]==0.28.0", "transformers==4.57.3", "six==1.17.0"],
+        worker=WORKERS / "xtts.py",
+        needs_reference=True,
+        speed_control=True,
+        licence="code MPL-2.0; weights (coqui/XTTS-v2) Coqui Public Model License 1.0.0: "
+        "non-commercial use only",
+    ),
+    "pocket": EngineInfo(
+        name="pocket",
+        python="3.12",
+        packages=["torch==2.11.0", "pocket-tts[audio]==4.0.1"],
+        worker=WORKERS / "pocket.py",
+        needs_reference=False,
+        speed_control=False,
+        licence="code MIT; weights (kyutai/pocket-tts-without-voice-cloning) CC BY 4.0",
     ),
 }
 
@@ -110,15 +168,22 @@ def engine_python(name: str) -> Path:
 
 
 def _run_jobs(
-    name: str, args: list[str], jobs: list[dict], key: str, env: dict[str, str] | None = None
+    name: str, args: list[str], jobs: list[dict], key: str, *, offline: bool = True
 ) -> list[dict]:
-    """Run ``name``'s worker on ``jobs``; return its result lines, checked against the jobs."""
+    """Run ``name``'s worker on ``jobs``; return its result lines, checked against the jobs.
+
+    ``offline`` keeps the Hugging Face hub off the network: ``forge setup-video`` has
+    fetched every model the workers load.
+    """
     info, python = engine_info(name), engine_python(name)
     if not python.exists():
         if name in path_engines():
             raise SystemExit(f"{python} not found (FORGE_TTS_ENGINE_PATH entry {name!r})")
         engine = "" if name == TRANSCRIBER.name else f" --engine {name}"
         raise SystemExit(f"{name} is not installed: run `forge setup-video{engine}`")
+    env = {**os.environ, "HF_HUB_DISABLE_IMPLICIT_TOKEN": "1"}
+    if offline:
+        env["HF_HUB_OFFLINE"] = "1"
     with tempfile.TemporaryDirectory(prefix="forge-tts-") as tmp:
         jobs_file = Path(tmp) / "jobs.json"
         jobs_file.write_text(json.dumps(jobs, ensure_ascii=False), encoding="utf-8")
@@ -147,26 +212,42 @@ def _run_jobs(
     return results
 
 
-def run_worker(name: str, voice: str, seed: int, speed: float, jobs: list[dict]) -> list[dict]:
+def _engine_args(name: str, voice: str, seed: int, speed: float, lang: str | None) -> list[str]:
+    info = engine_info(name)
+    if not info.speed_control and speed != 1.0:
+        paced = ", ".join(sorted(n for n, e in ENGINES.items() if e.speed_control))
+        raise SystemExit(
+            f"{name} has no pace control: set `speed: 1.0` in video.yaml, or use an engine "
+            f"that has one ({paced})"
+        )
+    args = ["--voice", voice, "--seed", str(seed), "--speed", repr(speed)]
+    return args + ["--lang", lang] if lang else args
+
+
+def run_worker(
+    name: str, voice: str, seed: int, speed: float, jobs: list[dict], lang: str | None = None
+) -> list[dict]:
     """Synthesise ``jobs`` with engine ``name``: one WAV per job, one result dict each."""
     if not jobs:
         return []
-    args = ["--voice", voice, "--seed", str(seed), "--speed", repr(speed)]
-    return _run_jobs(name, args, jobs, "out")
+    return _run_jobs(name, _engine_args(name, voice, seed, speed, lang), jobs, "out")
+
+
+def prepare_engine(name: str, voice: str, lang: str | None = None) -> None:
+    """Load ``name``'s model once with ``voice``, which downloads its weights if needed."""
+    _run_jobs(name, _engine_args(name, voice, 0, 1.0, lang), [], "out", offline=False)
 
 
 def transcribe(lang: str, wavs: list[Path]) -> list[str]:
     """What the transcriber hears in each WAV, in order."""
     if not wavs:
         return []
-    # The model is fetched by ``forge setup-video``: here the hub stays offline.
-    env = {**os.environ, "HF_HUB_OFFLINE": "1"}
     results = _run_jobs(
-        TRANSCRIBER.name, ["--lang", lang], [{"wav": str(w)} for w in wavs], "wav", env
+        TRANSCRIBER.name, ["--lang", lang], [{"wav": str(w)} for w in wavs], "wav"
     )
     return [r["text"] for r in results]
 
 
 def prepare_transcriber() -> None:
     """Load the transcriber's model once, which downloads it if needed."""
-    _run_jobs(TRANSCRIBER.name, ["--lang", "en"], [], "wav")
+    _run_jobs(TRANSCRIBER.name, ["--lang", "en"], [], "wav", offline=False)

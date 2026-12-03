@@ -464,11 +464,15 @@ def test_engine_path_env_registers_and_overrides(monkeypatch):
 
 def test_run_worker_follows_the_contract(fake, tmp_path):
     out = tmp_path / "a.wav"
-    results = engines.run_worker("fake", "fr_FR-fake", 7, 1.25, [{"text": "abcde", "out": str(out)}])
+    results = engines.run_worker(
+        "fake", "fr_FR-fake", 7, 1.25, [{"text": "abcde", "out": str(out)}], lang="fr",
+    )
     assert results == [{"out": str(out), "seconds": pytest.approx(0.3)}]
     with wave.open(str(out), "rb") as w:
         assert (w.getnchannels(), w.getsampwidth()) == (1, 2)
-    assert _jobs(fake) == [{"text": "abcde", "seed": 7, "voice": "fr_FR-fake", "speed": 1.25}]
+    assert _jobs(fake) == [
+        {"text": "abcde", "seed": 7, "voice": "fr_FR-fake", "speed": 1.25, "lang": "fr"},
+    ]
 
 
 def test_run_worker_failure_names_the_engine(fake, tmp_path, monkeypatch):
@@ -582,6 +586,354 @@ def test_workers_never_import_forge():
     for worker in WORKERS.glob("*.py"):
         text = worker.read_text(encoding="utf-8")
         assert "import forge" not in text and "from forge" not in text, worker
+
+
+# --- the engine workers, against stub libraries ------------------------------------------
+
+# Shared by the stubs: a log of calls, and the audio an engine "says" (0.25 s of tone, or
+# silence for the text "Silence.").
+_STUB_COMMON = {
+    "stubaudio.py": '''
+import json, os
+import numpy as np
+
+def log(*entry):
+    with open(os.environ["STUB_LOG"], "a") as f:
+        f.write(json.dumps(entry) + "\\n")
+
+def audio(text, rate):
+    n = rate // 4
+    if text == "Silence.":
+        return np.zeros(n, np.float32)
+    return (0.5 * np.sin(np.arange(n) * 0.1)).astype(np.float32)
+''',
+    "torch/__init__.py": '''
+import contextlib
+from stubaudio import log
+float16, bfloat16, float32 = "float16", "bfloat16", "float32"
+
+class cuda:
+    @staticmethod
+    def is_available():
+        return False
+
+def manual_seed(seed):
+    log("seed", seed)
+
+def inference_mode():
+    return contextlib.nullcontext()
+''',
+    "soundfile/__init__.py": '''
+import wave
+import numpy as np
+
+def write(path, data, rate, subtype=None):
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
+        w.writeframes((np.asarray(data) * 32767).astype("<i2").tobytes())
+''',
+    "huggingface_hub/__init__.py": '''
+import os
+from stubaudio import log
+
+def snapshot_download(repo, allow_patterns=None):
+    log("snapshot", repo)
+    path = os.environ["STUB_SNAPSHOT"]
+    os.makedirs(path, exist_ok=True)
+    for name in allow_patterns or []:
+        with open(os.path.join(path, name), "w") as f:
+            f.write(name)
+    return path
+''',
+}
+
+_ENGINE_STUBS = {
+    "omnivoice.py": {"omnivoice/__init__.py": '''
+from stubaudio import audio, log
+
+class OmniVoice:
+    sampling_rate = 24000
+
+    @classmethod
+    def from_pretrained(cls, repo, device_map=None, dtype=None):
+        print("noise from the library on stdout")
+        log("load", repo, device_map, dtype)
+        return cls()
+
+    def create_voice_clone_prompt(self, ref_audio, ref_text):
+        log("prompt", ref_audio, ref_text)
+        return "prompt"
+
+    def generate(self, text, language, voice_clone_prompt, num_step, speed):
+        log("generate", text, language, num_step, speed)
+        return [audio(text, 24000)]
+'''},
+    "qwen3.py": {"qwen_tts/__init__.py": '''
+from stubaudio import audio, log
+
+class Qwen3TTSModel:
+    @classmethod
+    def from_pretrained(cls, path, device_map=None, dtype=None, attn_implementation=None):
+        print("noise from the library on stdout")
+        log("load", path, device_map, dtype)
+        return cls()
+
+    def create_voice_clone_prompt(self, ref_audio, ref_text, x_vector_only_mode):
+        log("prompt", ref_audio, ref_text)
+        return "prompt"
+
+    def generate_voice_clone(self, text, language, voice_clone_prompt):
+        log("generate", text, language)
+        return [audio(text, 24000)], 24000
+'''},
+    "xtts.py": {
+        "TTS/__init__.py": "",
+        "TTS/tts/__init__.py": "",
+        "TTS/tts/configs/__init__.py": "",
+        "TTS/tts/configs/xtts_config.py": '''
+from stubaudio import log
+
+class _Audio:
+    output_sample_rate = 24000
+
+class XttsConfig:
+    def __init__(self):
+        self.audio, self.languages = _Audio(), ["en", "fr", "zh-cn"]
+
+    def load_json(self, path):
+        log("config", path)
+''',
+        "TTS/tts/models/__init__.py": "",
+        "TTS/tts/models/xtts.py": '''
+import os
+from stubaudio import audio, log
+
+class Xtts:
+    def __init__(self, config):
+        print("noise from the library on stdout")
+
+    def load_checkpoint(self, config, checkpoint_dir, use_deepspeed):
+        log("checkpoint", checkpoint_dir, sorted(os.listdir(checkpoint_dir)))
+
+    def to(self, device):
+        return self
+
+    def eval(self):
+        return self
+
+    def get_conditioning_latents(self, audio_path):
+        log("prompt", audio_path)
+        return "latent", "speaker"
+
+    def inference(self, text, language, gpt_cond, speaker, speed, enable_text_splitting):
+        log("generate", text, language, speed)
+        return {"wav": audio(text, 24000)}
+''',
+    },
+    "pocket.py": {
+        "pocket_tts/__init__.py": '''
+import yaml
+from stubaudio import audio, log
+
+class _Tensor:
+    def __init__(self, a):
+        self.a = a
+    def detach(self):
+        return self
+    def cpu(self):
+        return self
+    def float(self):
+        return self
+    def numpy(self):
+        return self.a
+
+class TTSModel:
+    sample_rate = 24000
+
+    @classmethod
+    def load_model(cls, config):
+        print("noise from the library on stdout")
+        with open(config) as f:
+            log("load", yaml.safe_load(f))
+        return cls()
+
+    def get_state_for_audio_prompt(self, voice):
+        log("prompt", voice)
+        return "state"
+
+    def generate_audio(self, state, text, copy_state):
+        log("generate", text)
+        return _Tensor(audio(text, 24000))
+''',
+        "pocket_tts/config/french.yaml": (
+            "weights_path: hf://kyutai/pocket-tts/languages/french/model.safetensors@1\n"
+            "weights_path_without_voice_cloning: "
+            "hf://kyutai/pocket-tts-without-voice-cloning/languages/french/model.safetensors@2\n"
+        ),
+        "pocket_tts/utils/__init__.py": "",
+        "pocket_tts/utils/utils.py": '''
+def get_predefined_voice(language, name):
+    return f"{language}/{name}"
+''',
+    },
+}
+
+
+def _engine_stub_run(tmp_path: Path, worker: str, args: list[str], jobs: list) -> tuple[subprocess.CompletedProcess, list]:
+    """Run a real engine worker against stub libraries, as if from ``<tmp>/engine/venv``;
+    return the process and the stubs' call log."""
+    lib = tmp_path / "lib"
+    for rel, code in {**_STUB_COMMON, **_ENGINE_STUBS[worker]}.items():
+        (lib / rel).parent.mkdir(parents=True, exist_ok=True)
+        (lib / rel).write_text(code, encoding="utf-8")
+    jobs_file = tmp_path / "jobs.json"
+    jobs_file.write_text(json.dumps(jobs), encoding="utf-8")
+    log = tmp_path / "calls.json"
+    env = {
+        **os.environ, "PYTHONPATH": str(lib), "STUB_LOG": str(log),
+        "STUB_SNAPSHOT": str(tmp_path / "snapshot"),
+    }
+    # The script runs as itself (its folder first on sys.path, as in real use), with
+    # sys.prefix set to a venv inside tmp_path: xtts keeps its checkpoint next to it.
+    boot = (
+        "import runpy, sys; sys.prefix = sys.argv.pop(1); sys.argv.pop(0); "
+        "sys.path.insert(0, __import__('os').path.dirname(sys.argv[0])); "
+        "runpy.run_path(sys.argv[0], run_name='__main__')"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", boot, str(tmp_path / "engine" / "venv"), str(WORKERS / worker),
+         *args, str(jobs_file)],
+        capture_output=True, text=True, env=env, cwd=tmp_path,
+    )
+    calls = [json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
+    return proc, calls
+
+
+def _reference(tmp_path: Path) -> Path:
+    wav = tmp_path / "ref.wav"
+    wav.write_bytes(b"")
+    wav.with_suffix(".txt").write_text("Texte de référence.\n", encoding="utf-8")
+    return wav
+
+
+@pytest.mark.parametrize("worker, voice, lang, heard_lang", [
+    ("omnivoice.py", "ref", "fr", "fr"),
+    ("qwen3.py", "ref", "fr", "french"),
+    ("xtts.py", "ref", "zh", "zh-cn"),
+    ("pocket.py", "estelle", "fr", None),
+])
+def test_engine_workers_follow_the_contract(tmp_path, worker, voice, lang, heard_lang):
+    voice = str(_reference(tmp_path)) if voice == "ref" else voice
+    a, b = tmp_path / "a.wav", tmp_path / "b.wav"
+    proc, calls = _engine_stub_run(
+        tmp_path, worker, ["--voice", voice, "--seed", "3", "--speed", "1.0", "--lang", lang],
+        [{"text": "Bonjour.", "out": str(a)}, {"text": "Silence.", "out": str(b), "seed": 7}],
+    )
+    assert proc.returncode == 0, proc.stderr
+    # stdout carries only the result lines, whatever the library prints.
+    lines = [json.loads(line) for line in proc.stdout.splitlines()]
+    assert "noise from the library" in proc.stderr
+    assert [(r["out"], r["seed"], r["empty"], r["seconds"]) for r in lines] == [
+        (str(a), 3, False, 0.25), (str(b), 7, True, 0.5),
+    ]
+    assert all("compute_s" in r for r in lines)
+    # A silent take is written as half a second of silence, and said so.
+    assert "empty take" in proc.stderr
+    with wave.open(str(b), "rb") as w:
+        assert (w.getnchannels(), w.getsampwidth(), w.getframerate()) == (1, 2, 24000)
+        assert w.readframes(w.getnframes()) == b"\0\0" * 12000
+    assert [c[1] for c in calls if c[0] == "seed"] == [3, 7]
+    generated = [c for c in calls if c[0] == "generate"]
+    assert [c[1] for c in generated] == ["Bonjour.", "Silence."]
+    if heard_lang:
+        assert {c[2] for c in generated} == {heard_lang}
+    if worker != "pocket.py":
+        assert [c for c in calls if c[0] == "prompt"][0][1] in (str(voice), [str(voice)])
+
+
+def test_omnivoice_worker_passes_speed_steps_and_transcript(tmp_path):
+    voice = _reference(tmp_path)
+    proc, calls = _engine_stub_run(
+        tmp_path, "omnivoice.py", ["--voice", str(voice), "--seed", "1", "--speed", "1.2"],
+        [{"text": "Bonjour.", "out": str(tmp_path / "a.wav")}],
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert ["load", "k2-fsa/OmniVoice", "cpu", "float32"] in calls
+    assert ["prompt", str(voice), "Texte de référence."] in calls
+    # 16 steps by default (measured: half the time of the model's 32, within noise on quality);
+    # no --lang: the model's language-agnostic mode.
+    assert ["generate", "Bonjour.", None, 16, 1.2] in calls
+    proc, calls = _engine_stub_run(
+        tmp_path, "omnivoice.py",
+        ["--voice", str(voice), "--seed", "1", "--speed", "1", "--lang", "fr", "--num-step", "32"],
+        [{"text": "Bonjour.", "out": str(tmp_path / "a.wav")}],
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert ["generate", "Bonjour.", "fr", 32, 1.0] in calls
+
+
+def test_qwen3_worker_loads_the_local_snapshot(tmp_path):
+    proc, calls = _engine_stub_run(
+        tmp_path, "qwen3.py", ["--voice", str(_reference(tmp_path)), "--seed", "1", "--speed", "1.0"],
+        [{"text": "Bonjour.", "out": str(tmp_path / "a.wav")}],
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert ["snapshot", "Qwen/Qwen3-TTS-12Hz-0.6B-Base"] in calls
+    assert ["load", str(tmp_path / "snapshot"), "cpu", "float32"] in calls
+    assert ["generate", "Bonjour.", "auto"] in calls
+
+
+def test_xtts_worker_loads_a_writable_copy_of_the_checkpoint(tmp_path):
+    args = ["--voice", str(_reference(tmp_path)), "--seed", "1", "--speed", "0.9", "--lang", "fr"]
+    jobs = [{"text": "Bonjour.", "out": str(tmp_path / "a.wav")}]
+    proc, calls = _engine_stub_run(tmp_path, "xtts.py", args, jobs)
+    assert proc.returncode == 0, proc.stderr
+    ckpt = tmp_path / "engine" / "ckpt"
+    files = ["LICENSE.txt", "config.json", "model.pth", "speakers_xtts.pth", "vocab.json"]
+    assert ["checkpoint", str(ckpt), files] in calls
+    assert (ckpt / "model.pth").read_text() == "model.pth"
+    assert ["generate", "Bonjour.", "fr", 0.9] in calls
+    # The copy is made once: a checkpoint rewritten by the library stays as it is.
+    (ckpt / "model.pth").write_text("converted")
+    proc, _ = _engine_stub_run(tmp_path, "xtts.py", args, jobs)
+    assert proc.returncode == 0, proc.stderr
+    assert (ckpt / "model.pth").read_text() == "converted"
+
+
+def test_pocket_worker_asks_only_for_the_ungated_weights(tmp_path):
+    proc, calls = _engine_stub_run(
+        tmp_path, "pocket.py", ["--voice", "estelle", "--seed", "1", "--speed", "1.0"],
+        [{"text": "Bonjour.", "out": str(tmp_path / "a.wav")}],
+    )
+    assert proc.returncode == 0, proc.stderr
+    config = next(c[1] for c in calls if c[0] == "load")
+    assert config == {"weights_path": "hf://kyutai/pocket-tts-without-voice-cloning/languages/"
+                      "french/model.safetensors@2"}
+    assert ["prompt", "french/estelle"] in calls
+
+
+@pytest.mark.parametrize("worker, args, code, message", [
+    ("qwen3.py", ["--speed", "1.15"], 2, "no pace control"),
+    ("pocket.py", ["--speed", "1.15"], 2, "no pace control"),
+    ("pocket.py", ["--lang", "en"], 2, "only the French model"),
+    ("qwen3.py", ["--lang", "xx"], 2, "no 'xx'"),
+    ("xtts.py", [], 2, "needs the language"),
+    ("xtts.py", ["--lang", "xx"], 2, "no 'xx'"),
+    ("omnivoice.py", ["--voice", "/nowhere/v.wav"], 1, "reference voice not found"),
+    ("qwen3.py", ["--voice", "/nowhere/v.wav"], 1, "reference voice not found"),
+    ("xtts.py", ["--voice", "/nowhere/v.wav", "--lang", "fr"], 1, "reference voice not found"),
+])
+def test_engine_workers_refuse_what_they_cannot_do(tmp_path, worker, args, code, message):
+    voice = "estelle" if worker == "pocket.py" else str(_reference(tmp_path))
+    base = {"--voice": voice, "--seed": "1", "--speed": "1.0"}
+    base.update(dict(zip(args[::2], args[1::2])))
+    proc, _ = _engine_stub_run(
+        tmp_path, worker, [x for kv in base.items() for x in kv],
+        [{"text": "Bonjour.", "out": str(tmp_path / "a.wav")}],
+    )
+    assert proc.returncode == code
+    assert message in proc.stderr
+    assert proc.stdout == ""
 
 
 # --- tts -----------------------------------------------------------------------
@@ -1162,3 +1514,260 @@ def test_setup_skips_engines_given_by_path(fake, monkeypatch, tmp_path, capsys):
     assert downloads == []
     out = capsys.readouterr().out
     assert "fake" in out and "FORGE_TTS_ENGINE_PATH" in out
+
+
+def test_setup_installs_a_cloning_engine_with_its_reference_voice(monkeypatch, tmp_path, capsys):
+    from forge.video import setup
+    from forge.video.voices import VOICES
+
+    monkeypatch.delenv("FORGE_TTS_ENGINE_PATH", raising=False)
+    monkeypatch.setenv("FORGE_TTS_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(setup.shutil, "which", lambda t: f"/bin/{t}")
+    monkeypatch.setattr(setup, "_import_check", lambda module: None)
+    monkeypatch.setattr(setup, "prepare_transcriber", lambda: None)
+    fetched, prepared, commands = [], [], []
+    monkeypatch.setattr(setup, "fetch_voice", lambda v: fetched.append(v) or tmp_path / f"{v}.wav")
+    monkeypatch.setattr(setup, "prepare_engine", lambda name, voice: prepared.append((name, voice)))
+
+    def fake_run(cmd):
+        commands.append(cmd)
+        if cmd[1] == "venv":
+            python = Path(cmd[-1]) / "bin" / "python"
+            python.parent.mkdir(parents=True)
+            python.write_text("")
+
+    monkeypatch.setattr(setup, "_run", fake_run)
+    assert setup.setup_video("omnivoice", "cml-fr-296-m") == 0
+    omni, venv = engines.ENGINES["omnivoice"], tmp_path / "cache" / "omnivoice" / "venv"
+    assert commands[:2] == [
+        ["/bin/uv", "venv", "--quiet", "-p", "3.12", str(venv)],
+        ["/bin/uv", "pip", "install", "--quiet", "--python", str(venv / "bin" / "python"),
+         *omni.packages],
+    ]
+    assert fetched == ["cml-fr-296-m"]
+    # The model is loaded once with the voice, which fetches its weights.
+    assert prepared == [("omnivoice", str(tmp_path / "cml-fr-296-m.wav"))]
+    # Without --voice, every reference voice is fetched.
+    fetched.clear()
+    assert setup.setup_video("omnivoice") == 0
+    assert fetched == list(VOICES)
+    # An engine with voices of its own loads its default one; nothing is fetched.
+    fetched.clear()
+    prepared.clear()
+    assert setup.setup_video("pocket") == 0
+    assert (fetched, prepared) == ([], [("pocket", "estelle")])
+
+    def unknown(voice):
+        raise SystemExit(f"unknown reference voice {voice!r}")
+
+    monkeypatch.setattr(setup, "fetch_voice", unknown)
+    assert setup.setup_video("omnivoice", "nope") == 1
+    assert "MISSING  voice nope (unknown reference voice 'nope')" in capsys.readouterr().out
+
+
+def test_setup_reports_an_engine_model_that_does_not_load(monkeypatch, tmp_path, capsys):
+    from forge.video import setup
+
+    monkeypatch.delenv("FORGE_TTS_ENGINE_PATH", raising=False)
+    monkeypatch.setenv("FORGE_TTS_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(setup.shutil, "which", lambda t: f"/bin/{t}")
+    monkeypatch.setattr(setup, "_import_check", lambda module: None)
+    monkeypatch.setattr(setup, "prepare_transcriber", lambda: None)
+    monkeypatch.setattr(setup, "_ensure_venv", lambda info: True)
+
+    def broken(name, voice):
+        raise SystemExit(f"the {name} worker failed (exit 1): see its error above")
+
+    monkeypatch.setattr(setup, "prepare_engine", broken)
+    assert setup.setup_video("pocket") == 1
+    assert "MISSING  the pocket model (the pocket worker failed" in capsys.readouterr().out
+
+
+# --- engines and voices -----------------------------------------------------------------
+
+
+def test_the_registered_engines():
+    registry = engines.ENGINES
+    assert set(registry) == {"piper", "omnivoice", "qwen3", "xtts", "pocket"}
+    for name, info in registry.items():
+        assert info.name == name and info.worker.exists() and info.python == "3.12"
+        if name != "piper":  # pinned, so a venv is the one that was measured
+            assert all("==" in package for package in info.packages), name
+    for name in ("omnivoice", "qwen3", "xtts"):
+        assert {"torch==2.11.0", "torchaudio==2.11.0"} <= set(registry[name].packages)
+    assert [n for n, e in registry.items() if e.needs_reference] == ["omnivoice", "qwen3", "xtts"]
+    assert {n for n, e in registry.items() if not e.speed_control} == {"qwen3", "pocket"}
+    for name in ("omnivoice", "qwen3", "xtts", "pocket"):
+        assert "weights" in registry[name].licence
+    for name in ("omnivoice", "xtts"):
+        assert registry[name].licence.endswith("non-commercial use only")
+    for name in ("qwen3", "pocket"):
+        assert "non-commercial" not in registry[name].licence
+
+
+def test_an_engine_without_pace_control_is_refused_another_speed(monkeypatch, tmp_path):
+    monkeypatch.delenv("FORGE_TTS_ENGINE_PATH", raising=False)
+    monkeypatch.setenv("FORGE_TTS_CACHE", str(tmp_path))
+    job = [{"text": "a", "out": str(tmp_path / "a.wav")}]
+    with pytest.raises(SystemExit, match=r"qwen3 has no pace control: set `speed: 1.0` in "
+                       r"video.yaml, or use an engine that has one \(omnivoice, piper, xtts\)"):
+        engines.run_worker("qwen3", "v.wav", 1, 1.15, job)
+    # At speed 1 it gets as far as the install check.
+    with pytest.raises(SystemExit, match="forge setup-video --engine qwen3"):
+        engines.run_worker("qwen3", "v.wav", 1, 1.0, job)
+
+
+def test_workers_run_offline_except_to_fetch_their_weights(monkeypatch, tmp_path):
+    worker = tmp_path / "envy.py"
+    worker.write_text(
+        "import json, os, sys\n"
+        "with open(os.environ['ENV_LOG'], 'a') as f:\n"
+        "    f.write(json.dumps([sys.argv[1:-1], os.environ.get('HF_HUB_OFFLINE'),\n"
+        "                        os.environ.get('HF_HUB_DISABLE_IMPLICIT_TOKEN')]) + '\\n')\n"
+        "for job in json.load(open(sys.argv[-1])):\n"
+        "    print(json.dumps({'out': job['out'], 'seconds': 0}))\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("FORGE_TTS_ENGINE_PATH", f"envy={sys.executable}:{worker}")
+    monkeypatch.setenv("ENV_LOG", str(tmp_path / "env.log"))
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    engines.run_worker("envy", "v", 5, 1.0, [{"text": "a", "out": "a.wav"}], lang="fr")
+    engines.prepare_engine("envy", "v")
+    lines = [json.loads(x) for x in (tmp_path / "env.log").read_text().splitlines()]
+    assert lines == [
+        [["--voice", "v", "--seed", "5", "--speed", "1.0", "--lang", "fr"], "1", "1"],
+        [["--voice", "v", "--seed", "0", "--speed", "1.0"], None, "1"],
+    ]
+
+
+def test_the_reference_voices():
+    from forge.video.voices import VOICES
+
+    assert list(VOICES) == ["cml-fr-296-m", "cml-fr-2154-f", "cml-fr-4724-m", "cml-fr-6318-f"]
+    for voice_id, info in VOICES.items():
+        assert info.id == voice_id
+        # A fixed revision of the repository, so the file cannot change under its hash.
+        assert info.url.startswith("https://huggingface.co/kyutai/tts-voices/resolve/323332d")
+        assert len(info.sha256) == 64 and int(info.sha256, 16) >= 0
+        assert info.transcript.strip() == info.transcript and len(info.transcript) > 40
+        speaker = voice_id.split("-")[2]
+        assert info.credit == (
+            f"Reference voice: CML-TTS dataset (Oliveira et al., 2023), French speaker "
+            f"{speaker}, CC BY 4.0, via kyutai/tts-voices."
+        )
+        assert info.licence.startswith("CC BY 4.0")
+
+
+def test_fetch_voice_checks_the_hash_and_writes_the_transcript(monkeypatch, tmp_path):
+    from forge.video import voices
+
+    monkeypatch.setenv("FORGE_TTS_CACHE", str(tmp_path))
+    served = [b"RIFF a reference"]
+    info = voices.VoiceInfo(
+        id="t-v", url="https://example.invalid/t.wav", transcript="Bonjour à tous.",
+        licence="CC0", credit="", sha256=hashlib.sha256(served[0]).hexdigest(),
+    )
+    monkeypatch.setitem(voices.VOICES, "t-v", info)
+    downloads = []
+
+    def download(url, dest):  # as util._download: makes the folder
+        downloads.append(url)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(served[0])
+
+    monkeypatch.setattr(voices, "_download", download)
+    wav = voices.fetch_voice("t-v")
+    assert wav == tmp_path / "voices" / "t-v.wav" and wav.read_bytes() == served[0]
+    assert wav.with_suffix(".txt").read_text(encoding="utf-8") == "Bonjour à tous.\n"
+    assert voices.fetch_voice("t-v") == wav and downloads == [info.url]  # cached
+    # A file that does not match is fetched again; a download that does not match is refused.
+    wav.write_bytes(b"changed")
+    served[0] = b"something else"
+    with pytest.raises(SystemExit, match="SHA-256 .* expected"):
+        voices.fetch_voice("t-v")
+    assert sorted(p.name for p in wav.parent.iterdir()) == ["t-v.txt", "t-v.wav"]
+    with pytest.raises(SystemExit, match="unknown reference voice 'nope'"):
+        voices.fetch_voice("nope")
+
+
+@needs_ffmpeg
+def test_a_cloning_engine_gets_the_reference_voice_file(fake, tmp_path, monkeypatch, capsys):
+    import dataclasses
+
+    import forge.video.tts as tts_module
+
+    real = tts_module.engine_info
+    monkeypatch.setattr(
+        tts_module, "engine_info", lambda name: dataclasses.replace(real(name), needs_reference=True),
+    )
+    proj = _project(tmp_path / "v", [_scene("a", "Bonjour à tous.")], '"lang": "fr-FR"')
+    text = (proj / "video.yaml").read_text(encoding="utf-8")
+    (proj / "video.yaml").write_text(text.replace("fr_FR-fake", "cml-fr-296-m"), encoding="utf-8")
+    assert _tts(proj) == 1
+    assert ("voice cml-fr-296-m not found: run `forge setup-video --engine fake --voice "
+            "cml-fr-296-m`") in capsys.readouterr().err
+    wav = tmp_path / "cache" / "voices" / "cml-fr-296-m.wav"
+    wav.parent.mkdir(parents=True)
+    wav.write_bytes(b"")
+    wav.with_suffix(".txt").write_text("Seigneur.\n", encoding="utf-8")
+    assert _tts(proj) == 0
+    assert [(j["voice"], j["lang"]) for j in _jobs(fake)] == [(str(wav), "fr")]
+
+
+@needs_ffmpeg
+def test_the_engine_reads_in_the_narration_language(fake, tmp_path):
+    # From the piper-style voice name when there is no `lang`.
+    assert _tts(_project(tmp_path / "a", [_scene("a", "Bonjour à tous.")])) == 0
+    proj = _project(tmp_path / "b", [_scene("a", "Hello there.")], '"lang": "en-GB"')
+    assert _tts(proj) == 0
+    # Neither: the engine is not told, and only --no-qc can go on.
+    proj = _project(tmp_path / "c", [_scene("a", "Hallo.")])
+    text = (proj / "video.yaml").read_text(encoding="utf-8")
+    (proj / "video.yaml").write_text(text.replace("fr_FR-fake", "narrator-2"), encoding="utf-8")
+    assert _tts(proj, "--no-qc") == 0
+    assert [(j["text"], j["lang"]) for j in _jobs(fake)] == [
+        ("Bonjour à tous.", "fr"), ("Hello there.", "en"), ("Hallo.", None),
+    ]
+
+
+# --- credits -----------------------------------------------------------------------------
+
+
+def test_credits_name_the_voice_and_the_engine_with_its_weights_licence():
+    from forge.video.assemble import credits_text
+    from forge.video.spec import VideoSpec
+    from forge.video.voices import VOICES
+
+    spec = VideoSpec(title="t", engine="omnivoice", voice="cml-fr-296-m", lang="fr")
+    assert credits_text(spec).splitlines() == [
+        VOICES["cml-fr-296-m"].credit,
+        "Voice licence: CC BY 4.0 (CML-TTS dataset)",
+        "Speech synthesis: omnivoice (code Apache-2.0; weights (k2-fsa/OmniVoice) CC BY-NC: "
+        "non-commercial use only)",
+    ]
+    assert credits_text(VideoSpec(title="t")) is None  # the piper voice asks for no credit
+
+
+@needs_ffmpeg
+def test_assemble_writes_credits_when_the_voice_has_a_credit_line(fake, tmp_path):
+    from forge.video.assemble import assemble
+
+    proj = _project(tmp_path / "v", [_scene("a", "Bonjour à tous.")], '"lang": "fr"')
+    yaml_text = (proj / "video.yaml").read_text(encoding="utf-8")
+    (proj / "video.yaml").write_text(yaml_text.replace("fr_FR-fake", "cml-fr-2154-f"),
+                                     encoding="utf-8")
+    assert _tts(proj) == 0
+    _render_stub(proj, 0.5)
+    assert assemble(proj) == 0
+    credits = (proj / "CREDITS.txt").read_text(encoding="utf-8")
+    assert credits.startswith("Reference voice: CML-TTS dataset (Oliveira et al., 2023), "
+                              "French speaker 2154, CC BY 4.0, via kyutai/tts-voices.\n")
+    assert "Speech synthesis: fake (unknown)" in credits
+    # Another voice without a credit line: the old credits go, but not a file of the user's.
+    (proj / "video.yaml").write_text(yaml_text, encoding="utf-8")
+    assert _tts(proj) == 0
+    assert assemble(proj) == 0
+    assert not (proj / "CREDITS.txt").exists()
+    (proj / "CREDITS.txt").write_text("Music: someone, CC BY.\n", encoding="utf-8")
+    assert assemble(proj) == 0
+    assert (proj / "CREDITS.txt").read_text(encoding="utf-8") == "Music: someone, CC BY.\n"

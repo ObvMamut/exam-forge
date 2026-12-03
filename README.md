@@ -140,6 +140,73 @@ video of a course sounds the same; `videos/pronunciation.yaml` and the role colo
 `videos/video_style.yaml` are shared the same way. `forge setup-video` alone fetches the
 French voice.
 
+## Voice engines
+
+`forge setup-video --engine <engine> [--voice <voice>]` installs one of these engines in its
+own environment, fetches its voice and loads the model once, so every download happens
+there and `forge video tts` runs offline. Nothing needs an account or a token.
+
+| Engine | Runs on | Pace (`speed:`) | Voice | Weights licence |
+|---|---|---|---|---|
+| `piper` (default) | CPU | yes | a piper voice, e.g. `fr_FR-siwis-medium` | per voice: see its model card |
+| `omnivoice` | GPU (about 2.3 GB) or CPU | yes | a reference voice | CC BY-NC: **non-commercial use only** |
+| `qwen3` (0.6B) | GPU (about 3.6 GB) or CPU | no: `speed: 1.0` | a reference voice | Apache-2.0 |
+| `xtts` (XTTS-v2) | GPU (about 3.1 GB) or CPU | yes | a reference voice | Coqui Public Model License: **non-commercial use only** |
+| `pocket` | CPU | no: `speed: 1.0` | its own French voice `estelle` | CC BY 4.0 |
+
+`omnivoice`, `qwen3` and `xtts` clone a short reference recording. Four are registered, all
+French speakers of the CML-TTS dataset as published in
+[kyutai/tts-voices](https://huggingface.co/kyutai/tts-voices) (CC BY 4.0): `cml-fr-296-m`,
+`cml-fr-4724-m` (male), `cml-fr-2154-f`, `cml-fr-6318-f` (female). `--voice` fetches one,
+checks its SHA-256 and writes its transcript next to it in
+`~/.cache/exam-forge/tts/voices/`; without `--voice`, all four are fetched. The repository
+holds no audio and no weights. A video in a cloned voice needs `lang:` in `video.yaml`,
+since the voice name does not say the language:
+
+```yaml
+engine: omnivoice
+voice: cml-fr-296-m
+speed: 1.1
+lang: fr
+```
+
+These voices ask for a credit line. `forge video assemble` writes it into the video's
+`CREDITS.txt`, with the voice's licence and the engine and its weights' licence, replacing
+what the file held; after a switch to a voice that asks for none, it deletes the
+`CREDITS.txt` it wrote. Mind the weights' licence before publishing: OmniVoice and XTTS-v2
+are for non-commercial use only.
+
+Each engine environment pins its packages (torch 2.11.0, whose PyPI wheels are built for
+CUDA 13: an NVIDIA driver recent enough for CUDA 13 is needed for the GPU). The first
+`forge setup-video --engine ...` downloads the engine's weights from Hugging Face: about
+3.1 GB (OmniVoice), 2.4 GB (Qwen3), 1.8 GB (XTTS-v2, plus a 1.8 GB writable copy that
+coqui-tts needs) or 0.9 GB (Pocket).
+
+What a lecture costs, measured with `omnivoice`, voice `cml-fr-296-m`, `speed: 1.1` (about
+150 spoken words per minute) and the worker's default 16 decoding steps, on an RTX 3050
+Laptop GPU (4 GB):
+
+- **GPU time:** 0.28 s per second of speech when the GPU runs at its full power limit.
+  A 2,800-word lecture then takes about 6 minutes.
+- **When the laptop caps the GPU:** about 0.9 s per second of speech, so 18 to 20 minutes
+  for the same lecture. This happened here at 20 W instead of 35 W, with thermal slowdown,
+  while other jobs kept the CPU busy. `nvidia-smi -q -d POWER,PERFORMANCE` shows whether
+  the GPU is capped.
+- **Memory:** OmniVoice peaks at 2.3 GB of VRAM.
+- **The transcript check:** it then runs on the CPU. It took 45 s for a 12-sentence test
+  narration.
+
+`forge video voice-test <outdir> [--engines a,b] [--voices x,y] [--lang fr|en]` helps to
+choose by ear. Every installed engine (or those named) reads built-in test texts with each
+voice it takes (every reference voice for a cloning engine, its own voice otherwise): three
+hard sentences (indices and an estimator, numbers, a formula and a question), a one-word
+and a three-word sentence, and a five-sentence paragraph. Each sentence goes through the
+transcript check of `forge video tts`, with its retries, and the clips of each text are
+brought to one loudness. `index.html` plays them under letters, shuffled in each section,
+with no key and no external reference (it works from `file://`); `key.json` maps the
+letters to engines and voices, and `REPORT.md` gives each candidate's measurements: check
+results, retries, words per minute, GPU time and memory.
+
 ## Try it on the toy course
 
 Clone the repository, then copy the toy course out of the checkout and run an exam:
