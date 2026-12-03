@@ -32,9 +32,11 @@ finals with corrections, and it is already ingested.
   You step through it with the arrow keys: definitions, derivations line by line, worked
   exam questions, and interactive widgets such as the regression above. There are 15
   widgets, from a boxplot to k-means.
-- **Videos.** `/exam-forge:video <topic>` makes an 8–12 minute narrated lecture: manim
-  animations timed to a local voice, with subtitles. Every sentence of the narration is
-  transcribed back and compared with the script before it is used.
+- **Videos.** `/exam-forge:video <topic>` makes a 15–20 minute narrated lecture in the
+  style of 3Blue1Brown: maths coloured by role, pictures that move while the voice
+  explains them, chapter markers and subtitles, timed to a local voice. Every sentence of
+  the narration is transcribed back and compared with the script before it is used, and
+  every scene's frames are looked at before the video is handed over.
 
 ### What "checked" means
 
@@ -111,11 +113,14 @@ a clause it is the number 1 and must be heard. In other languages digits are com
 digits: write such a number in digits in the narration and give its spoken form in
 `pronunciation:`.
 
-`/exam-forge:video` picks the voice from the course's language: `fr_FR-siwis-medium` for
-French, `en_US-lessac-medium` for English, and a medium
+`/exam-forge:video` picks the voice once per course, from the course's language:
+`fr_FR-siwis-medium` for French, `en_US-lessac-medium` for English, and a medium
 [piper voice](https://huggingface.co/rhasspy/piper-voices) of the language otherwise. It
-runs `forge setup-video --voice <voice>` and writes `voice:` into the video's
-`video.yaml`. `forge setup-video` alone fetches the French voice.
+runs `forge setup-video --voice <voice>`, writes the engine, voice, speed and language
+into `videos/voice.yaml`, and copies them into each video's `video.yaml`, so that every
+video of a course sounds the same; `videos/pronunciation.yaml` and the role colours of
+`videos/video_style.yaml` are shared the same way. `forge setup-video` alone fetches the
+French voice.
 
 ## Try it on the toy course
 
@@ -194,6 +199,7 @@ The skills call these commands. You can also run them yourself.
 | `forge lecture gallery <outdir> [--lang en\|fr]` | a page showing every widget with its defaults (default: English) |
 | `forge video tts\|render\|assemble\|frames\|build <dir>` | the video pipeline, step by step or all at once |
 | `forge video check <dir>` | which scenes move and which are static slides, with play counts and the total duration |
+| `forge video kit [module\|block]` | the animation kit's blocks: constructors, trackers, methods, docstrings |
 | `forge setup-video` | check the video toolchain, install the voice engine and the transcriber, download the voice |
 
 `forge exam stats`, `forge verify` and `forge render` take `--course <dir>`; the default
