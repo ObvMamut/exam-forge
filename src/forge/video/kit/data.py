@@ -11,7 +11,7 @@ from collections.abc import Callable, Sequence
 import numpy as np
 from manim import (
     DOWN, LEFT, RIGHT, UP, Animation, AnimationGroup, Axes, Create, DashedLine, DecimalNumber,
-    Dot, FadeIn, FadeOut, LaggedStart, Line, MoveToTarget, NumberLine, Rectangle, Square, Succession,
+    Dot, FadeIn, LaggedStart, Line, MoveToTarget, NumberLine, Rectangle, Square, Succession,
     Transform, VGroup, rate_functions,
 )
 from manim.utils.color import manim_colors
@@ -169,6 +169,29 @@ class _CrossFade(Animation):
             self.mobject.remove(*self._old)
 
 
+class _FadeAway(Animation):
+    """``mob`` fades out where it is and stays in the scene, invisible.
+
+    ``FadeOut`` removes its mobject from the scene and then restores its
+    opacity; when an earlier animation's group still holds the mobject's
+    parts (dots moved one by one, say), those parts would show again.
+    """
+
+    def begin(self) -> None:
+        self._opacity = {
+            id(m): (m.get_fill_opacity(), m.get_stroke_opacity())
+            for m in self.mobject.family_members_with_points()
+        }
+        super().begin()
+
+    def interpolate_mobject(self, alpha: float) -> None:
+        a = 1 - self.rate_func(alpha)
+        for m in self.mobject.family_members_with_points():
+            fill, stroke = self._opacity[id(m)]
+            m.set_fill(opacity=fill * a, family=False)
+            m.set_stroke(opacity=stroke * a, family=False)
+
+
 def _group_colours(k: int) -> list[str]:
     """Colours of ``k`` groups: the roles ``class0``, ``class1``, then ``class2``.. when a
     course defines them, else manim colours picked to stay apart from the first two
@@ -209,8 +232,8 @@ class Histogram(VGroup):
 
     - ``grow(lag_ratio=0.1)``: the bars rise from zero, left to right; points
       dropped by ``from_points`` fade out as the bars cover them.
-    - ``dots(seed=0)``: one ``Dot`` per value, scattered above the axes at its
-      own x (a mobject to add, not an animation).
+    - ``dots(seed=0)``: one ``Dot`` per value, at its own x, scattered in a
+      band above the plot and its labels (a mobject to add, not an animation).
     - ``from_points(dots)``: the dots (one per value, in the order of
       ``values``) fall into their bins and pile up to the bin's height.
     - ``mark("mean" | "median", label=None)``: a dashed vertical line at the
@@ -270,13 +293,15 @@ class Histogram(VGroup):
         return i
 
     def dots(self, seed: int = 0) -> VGroup:
-        """One dot per value, at its x, at a random height in the upper part of the axes."""
+        """One dot per value, at its x, in a band above the block (axes and labels), so
+        that their heights do not read as counts before they fall."""
         rng = np.random.default_rng(seed)
-        top = self.axes.y_range[1]
+        base = self.get_top()[1] + 0.2
         lo, hi = self.axes.x_range[:2]
         return VGroup(*(
-            Dot(self.axes.c2p(np.clip(v, lo, hi), y), radius=0.06, color=ROLES["data"])
-            for v, y in zip(self.values, rng.uniform(0.55 * top, 0.95 * top, self.values.size))
+            Dot([self.axes.c2p(np.clip(v, lo, hi), 0)[0], base + h, 0],
+                radius=0.06, color=ROLES["data"])
+            for v, h in zip(self.values, rng.uniform(0.06, 0.6, self.values.size))
         ))
 
     def from_points(self, dots: VGroup) -> Animation:
@@ -288,8 +313,8 @@ class Histogram(VGroup):
         filled = np.zeros(len(self.counts), dtype=int)
         moves = []
         for dot, b in zip(dots, bins):
-            if b < 0:  # outside the bins: fades where it is (removed with the others by grow)
-                moves.append(dot.animate.set_opacity(0))
+            if b < 0:  # outside the bins: fades where it is
+                moves.append(_FadeAway(dot))
                 continue
             lo, hi = self.edges[b], self.edges[b + 1]
             per_dot = 1 / (n_in * (hi - lo)) if self.density else 1.0
@@ -324,7 +349,7 @@ class Histogram(VGroup):
         if self._fallen is None:
             return rise
         fallen, self._fallen = self._fallen, None
-        return AnimationGroup(rise, FadeOut(fallen))
+        return AnimationGroup(rise, _FadeAway(fallen))
 
     def mark(self, which: str = "mean", label: str | None = None) -> Animation:
         stats = {
@@ -479,7 +504,7 @@ class Boxplot(VGroup):
         drop = LaggedStart(*(
             dots[i].animate.move_to([self.line.n2p(self.values[i])[0], y, 0]) for i in order
         ), lag_ratio=2 / len(order))
-        return Succession(drop, AnimationGroup(reveal, FadeOut(dots)))
+        return Succession(drop, AnimationGroup(reveal, _FadeAway(dots)))
 
 
 # --- grouped bars of a two-way table ------------------------------------------------

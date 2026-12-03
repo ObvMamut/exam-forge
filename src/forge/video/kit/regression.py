@@ -16,6 +16,14 @@ from forge.video.style import ROLES
 __all__ = ["FitLine"]
 
 
+def _padded(v: np.ndarray) -> tuple[float, float]:
+    """The range of ``v`` widened by 4 % on each side, so that once rounded out to
+    the ticks no point sits on an axis line."""
+    lo, hi = float(v.min()), float(v.max())
+    pad = 0.04 * (hi - lo) or 0.5
+    return lo - pad, hi + pad
+
+
 class FitLine(VGroup):
     r"""A scatter plot and the line ``y = a + b x``, driven by the trackers ``a`` and ``b``.
 
@@ -65,8 +73,7 @@ class FitLine(VGroup):
         self.a = ValueTracker(float(self.y.mean()) if a is None else a)
         self.b = ValueTracker(0.0 if b is None else b)
         self.axes = _axes(
-            _nice_range(self.x.min(), self.x.max(), 6), _nice_range(self.y.min(), self.y.max(), 5),
-            width, height,
+            _nice_range(*_padded(self.x), 6), _nice_range(*_padded(self.y), 5), width, height,
         )
         self.add(self.axes)
         for label, side in ((x_label, "x"), (y_label, "y")):

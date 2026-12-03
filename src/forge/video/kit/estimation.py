@@ -2,7 +2,7 @@
 Carlo estimates of an area or an integral that converge as points are thrown.
 
 The randomness is drawn once, at construction, from ``np.random.default_rng(seed)``;
-``add(n)`` / ``throw(n)`` then reveal the next n results and return the
+``draw(n)`` / ``throw(n)`` then reveal the next n results and return the
 animation, so a scene is the same at every render::
 
     darts = MonteCarloDarts(lambda x, y: x * x + y * y <= 1, 2000, target=math.pi / 4)
@@ -27,6 +27,9 @@ from forge.video.style import ROLES, SMALL, tex
 
 __all__ = ["MonteCarloDarts", "MonteCarloMean", "SamplingDistribution"]
 
+# The vertical scale of SamplingDistribution starts at this many bricks.
+_MIN_LEVELS = 6.0
+
 
 def _check_room(done: int, n: int, total: int, what: str) -> None:
     if n < 1:
@@ -47,13 +50,15 @@ def _column(readouts: Sequence[_Readout], anchor, buff: float = 0.35) -> VGroup:
 class SamplingDistribution(VGroup):
     """Estimates from repeated samples piling up into the estimator's distribution.
 
-    Each repetition draws a sample and computes the estimate; ``add(n)`` drops
-    the next n estimates as bricks into their bins, so the pile becomes the
-    histogram of the sampling distribution. A vertical line marks the true
-    value, a dashed one the running mean of the estimates: their gap is the
-    bias, the spread of the pile the variance. ``bias()`` and ``sd()`` bring in
-    readouts of the empirical bias (mean − truth) and standard deviation
-    (``ddof=1``); ``sd()`` also marks mean ± sd on the axis.
+    Each repetition draws a sample and computes the estimate; ``draw(n)``
+    drops the next n estimates as bricks into their bins, so the pile becomes
+    the histogram of the sampling distribution. The vertical scale starts at
+    6 bricks to the plot's height, so the first bricks read clearly, and grows
+    as the pile does. A vertical line marks the true value, a dashed one the
+    running mean of the estimates: their gap is the bias, the spread of the
+    pile the variance. ``bias()`` and ``sd()`` bring in readouts of the
+    empirical bias (mean − truth) and standard deviation (``ddof=1``); ``sd()``
+    also marks mean ± sd on the axis.
 
     Arguments: ``draw`` (rng -> one sample), ``estimator`` (sample -> float),
     ``n_rep`` (repetitions, all computed at construction), ``truth`` (the true
@@ -63,12 +68,12 @@ class SamplingDistribution(VGroup):
     ``sd_label``, ``decimals``, ``width``, ``height``.
 
     Attributes: ``estimates`` (all n_rep, in order), ``edges`` (bin edges, as
-    ``np.histogram_bin_edges``). Methods: ``add(n)``, ``bias()``, ``sd()``,
+    ``np.histogram_bin_edges``). Methods: ``draw(n)``, ``bias()``, ``sd()``,
     ``landed()`` (the estimates on the pile now).
 
         dist = SamplingDistribution(lambda rng: rng.normal(0, 1, 10), np.mean, 300, truth=0)
         self.beat(1, FadeIn(dist))
-        self.beat(2, dist.add(300))
+        self.beat(2, dist.draw(300))
     """
 
     def __init__(self, draw: Callable[[np.random.Generator], object],
@@ -88,13 +93,17 @@ class SamplingDistribution(VGroup):
         self._bin = np.clip(np.searchsorted(self.edges, self.estimates, side="right") - 1, 0, n_bins - 1)
         # Height of each estimate's brick in its bin's pile: how many came before it there.
         self._level = np.array([int(np.sum(self._bin[:i] == b)) for i, b in enumerate(self._bin)])
-        top = int(np.bincount(self._bin).max())
+        # Bricks to the plot's height: grows with the pile, never below _MIN_LEVELS.
+        self._levels = ValueTracker(_MIN_LEVELS)
+        self._levels_goal = _MIN_LEVELS
+        self._posed_levels = _MIN_LEVELS
 
         lo, hi = float(self.edges[0]), float(self.edges[-1])
         if self.truth is not None:
             lo, hi = min(lo, self.truth), max(hi, self.truth)
         pad = 0.06 * (hi - lo) if hi > lo else 1.0
-        self.plane = plane = _Plane((lo - pad, hi + pad), (0, top * 1.08), width, height - 1.4)
+        # y runs from 0 to 1, the plot's height; a brick is 1 / levels of it.
+        self.plane = plane = _Plane((lo - pad, hi + pad), (0, 1), width, height - 1.4)
         param, hl = ROLES["param"], ROLES["highlight"]
         self._added = 0
 
@@ -119,14 +128,20 @@ class SamplingDistribution(VGroup):
             anchor = VGroup(plane, self.truth_marker)
         _strip([self.bias_readout, self.sd_readout], anchor)
         self.add(self.bias_readout, self.sd_readout)
+        self.add_updater(lambda m: m._rescale())
+        self.move_to(ORIGIN)
 
     # -- drawing
 
     def _pose(self, brick: VMobject, i: int, stage: float) -> None:
         plane = self.plane
         b, level = self._bin[i], self._level[i]
+        levels = self._levels.get_value()
+        width = 0.88 * (plane.c2p(self.edges[b + 1], 0) - plane.c2p(self.edges[b], 0))[0]
+        unit = (plane.c2p(0, 1) - plane.c2p(0, 0))[1] / levels
+        brick.stretch_to_fit_width(width).stretch_to_fit_height(max(unit - min(0.04, 0.25 * unit), 0.6 * unit))
         x = (self.edges[b] + self.edges[b + 1]) / 2
-        slot = plane.c2p(x, level + 0.5)
+        slot = plane.c2p(x, (level + 0.5) / levels)
         if stage <= 0:
             brick.move_to(plane.c2p(x, plane.y1)).set_fill(opacity=0)
             return
@@ -134,14 +149,12 @@ class SamplingDistribution(VGroup):
         start = plane.c2p(x, plane.y1)
         brick.move_to(start + (slot - start) * fall).set_fill(opacity=0.85)
 
-    def _brick(self, i: int) -> Rectangle:
-        plane = self.plane
-        b = self._bin[i]
-        w = (plane.c2p(self.edges[b + 1], 0) - plane.c2p(self.edges[b], 0))[0]
-        h = (plane.c2p(0, 1) - plane.c2p(0, 0))[1]
-        gap = min(0.04, 0.25 * h)
-        return Rectangle(width=0.88 * w, height=max(h - gap, 0.6 * h), stroke_width=0,
-                         fill_color=ROLES["data"], fill_opacity=0)
+    def _rescale(self) -> None:
+        # Change-driven, as the readouts: a faded copy in a FadeIn stays as it is.
+        levels = self._levels.get_value()
+        if levels != self._posed_levels:
+            self._posed_levels = levels
+            self.bricks.repose()
 
     def _stats(self) -> tuple[int, float, float]:
         """Count, mean and standard deviation (ddof=1) of the estimates on the pile."""
@@ -185,21 +198,18 @@ class SamplingDistribution(VGroup):
         """How many estimates are on the pile now (as drawn)."""
         return self.bricks.landed()
 
-    def add(self, *items):
-        """``add(n)``: drop the next n estimates into the histogram; returns the animation.
-
-        ``add(mobject, ...)`` is ``VGroup.add``, which manim itself calls.
-        """
-        if len(items) == 1 and isinstance(items[0], (int, np.integer)) and not isinstance(items[0], bool):
-            return self._add_estimates(int(items[0]))
-        return super().add(*items)
-
-    def _add_estimates(self, n: int) -> Animation:
+    def draw(self, n: int) -> Animation:
+        """Drop the next ``n`` estimates into the histogram, growing the scale if the pile needs it."""
         _check_room(self._added, n, len(self.estimates), "estimates")
         idx = list(range(self._added, self._added + n))
         self._added += n
+        tallest = int(np.bincount(self._bin[:self._added]).max())
+        self._levels_goal = max(self._levels_goal, 1.15 * tallest)
+        bricks = [Rectangle(width=1, height=1, stroke_width=0, fill_color=ROLES["data"], fill_opacity=0)
+                  for _ in idx]
         # A few bricks in the air at a time: many falling at once read as noise.
-        return self.bricks.schedule([self._brick(i) for i in idx], idx, travel=min(0.25, 6 / n))
+        fall = self.bricks.schedule(bricks, idx, travel=min(0.25, 6 / n))
+        return AnimationGroup(fall, _go(self._levels, self._levels_goal))
 
     def bias(self) -> Animation:
         """Bring in the readout of mean(estimates) − truth."""
@@ -260,7 +270,8 @@ class MonteCarloDarts(VGroup):
 
         # Equal units on both axes, so that a circle stays round.
         side = min(height / (y1 - y0), 0.58 * width / (x1 - x0))
-        self.plane = plane = _Plane((x0, x1), (y0, y1), (x1 - x0) * side, (y1 - y0) * side, y_axis=True)
+        self.plane = plane = _Plane((x0, x1), (y0, y1), (x1 - x0) * side, (y1 - y0) * side,
+                                    y_axis=True, at_zero=False)
         frame = Polygon(plane.c2p(x0, y0), plane.c2p(x1, y0), plane.c2p(x1, y1), plane.c2p(x0, y1),
                         color=ROLES["muted"], stroke_width=2)
         self._radius = float(np.clip(0.5 * min(plane.width, plane.height) / np.sqrt(n_total), 0.02, 0.06))
@@ -278,6 +289,7 @@ class MonteCarloDarts(VGroup):
             self.target_readout = _Readout(target_label, lambda: float(target), ROLES["param"], decimals)
             readouts.append(self.target_readout)
         self.add(_column(readouts, plane))
+        self.move_to(ORIGIN)
 
     def _pose(self, dot: Dot, i: int, stage: float) -> None:
         x, y = self.xy[i]
@@ -306,8 +318,8 @@ class MonteCarloDarts(VGroup):
 class MonteCarloMean(VGroup):
     """An integral estimated as (b − a) × the mean of g(U), U uniform on [a, b].
 
-    Each sampled U_i shows as a stick rising from the axis to the curve, at
-    height g(U_i). A dashed line at the running mean of the g(U_i) settles as
+    Each sampled U_i shows as a stick rising from the axis (y = 0, drawn
+    across the plot when g goes negative) to the curve, at height g(U_i). A dashed line at the running mean of the g(U_i) settles as
     sticks are added; the rectangle under it, shaded, has the area of the
     estimate. With ``target`` a second dashed line marks the true mean height
     target / (b − a), and a readout shows the target.
@@ -368,6 +380,7 @@ class MonteCarloMean(VGroup):
             readouts.append(self.target_readout)
         _strip(readouts, plane)
         self.add(*readouts)
+        self.move_to(ORIGIN)
 
     def _pose(self, stick: VGroup, i: int, stage: float) -> None:
         plane = self.plane

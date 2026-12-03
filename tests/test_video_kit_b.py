@@ -22,10 +22,13 @@ import pytest
 
 pytest.importorskip("manim")
 
-from manim import Animation, Dot, FadeIn, ManimColor, Scene, tempconfig  # noqa: E402
+from manim import (  # noqa: E402
+    Animation, DecimalNumber, Dot, FadeIn, ManimColor, Scene, Succession, VGroup, config,
+    tempconfig,
+)
 
 from forge.video.kit import classif, estimation, proba  # noqa: E402
-from forge.video.style import ROLES  # noqa: E402
+from forge.video.style import ROLES, SMALL  # noqa: E402
 
 N = NormalDist()
 
@@ -97,6 +100,18 @@ def test_density_area_between_two_markers():
     assert area.lo.get_value() == pytest.approx(-1.96, abs=1e-3)
     assert area.hi.get_value() == pytest.approx(1.96, abs=1e-3)
     assert _number(area.readout) == pytest.approx(0.95, abs=1e-5)
+
+
+@pytest.mark.parametrize("ends", [(1.0, 1.02), (1.0, 1.0), (1.3, 1.25)])
+def test_density_area_interval_labels_never_touch(ends):
+    area = proba.DensityArea(N.pdf, (-4, 4), interval=(-1, 1))
+    area.lo.set_value(ends[0])
+    area.hi.set_value(ends[1])
+    area.update()
+    left, right = sorted(area.labels, key=lambda m: m.get_center()[0])
+    assert left.get_right()[0] < right.get_left()[0]
+    assert sorted(m.get_value() for m in area.labels) == pytest.approx(sorted(ends), abs=0.005)
+    assert left.get_right()[0] <= area.plane.c2p(min(ends), 0)[0] + 0.3
 
 
 def test_a_readout_fades_in_with_its_block():
@@ -172,6 +187,13 @@ def test_discrete_law_sample_counts_the_draws_of_the_rng():
     assert np.allclose(tops, [law.plane.c2p(0, f)[1] for f in expected / 230], atol=1e-6)
 
 
+def test_discrete_law_rescales_probabilities_that_round_to_1():
+    law = proba.DiscreteLaw([0, 1, 2], [0.2, 0.3, 0.5000005])
+    assert law.probs.sum() == pytest.approx(1, abs=1e-15)
+    _play(law, law.sample(10, np.random.default_rng(0)))
+    assert law.counts.sum() == 10
+
+
 def test_discrete_law_rejects_a_bad_law():
     with pytest.raises(ValueError, match="sum to 1"):
         proba.DiscreteLaw([0, 1], [0.5, 0.6])
@@ -200,17 +222,33 @@ def test_joint_table_margins_are_the_sums():
 def test_joint_table_conditions_a_row_then_a_column_then_resets():
     joint = proba.JointTable(TABLE, ["0", "1"], ["-1", "0", "1"])
     _play(joint, joint.marginal(1), joint.condition(0, 1))
-    row = TABLE[1] / TABLE[1].sum()
-    assert _shown(joint.cells[1]) == pytest.approx(row.tolist())
+    # 0.25, 0.4166.., 0.3333..: rounded at 2 decimals so that they add up to 1 as shown.
+    assert _shown(joint.cells[1]) == pytest.approx([0.25, 0.42, 0.33])
     assert _shown(joint.cells[0]) == pytest.approx(TABLE[0].tolist())
     assert _shown(joint.margins[1]) == pytest.approx([TABLE[0].sum(), 1.0])
     assert _opacity(joint.cells[0][0].number) < 0.5 < _opacity(joint.cells[1][0].number)
     _play(joint, joint.condition(1, 2))
-    col = TABLE[:, 2] / TABLE[:, 2].sum()
-    assert [joint.cells[i][2].number.get_value() for i in range(2)] == pytest.approx(col.tolist())
+    assert [joint.cells[i][2].number.get_value() for i in range(2)] == pytest.approx([0.33, 0.67])
     assert _shown(joint.cells[1])[:2] == pytest.approx(TABLE[1, :2].tolist())
     _play(joint, joint.reset())
     assert np.allclose([_shown(r) for r in joint.cells], TABLE)
+
+
+def test_joint_table_conditional_adds_up_as_shown():
+    table = [[0.05, 0.10, 0.08, 0.07], [0.12, 0.06, 0.10, 0.02], [0.03, 0.15, 0.12, 0.10]]
+    joint = proba.JointTable(table, ["0", "1", "2"], ["1", "2", "3", "4"])
+    _play(joint, joint.condition(0, 2))
+    shown = np.array(_shown(joint.cells[2]))
+    exact = np.array(table[2]) / sum(table[2])  # 0.075, 0.375, 0.3, 0.25: rounding each gives 0.99
+    assert round(shown.sum(), 9) == 1
+    assert np.allclose(shown * 100, np.round(shown * 100))
+    assert np.all(np.abs(shown - exact) < 0.01)
+
+
+def test_joint_table_marginal_restores_the_numbers_it_dims():
+    joint = proba.JointTable(TABLE, ["0", "1"], ["-1", "0", "1"])
+    _play(joint, joint.marginal(0))
+    assert all(_opacity(c.number) == pytest.approx(1.0) for row in joint.cells for c in row)
 
 
 # --- proba: LikelihoodCurve ----------------------------------------------------------
@@ -234,6 +272,30 @@ def test_likelihood_curve_slides_to_the_maximiser():
     assert np.allclose(tops, [lik.data_plane.c2p(x, _normal_pdf(x, th))[1] for x in SAMPLE])
 
 
+def _uniform_pdf(x: float, theta: float) -> float:
+    return 1 / theta if 0 <= x <= theta else 0.0
+
+
+def test_likelihood_curve_with_a_zero_density():
+    """Uniform(0, θ): the likelihood is 0 below max(sample), θ^-n above."""
+    sample = [0.4, 1.3, 0.9, 2.1, 1.7]
+    lik = proba.LikelihoodCurve(None, (0.5, 4), sample=sample, pdf=_uniform_pdf, theta=1.0)
+    assert lik.theta_hat == pytest.approx(max(sample), abs=3.5 / 2000)
+    assert lik.theta_hat >= max(sample)
+    _play(lik)
+    assert _opacity(lik.readout.number) == 0  # -inf: no number...
+    assert _opacity(lik.readout._minus_infinity) == pytest.approx(1.0)  # ...but -oo
+    assert all(len(np.unique(m.points.round(9), axis=0)) <= 1
+               for m in lik.rider.family_members_with_points())  # no dot
+    # The curve starts at max(sample): nothing is drawn left of it.
+    start = lik.plane.c2p(max(sample), 0)[0]
+    assert min(piece.get_left()[0] for piece in lik.curve) >= start - 0.01
+    _play(lik, lik.to_max(), fade_in=False)
+    assert _opacity(lik.readout.number) == pytest.approx(1.0)
+    assert _opacity(lik.readout._minus_infinity) == 0
+    assert _number(lik.readout) == pytest.approx(-5 * math.log(lik.theta.get_value()))
+
+
 def test_likelihood_curve_of_a_given_function():
     lik = proba.LikelihoodCurve(lambda p: 7 * math.log(p) + 3 * math.log(1 - p), (0.01, 0.99))
     assert lik.theta_hat == pytest.approx(0.7, abs=0.98 / 2000)
@@ -254,8 +316,8 @@ def test_sampling_distribution_reproduces_the_estimates_and_their_histogram():
     rng = np.random.default_rng(3)
     expected = np.array([np.mean(_draw(rng)) for _ in range(120)])
     assert dist.estimates == pytest.approx(expected)
-    anim = dist.add(20)
-    _play(dist, anim, dist.add(100), dist.bias(), dist.sd())
+    anim = dist.draw(20)
+    _play(dist, anim, dist.draw(100), dist.bias(), dist.sd())
     assert dist.landed() == 120
     assert _number(dist.bias_readout) == pytest.approx(expected.mean() - 1.0)
     assert _number(dist.sd_readout) == pytest.approx(expected.std(ddof=1))
@@ -265,11 +327,25 @@ def test_sampling_distribution_reproduces_the_estimates_and_their_histogram():
     xs = np.array([brick.get_center()[0] for brick in dist.bricks])
     piles = np.histogram(xs, bins=left)[0]
     assert piles.tolist() == np.histogram(expected, bins=dist.edges)[0].tolist()
+    assert max(brick.get_top()[1] for brick in dist.bricks) <= dist.plane.c2p(0, 1)[1] + 1e-6
+
+
+def test_sampling_distribution_first_bricks_read_and_the_scale_grows():
+    dist = estimation.SamplingDistribution(_draw, np.mean, 400, seed=5)
+    plot = (dist.plane.c2p(0, 1) - dist.plane.c2p(0, 0))[1]
+    _play(dist, dist.draw(15))
+    first = dist.bricks[0].height
+    assert first > 0.6 * plot / 6  # six bricks to the plot's height at first
+    _play(dist, dist.draw(385), fade_in=False)
+    tallest = np.bincount(dist._bin).max()
+    assert dist.bricks[0].height < first
+    assert max(brick.get_top()[1] for brick in dist.bricks) <= dist.plane.c2p(0, 1)[1] + 1e-6
+    assert tallest * dist.bricks[0].height <= plot
 
 
 def test_sampling_distribution_readouts_follow_the_landed_estimates():
     dist = estimation.SamplingDistribution(_draw, np.median, 50, truth=1.0, seed=1)
-    _play(dist, dist.add(10), dist.bias())
+    _play(dist, dist.draw(10), dist.bias())
     first = dist.estimates[:10]
     assert _number(dist.bias_readout) == pytest.approx(first.mean() - 1.0)
     assert dist.sd_readout.opacity.get_value() == 0
@@ -277,12 +353,12 @@ def test_sampling_distribution_readouts_follow_the_landed_estimates():
 
 def test_sampling_distribution_steps_are_checked():
     dist = estimation.SamplingDistribution(_draw, np.mean, 10, seed=0)
-    assert dist.add(Dot()) is dist  # VGroup.add still works
+    assert dist.add(Dot()) is dist  # manim's own VGroup.add
     with pytest.raises(ValueError, match="truth"):
         dist.bias()
-    dist.add(8)
+    dist.draw(8)
     with pytest.raises(ValueError, match="only 2"):
-        dist.add(3)
+        dist.draw(3)
 
 
 # --- estimation: Monte Carlo ---------------------------------------------------------
@@ -328,6 +404,26 @@ def test_monte_carlo_mean_estimates_the_integral():
     assert gap > 0.5
 
 
+def test_monte_carlo_mean_hangs_from_zero_when_the_integrand_goes_negative():
+    mc = estimation.MonteCarloMean(math.cos, (0, 2.5), 60, target=math.sin(2.5), seed=5)
+    u = np.random.default_rng(5).uniform(0, 2.5, 60)
+    plane = mc.plane
+    zero = plane.c2p(0, 0)[1]
+    assert plane.y0 < 0 < plane.y1
+    assert plane.axes.x_axis.get_stroke_opacity() == 0  # the bottom edge is not the axis...
+    axis = plane.submobjects[-1]
+    assert axis.get_start()[1] == pytest.approx(zero) == axis.get_end()[1]  # ...y = 0 is
+    _play(mc, mc.throw(60))
+    assert _number(mc.estimate_readout) == pytest.approx(2.5 * np.mean(np.cos(u)))
+    i = int(np.argmin(np.cos(u)))
+    line, dot = mc.sticks[i]
+    assert line.get_start()[1] == pytest.approx(zero)
+    assert dot.get_center()[1] == pytest.approx(plane.c2p(0, math.cos(u[i]))[1])
+    mean = float(np.mean(np.cos(u)))
+    shade = mc.mean_line[0]
+    assert shade.get_bottom()[1] == pytest.approx(min(zero, plane.c2p(0, mean)[1]))
+
+
 # --- classif: TwoDensities -----------------------------------------------------------
 
 
@@ -348,24 +444,83 @@ def test_two_densities_error_readout(params):
         assert _number(two.readout) == pytest.approx(_error(*params, t))
 
 
-def test_two_densities_slides_to_the_bayes_point_with_equal_variances():
+def test_two_densities_equal_variances_one_crossing_is_the_bayes_rule():
     two = classif.TwoDensities(0, 1, 2, 1, pi0=0.7)
-    _play(two, two.to_bayes())
     expected = 1 + math.log(0.7 / 0.3) / 2
+    assert two.crossings == pytest.approx([expected])
+    _play(two, two.to_best_threshold())
     assert two.threshold.get_value() == pytest.approx(expected)
+    assert two.bayes_risk == pytest.approx(_error(0, 1, 2, 1, 0.7, expected))
+    _play(two, two.show_bayes_rule())
+    assert _number(two.readout) == pytest.approx(_error(0, 1, 2, 1, 0.7, expected))
 
 
-def test_two_densities_bayes_point_between_the_means_with_unequal_variances():
+def test_two_densities_best_single_threshold_with_unequal_variances():
     two = classif.TwoDensities(0, 1, 2.5, 1.6, pi0=0.6, posterior=True)
-    _play(two, two.to_bayes())
+    _play(two, two.to_bayes())  # the alias
     t = two.threshold.get_value()
-    assert 0 < t < 2.5
+    assert t == pytest.approx(two.best_threshold())
     assert two.f0(t) == pytest.approx(two.f1(t))
     assert two.posterior(t) == pytest.approx(0.5)
     dot = two.posterior_dot.get_center()
     assert np.allclose(dot, two.posterior_plane.c2p(t, 0.5), atol=1e-6)
-    # Bayes minimises the error.
+    # The best single threshold: a local minimum of the single-threshold error.
     assert all(two.error_probability(t) <= two.error_probability(t + d) for d in (-0.2, 0.2))
+
+
+def _weighted(mu0, s0, mu1, s1, pi0):
+    return (lambda x: pi0 * NormalDist(mu0, s0).pdf(x),
+            lambda x: (1 - pi0) * NormalDist(mu1, s1).pdf(x))
+
+
+@pytest.mark.parametrize("params, risk", [
+    ((0, 1, 1, 3, 0.5), 0.2467), ((0, 1, 2.5, 2, 0.7), 0.1339), ((0, 2, 1.5, 0.6, 0.3), 0.1323),
+])
+def test_two_densities_bayes_rule_with_two_crossings(params, risk):
+    from scipy.integrate import quad
+
+    two = classif.TwoDensities(*params, posterior=True)
+    f0, f1 = _weighted(*params)
+    # Crossings: the sign changes of π0 f0 − π1 f1 on a fine grid of the plot.
+    xs = np.linspace(two.plane.x0, two.plane.x1, 200001)
+    diff = np.array([f0(x) - f1(x) for x in xs[::50]])
+    changes = np.flatnonzero(np.diff(np.sign(diff)))
+    assert len(two.crossings) == len(changes) == 2
+    for r, i in zip(two.crossings, changes):
+        assert xs[::50][i] <= r <= xs[::50][i + 1]
+        assert f0(r) == pytest.approx(f1(r), rel=1e-9)
+    cuts = [-np.inf, *two.crossings, np.inf]
+    reference = sum(quad(lambda x: min(f0(x), f1(x)), a, b)[0] for a, b in zip(cuts, cuts[1:]))
+    assert two.bayes_risk == pytest.approx(reference, abs=1e-8)
+    assert two.bayes_risk == pytest.approx(risk, abs=5e-5)
+    assert two.bayes_risk < two.error_probability(two.best_threshold())
+    _play(two, two.error(), two.show_bayes_rule())
+    assert _number(two.readout) == pytest.approx(two.bayes_risk)
+    # Every crossing is marked (a line, then a dot on the posterior: the marks are
+    # redrawn with become(), which keeps the first build's classes), and the
+    # posterior crosses 1/2 under each mark.
+    lines, dots = two.crossing_marks[0::2], two.crossing_marks[1::2]
+    assert len(lines) == len(dots) == 2
+    for r, line, dot in zip(two.crossings, lines, dots):
+        assert line.get_center()[0] == pytest.approx(two.plane.c2p(r, 0)[0])
+        assert np.allclose(dot.get_center(), two.posterior_plane.c2p(r, 0.5), atol=1e-6)
+        assert two.posterior(r) == pytest.approx(0.5)
+    assert [lab.get_value() for lab in two.crossing_labels] == pytest.approx(two.crossings)
+    assert all(_opacity(lab) == pytest.approx(1.0) for lab in two.crossing_labels)
+    assert _opacity(two.label) == 0  # the single threshold is faded out
+    _play(two, two.to_best_threshold(), fade_in=False)
+    assert _number(two.readout) == pytest.approx(two.error_probability(two.best_threshold()))
+    assert _opacity(two.label) == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("params", [(0, 1, 2.5, 2, 0.7), (0, 1, 2, 1, 0.5), (3, 1, 0, 1.5, 0.4)])
+def test_two_densities_posterior_label_clear_of_the_curve(params):
+    two = classif.TwoDensities(*params, posterior=True, posterior_label=r"P(Y = 1 \mid x)")
+    box = two.posterior_label
+    pts = two.posterior_curve.points
+    inside = ((pts[:, 0] > box.get_left()[0] - 0.05) & (pts[:, 0] < box.get_right()[0] + 0.05)
+              & (pts[:, 1] > box.get_bottom()[1] - 0.05) & (pts[:, 1] < box.get_top()[1] + 0.05))
+    assert not inside.any()
 
 
 # --- classif: KnnPlot ----------------------------------------------------------------
@@ -395,6 +550,39 @@ def test_knn_tie_leaves_the_query_undecided():
     assert _colour(knn.query_dot[0]) == ManimColor(ROLES["muted"])
 
 
+def test_knn_steps_built_in_advance_play_in_order():
+    knn = classif.KnnPlot(KNN_POINTS, KNN_LABELS, (0.5, 0.5))
+    first, second = knn.grow(1), knn.grow(3)
+    nearest = KNN_LABELS[knn.neighbours(1)[0]]
+    _play(knn, first)
+    assert _colour(knn.query_dot[0]) == ManimColor(ROLES[f"class{nearest}"])
+    _play(knn, second, fade_in=False)
+    assert _colour(knn.query_dot[0]) == ManimColor(ROLES[f"class{knn.vote(3)}"])
+    again = classif.KnnPlot(KNN_POINTS, KNN_LABELS, (0.5, 0.5))
+    _play(again, Succession(again.grow(1), again.grow(2)))
+    assert _colour(again.query_dot[0]) == ManimColor(ROLES["muted"])
+
+
+KNN3_POINTS = [(0.3, 0.1), (-0.2, 0.35), (0.1, -0.5), (-0.55, -0.2), (0.6, 0.5), (-0.7, 0.6),
+               (0.9, -0.6), (1.2, 0.3), (-1.1, -0.9), (1.3, 1.1)]
+KNN3_LABELS = [0, 1, 1, 0, 2, 2, 2, 1, 0, 2]
+
+
+def test_knn_three_classes_plurality_and_tie():
+    knn = classif.KnnPlot(KNN3_POINTS, KNN3_LABELS, (0, 0))
+    order = np.argsort(np.hypot(*np.array(KNN3_POINTS).T), kind="stable")
+    votes = {k: np.bincount(np.array(KNN3_LABELS)[order[:k]], minlength=3) for k in (4, 7)}
+    assert votes[4].tolist() == [2, 2, 0] and knn.vote(4) is None  # a tie for the most
+    assert votes[7].tolist() == [2, 2, 3] and knn.vote(7) == 2  # 3 of 7: a plurality
+    _play(knn, knn.grow(4))
+    assert _colour(knn.query_dot[0]) == ManimColor(ROLES["muted"])
+    assert [_number(r) for r in knn.vote_readouts] == [2, 2, 0]
+    _play(knn, knn.grow(7), fade_in=False)
+    class2 = ROLES.get("class2") or ROLES["data"]  # the documented fallback
+    assert _colour(knn.query_dot[0]) == ManimColor(class2)
+    assert [_number(r) for r in knn.vote_readouts] == [2, 2, 3]
+
+
 # --- classif: SplitShuffle -----------------------------------------------------------
 
 
@@ -413,6 +601,11 @@ def test_split_shuffle_draws_test_sets_from_the_rng():
     assert all(_colour(item) == hl for item, t in zip(split.items, expected) if t)
     assert _number(split.readout) == pytest.approx(0.375)
     assert len(split.chart) == 3  # the mean line and two dots
+    err = ManimColor(ROLES["error"])
+    assert _colour(split.readout.number) == err and _colour(split.chart[0]) == err
+    scale = sorted(m.get_value() for m in split.get_family()
+                   if isinstance(m, DecimalNumber) and m.font_size == pytest.approx(SMALL))
+    assert scale == pytest.approx([0.0, 0.5])
     split.reshuffle(rng)
     with pytest.raises(ValueError, match="all 3"):
         split.reshuffle(rng)
@@ -468,6 +661,69 @@ def test_logistic_curve_threshold_follows_a_and_b():
                for m in logit.marker.family_members_with_points())
 
 
+@pytest.mark.parametrize("k", [2, 3])
+def test_confusion_table_fills_about_60_percent_of_the_frame_height(k):
+    table = classif.ConfusionTable(np.zeros((k, k), int))
+    assert 0.5 * config.frame_height <= table.height <= 0.7 * config.frame_height
+
+
+def test_two_panel_blocks_give_each_plot_room():
+    cdf = proba.CdfTrace(N.pdf, N.cdf, (-4, 4))
+    two = classif.TwoDensities(0, 1, 2, 1.5, posterior=True)
+    lik = proba.LikelihoodCurve(None, (-1, 4), sample=SAMPLE, pdf=_normal_pdf)
+    for plane in (cdf.density_plane, cdf.cdf_plane, two.plane, two.posterior_plane,
+                  lik.plane, lik.data_plane):
+        assert plane.axes.y_axis.height >= 2.3
+
+
+# --- every block ---------------------------------------------------------------------
+
+BLOCKS = {
+    "DensityArea": lambda: proba.DensityArea(N.pdf, (-4, 4)),
+    "CdfTrace": lambda: proba.CdfTrace(N.pdf, N.cdf, (-4, 4)),
+    "DiscreteLaw": lambda: proba.DiscreteLaw(VALUES, PROBS),
+    "JointTable": lambda: proba.JointTable(TABLE, ["0", "1"], ["-1", "0", "1"], row_title="X",
+                                           col_title="Y"),
+    "LikelihoodCurve": lambda: proba.LikelihoodCurve(None, (-1, 4), sample=SAMPLE, pdf=_normal_pdf),
+    "SamplingDistribution": lambda: estimation.SamplingDistribution(_draw, np.mean, 50, truth=1.0),
+    "MonteCarloDarts": lambda: estimation.MonteCarloDarts(_in_disc, 100, target=math.pi / 4),
+    "MonteCarloMean": lambda: estimation.MonteCarloMean(math.cos, (0, 2.5), 50, target=math.sin(2.5)),
+    "TwoDensities": lambda: classif.TwoDensities(0, 1, 2.5, 2, pi0=0.7, posterior=True,
+                                                 posterior_label="P"),
+    "KnnPlot": lambda: classif.KnnPlot(KNN3_POINTS, KNN3_LABELS, (0, 0)),
+    "SplitShuffle": lambda: classif.SplitShuffle(30, 8, errors=[0.25, 0.375, 0.125]),
+    "ConfusionTable": lambda: classif.ConfusionTable(np.zeros((3, 3), int)),
+    "LogisticCurve": lambda: classif.LogisticCurve(-3, 2, (-1, 4), points=[0, 1, 2, 3],
+                                                   labels=[0, 0, 1, 1]),
+}
+
+
+@pytest.mark.parametrize("name", sorted(BLOCKS))
+def test_a_block_is_centred_and_fits_the_frame(name):
+    block = BLOCKS[name]()
+    assert np.all(np.abs(block.get_center()[:2]) < 0.05)
+    assert block.width <= config.frame_width - 2 * 0.3
+    assert block.height <= config.frame_height - 2 * 0.3
+
+
+@pytest.mark.parametrize("name", sorted(BLOCKS))
+def test_a_block_shadows_no_manim_attribute(name):
+    """``self.points = data`` broke moves and fades in a block; none of the kit's own
+    attributes or methods may reuse a name that a VGroup has."""
+    block = BLOCKS[name]()
+    manim_names = set(dir(VGroup()))
+    # What manim's metaclass puts in every subclass's namespace.
+    injected = set(vars(type("Empty", (VGroup,), {})))
+    for part in [block, *block.get_family()]:
+        cls = type(part)
+        if not cls.__module__.startswith("forge.video.kit"):
+            continue
+        own = set(vars(part)) - set(vars(VGroup()))
+        own |= {n for c in cls.__mro__ if c.__module__.startswith("forge.video.kit")
+                for n in vars(c) if n not in injected and not n.startswith("__")}
+        assert not own & manim_names, f"{cls.__name__}: {sorted(own & manim_names)}"
+
+
 # --- slow: one real render per module ------------------------------------------------
 
 needs_render = pytest.mark.skipif(
@@ -490,16 +746,16 @@ _SCENES = {
                 self.play(area.to_quantile(0.9), run_time=1)
     """,
     "estimation": """
-        import math
+        import numpy as np
         from manim import FadeIn
         from forge.video.scene_base import Lesson
-        from forge.video.kit.estimation import MonteCarloDarts
+        from forge.video.kit.estimation import SamplingDistribution
 
         class Demo(Lesson):
             def construct(self):
-                darts = MonteCarloDarts(lambda x, y: x * x + y * y <= 1, 200, target=math.pi / 4)
-                self.play(FadeIn(darts), run_time=0.4)
-                self.play(darts.throw(200), run_time=1)
+                dist = SamplingDistribution(lambda rng: rng.normal(0, 1, 5), np.mean, 60, truth=0)
+                self.play(FadeIn(dist), run_time=0.4)
+                self.play(dist.draw(60), run_time=1)
     """,
     "classif": """
         from manim import FadeIn
@@ -508,9 +764,9 @@ _SCENES = {
 
         class Demo(Lesson):
             def construct(self):
-                two = TwoDensities(0, 1, 2.5, 1.4, pi0=0.6, posterior=True)
+                two = TwoDensities(0, 1, 1, 3, posterior=True)
                 self.play(FadeIn(two), two.error(), run_time=0.4)
-                self.play(two.to_bayes(), run_time=1)
+                self.play(two.show_bayes_rule(), run_time=1)
     """,
 }
 

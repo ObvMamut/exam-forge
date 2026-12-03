@@ -90,15 +90,18 @@ class NewtonSteps(VGroup):
     Finds a root of ``f``. Each ``step()`` draws the tangent at the current
     point, slides the point down the tangent to where it cuts the x axis
     (``x - f(x) / f'(x)``), then up to the curve; the tangent then greys and
-    stays, with the dashed drop, as a trace. To minimise ``g``, pass ``g'``
-    and ``g''`` as ``f`` and ``df``: the curve shown is then ``g'``.
+    stays, with the dashed drop, as a trace. An iterate outside ``x_range``
+    ends the run as in the gradient blocks: the point slides down the
+    tangent to the edge of the plot and fades there, ``escaped`` turns True
+    and later steps only wait. To minimise ``g``, pass ``g'`` and ``g''`` as
+    ``f`` and ``df``: the curve shown is then ``g'``.
 
     Arguments: ``f``, ``df`` (its derivative), ``x0``, ``x_range`` (the
-    curve's domain; keep the iterates inside it), ``y_range`` (default: from
-    ``f`` over ``x_range``, with 0), ``width=9``, ``height=4.5``.
+    curve's domain), ``y_range`` (default: from ``f`` over ``x_range``, with
+    0), ``width=9``, ``height=4.5``.
 
     Attributes: ``axes``, ``curve``, ``point``, ``traces``, ``xs`` (the
-    iterates so far), ``x`` (the current one).
+    iterates so far), ``x`` (the current one), ``escaped``.
 
     Methods: ``step()`` returns the animation of one step and moves ``x`` on.
     It raises ``ValueError`` on a horizontal tangent.
@@ -117,6 +120,8 @@ class NewtonSteps(VGroup):
         super().__init__()
         self.f, self.df = f, df
         self.xs = [float(x0)]
+        self.escaped = False
+        self._domain = (float(x_range[0]), float(x_range[1]))
         self.axes = _function_axes(f, x_range, y_range, width, height)
         self.curve = self.axes.plot(f, x_range=list(x_range), color=ROLES["model"], stroke_width=4)
         self.traces = VGroup()
@@ -138,15 +143,29 @@ class NewtonSteps(VGroup):
                     color=ROLES["highlight"], stroke_width=3)
 
     def step(self) -> Animation:
+        if self.escaped:
+            return Wait()
         x = self.x
         fx, d = float(self.f(x)), float(self.df(x))
         if d == 0 or not np.isfinite(d):
             raise ValueError(f"horizontal tangent at x = {x:g}: Newton's step is undefined")
         nx = x - fx / d
         self.xs.append(nx)
-        touch, foot, top = self.axes.c2p(x, fx), self.axes.c2p(nx, 0), self.axes.c2p(nx, self.f(nx))
-        tangent = self._tangent(x, nx, fx - d * x, d)
+        a, b = fx - d * x, d
+        touch = self.axes.c2p(x, fx)
+        tangent = self._tangent(x, nx, a, b)
         greyed = tangent.copy().set_stroke(ROLES["muted"], opacity=0.5)
+        if not (np.isfinite(nx) and self._domain[0] <= nx <= self._domain[1]):
+            # Out of the curve's domain: down the tangent to the plot's edge, and gone.
+            self.escaped = True
+            t = float(np.clip(nx, *(_clip(self.axes, a, b) or (x, x))))
+            self.traces.add(tangent)
+            return Succession(
+                _grow(tangent, touch),
+                _move(self.point, self.axes.c2p(t, a + b * t), fade=True),
+                Transform(tangent, greyed),
+            )
+        foot, top = self.axes.c2p(nx, 0), self.axes.c2p(nx, self.f(nx))
         drop = _dashed(foot, top, color=ROLES["muted"], stroke_width=2)
         self.traces.add(tangent, drop)
         return Succession(
@@ -177,7 +196,8 @@ class Dichotomy(VGroup):
     current bracket).
 
     Methods: ``step()`` returns the animation of one halving and updates
-    ``a`` and ``b``.
+    ``a`` and ``b``. After a few halvings the bracket is no wider than its
+    end dots: zoom in with ``self.camera.frame`` to keep following it.
 
     Usage, inside a ``Lesson``::
 
@@ -259,7 +279,8 @@ class GradientPath(VGroup):
     Arguments: ``f(x, y)``, ``grad(x, y)`` (returning the two partial
     derivatives), ``start`` (x, y), ``rate``, ``x_range``, ``y_range``,
     ``levels`` (a count, spaced to give evenly spaced rings around a quadratic
-    bottom, or the list of levels), ``width=9``, ``height=4.5``.
+    bottom, or the list of levels), ``width=9``, ``height=6.2`` (the plot
+    fills that box as far as the equal scale allows).
 
     Attributes: ``axes``, ``level_lines`` (one mobject per level),
     ``level_values``, ``arrows``, ``point``, ``position``, ``history`` (the
@@ -276,7 +297,7 @@ class GradientPath(VGroup):
     def __init__(
         self, f: Callable[[float, float], float], grad: Callable[[float, float], Sequence[float]],
         start: Sequence[float], rate: float, x_range: Sequence[float], y_range: Sequence[float], *,
-        levels: int | Sequence[float] = 8, width: float = 9.0, height: float = 4.5,
+        levels: int | Sequence[float] = 8, width: float = 9.0, height: float = 6.2,
     ):
         super().__init__()
         self.f, self.grad, self.rate = f, grad, rate
@@ -337,8 +358,9 @@ class GradientCurve(VGroup):
     joins the two points of the curve, the point rolls along the curve to the
     new one and leaves a muted mark behind. A small ``rate`` creeps down, a
     larger one overshoots and oscillates across the bottom, too large a one
-    climbs out: the point then vanishes at the edge of the plot, ``escaped``
-    turns True and later steps only wait.
+    climbs out: the arrow stops at the edge of the plot, the point rolls
+    along the curve to where the curve leaves the plot and fades there,
+    ``escaped`` turns True and later steps only wait.
 
     Arguments: ``f``, ``df`` (its derivative), ``x0``, ``rate``, ``x_range``,
     ``y_range`` (default: from ``f``, with 0), ``width=9``, ``height=4.5``.
@@ -390,11 +412,31 @@ class GradientCurve(VGroup):
         arrow = Arrow(start, end, buff=0.12, color=ROLES["param"], stroke_width=3, tip_length=0.18,
                       max_tip_length_to_length_ratio=0.2)
         self.arrows.add(arrow)
-        if self.escaped:
-            motion = _move(self.point, end, fade=True)
-        else:
-            def roll(m: Mobject, alpha: float) -> None:
-                u = x + (nx - x) * alpha
-                m.move_to(self.axes.c2p(u, self.f(u)))
-            motion = UpdateFromAlphaFunc(self.point, roll)
-        return AnimationGroup(GrowArrow(arrow), motion)
+        last = self._exit(x, nx) if self.escaped else nx
+
+        def roll(m: Mobject, alpha: float) -> None:
+            u = x + (last - x) * alpha
+            m.move_to(self.axes.c2p(u, self.f(u)))
+            if self.escaped:  # fades over the last part of the way out
+                m.set_opacity(min(1.0, (1 - alpha) / 0.4))
+
+        return AnimationGroup(GrowArrow(arrow), UpdateFromAlphaFunc(self.point, roll))
+
+    def _inside(self, u: float) -> bool:
+        with np.errstate(all="ignore"):
+            y = float(self.f(u))
+        return bool(
+            self._lo[0] <= u <= self._hi[0] and np.isfinite(y) and self._lo[1] <= y <= self._hi[1]
+        )
+
+    def _exit(self, x: float, nx: float) -> float:
+        """Where the curve, followed from ``x`` towards ``nx``, first leaves the plot."""
+        us = np.linspace(x, nx, 401)
+        out = next((k for k, u in enumerate(us) if not self._inside(u)), len(us) - 1)
+        if out == 0:
+            return x
+        inside, outside = us[out - 1], us[out]
+        for _ in range(50):
+            mid = (inside + outside) / 2
+            inside, outside = (mid, outside) if self._inside(mid) else (inside, mid)
+        return float(inside)
