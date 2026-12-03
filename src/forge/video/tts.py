@@ -119,7 +119,9 @@ class _Clips:
     """Synthesis of the missing clips into ``audio/clips``, with the transcript check.
 
     ``records`` (``audio/qc.json``) holds, per checked clip key, the seed used, the
-    WER and the heard text; a cached clip without a record has not been checked.
+    WER and the heard text, plus ``failed`` (the reason) for a clip that failed every
+    try and so is not cached. A cached clip without a passing record has not been
+    checked.
     """
 
     def __init__(self, spec: VideoSpec, voice: str, audio: Path):
@@ -137,6 +139,9 @@ class _Clips:
         if self.records or self.records_path.exists():
             text = json.dumps(self.records, indent=2, ensure_ascii=False) + "\n"
             _write_if_changed(self.records_path, text)
+
+    def passed(self, key: str) -> bool:
+        return key in self.records and "failed" not in self.records[key]
 
     def path(self, key: str) -> Path:
         return self.clips / f"{key}.wav"
@@ -170,7 +175,8 @@ class _Clips:
         failures with the next seeds.
 
         Accepted clips go to the cache and into ``records``, saved after each round;
-        returns, per clip key that failed all tries, the last heard text and the reason.
+        returns, per clip key that failed all tries, the last heard text and the reason
+        (also recorded, with ``failed``).
         """
         lang = narration_language(self.spec)
         if new:
@@ -188,7 +194,7 @@ class _Clips:
         rates += [rate(s, self.take(s.key)) for s in todo]
         positive = [r for r in rates if r > 0]
         median_rate = statistics.median(positive) if positive else 0.0
-        failed: dict[str, tuple[str, str]] = {}
+        failed: dict[str, tuple[str, str, float]] = {}
         for attempt in range(TRIES):
             seed = self.spec.seed + attempt
             if attempt:
@@ -206,14 +212,18 @@ class _Clips:
                     self.accept(s)
                     self.records[s.key] = {"seed": seed, "wer": round(error, 3), "heard": text}
                 else:
-                    failed[s.key] = (text, reason)
-            self.save_records()
+                    failed[s.key] = (text, reason, error)
             todo = [s for s in todo if s.key in failed]
+            if todo and attempt == TRIES - 1:
+                for key, (text, reason, error) in failed.items():
+                    self.path(key).unlink(missing_ok=True)
+                    self.records[key] = {
+                        "seed": seed, "wer": round(error, 3), "heard": text, "failed": reason,
+                    }
+            self.save_records()
             if not todo:
                 break
-        for key in failed:
-            self.path(key).unlink(missing_ok=True)
-        return failed
+        return {key: (text, reason) for key, (text, reason, _) in failed.items()}
 
 
 def _scene_audio(out: Path, clips: list[Path], gap: int, tail: int) -> None:
@@ -259,9 +269,9 @@ def tts(project: Path, qc: bool = True) -> int:
             for s in new:
                 clips.unchecked(s)
             clips.save_records()
-    elif new or any(s.key not in clips.records for s in cached):
-        unchecked = [s for s in cached if s.key not in clips.records]
-        checked = [s for s in cached if s.key in clips.records]
+    elif new or not all(clips.passed(s.key) for s in cached):
+        unchecked = [s for s in cached if not clips.passed(s.key)]
+        checked = [s for s in cached if clips.passed(s.key)]
         failed = clips.checked(new, unchecked, checked)
         if failed:
             print(

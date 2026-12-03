@@ -13,14 +13,20 @@ digits in the narration and give its spoken form in ``pronunciation``.
 
 from __future__ import annotations
 
+import functools
 import re
 import unicodedata
 from collections.abc import Sequence
+from dataclasses import dataclass
+from decimal import Decimal
 
 _LIGATURES = str.maketrans({"œ": "oe", "æ": "ae", "ß": "ss"})
 # Apostrophes and hyphens join words that are said apart: "l'écart", "dix-sept".
 _JOINERS = re.compile(r"['’ʼ‘`´\-‐‑‒–—]")
 _NOT_WORD = re.compile(r"[^\w\s]|_")
+_PUNCTUATION = re.compile(r"((?:[^\w\s]|_)+)")
+# Wraps the words spelt from digits, so that "1" can be told from the article "un".
+_DIGITS = "\x01"
 
 
 def normalise(text: str, lang: str, *, digit_by_digit: bool | None = None) -> list[str]:
@@ -29,13 +35,35 @@ def normalise(text: str, lang: str, *, digit_by_digit: bool | None = None) -> li
     ``digit_by_digit`` chooses how a decimal part is read; None takes the language's
     usual reading (French: as one number, English: digit by digit).
     """
-    text = unicodedata.normalize("NFKC", text).lower().translate(_LIGATURES)
+    return [token.word for token in _tokens(text, lang, digit_by_digit)]
+
+
+@dataclass(frozen=True)
+class _Token:
+    word: str
+    group: int | None  # the digit group it was spelt from; None if written as a word
+    clause: int  # counts the punctuation marks before it: no number spans one
+
+
+def _tokens(text: str, lang: str, digit_by_digit: bool | None = None) -> list[_Token]:
+    """The words of ``text`` as ``normalise`` gives them, with where they come from."""
+    text = unicodedata.normalize("NFKC", text.replace(_DIGITS, " "))
+    text = text.lower().translate(_LIGATURES)
     if lang in _SPELLERS:
         usual = lang == "en"
         text = _spell_numbers(text, lang, usual if digit_by_digit is None else digit_by_digit)
-    text = unicodedata.normalize("NFKD", text)
-    text = "".join(c for c in text if not unicodedata.combining(c))
-    return _NOT_WORD.sub(" ", _JOINERS.sub(" ", text)).split()
+    tokens: list[_Token] = []
+    clause = 0
+    # Spelt numbers sit between two marks: odd parts come from digits.
+    for i, part in enumerate(text.split(_DIGITS)):
+        part = unicodedata.normalize("NFKD", part)
+        part = "".join(c for c in part if not unicodedata.combining(c))
+        for piece in _PUNCTUATION.split(_JOINERS.sub(" ", part)):
+            if _PUNCTUATION.fullmatch(piece):
+                clause += 1
+                continue
+            tokens += [_Token(word, i if i % 2 else None, clause) for word in piece.split()]
+    return tokens
 
 
 def wer(expected: Sequence[str], heard: Sequence[str]) -> float:
@@ -83,10 +111,11 @@ def check_clip(
 
     ``expected`` holds the texts the clip may be heard as: the written sentence and
     the spoken form its pronunciation rules give. The closest one counts, under either
-    reading of decimal parts. A clip fails when its WER is above ``max_wer``, when a
-    sentence of at most three words is not heard exactly, or when its speaking ``rate``
-    is outside 0.5x-1.8x ``median_rate`` (a ``median_rate`` of 0, with no clip
-    measured, skips that rule).
+    reading of decimal parts. A clip fails when its numbers differ from those of every
+    expected text (whatever the WER: see ``numbers``), when its WER is above
+    ``max_wer``, when a sentence of at most three words is not heard exactly, or when
+    its speaking ``rate`` is outside 0.5x-1.8x ``median_rate`` (a ``median_rate`` of 0,
+    with no clip measured, skips that rule).
     """
     pairs = [
         (said, got)
@@ -96,6 +125,12 @@ def check_clip(
     ]
     closest, heard_words = min(pairs, key=lambda pair: wer(*pair))
     error = wer(closest, heard_words)
+    said = [numbers(text, lang) for text in expected]
+    got = numbers(heard, lang)
+    if not any(same_numbers(s, got) for s in said):
+        return error, (
+            f"numbers differ: expected {_show(said[0], lang)}, heard {_show(got, lang)}"
+        )
     if len(closest) <= 3 and closest != heard_words:
         return error, "a sentence of at most 3 words must be heard exactly"
     if error > max_wer:
@@ -122,12 +157,18 @@ _LIMIT = 999_999
 def _spell_numbers(text: str, lang: str, digit_by_digit: bool) -> str:
     words = _WORDS[lang]
     groups, decimals = re.escape(_GROUPS[lang]), re.escape(_DECIMALS[lang])
+
+    def spelt(word: str) -> str:
+        return f" {_DIGITS}{word}{_DIGITS} "
+
     text = re.sub(
         rf"(?<![\w.,])[1-9]\d{{0,2}}(?:[{groups}]\d{{3}})+(?!\d)",
         lambda m: re.sub(r"\D", "", m.group()), text,
     )
     for symbol in ("%", "‰"):
         text = text.replace(symbol, f" {words[symbol]} ")
+    # A dash between two numbers is a minus ("3 - 2"); before one, a sign ("-3").
+    text = re.sub(r"(?<=\d)\s*[-−–]\s*(?=\d)", f" {words['minus']} ", text)
     text = re.sub(r"(?<![\w.,])[-−](?=\d)", f" {words['minus']} ", text)
 
     def ordinal(m: re.Match) -> str:
@@ -135,12 +176,14 @@ def _spell_numbers(text: str, lang: str, digit_by_digit: bool) -> str:
         if n > _LIMIT:
             return m.group()
         if lang == "en":
-            return f" {ordinal_words(n, lang)} "
+            return spelt(ordinal_words(n, lang))
         base = suffix.rstrip("s")
         word = ordinal_words(n, lang, feminine=base in ("ère", "ere", "re"))
-        return f" {word}{'s' if suffix != base else ''} "
+        return spelt(word + ("s" if suffix != base else ""))
 
     text = re.sub(rf"(?<![\w.,])(\d+)({_ORDINAL_SUFFIX[lang]})(?!\w)", ordinal, text)
+    # A letter next to a digit is said apart from it: "x1" is "x un".
+    text = re.sub(r"(?<=[^\W\d_])(?=\d)|(?<=\d)(?=[^\W\d_])", " ", text)
 
     def decimal(m: re.Match) -> str:
         whole, part = m.group(1), m.group(2)
@@ -152,14 +195,209 @@ def _spell_numbers(text: str, lang: str, digit_by_digit: bool) -> str:
             rest = part.lstrip("0")
             spoken = [number_words(0, lang)] * (len(part) - len(rest))
             spoken += [number_words(int(rest), lang)] if rest else []
-        return f" {number_words(int(whole), lang)} {words['point']} {' '.join(spoken)} "
+        return spelt(f"{number_words(int(whole), lang)} {words['point']} {' '.join(spoken)}")
 
     def integer(m: re.Match) -> str:
         n = int(m.group())
-        return f" {number_words(n, lang)} " if n <= _LIMIT else m.group()
+        return spelt(number_words(n, lang)) if n <= _LIMIT else m.group()
 
     text = re.sub(rf"(?<![\w.,])(\d+)[{decimals}](\d+)(?!\w)", decimal, text)
     return re.sub(r"(?<!\w)\d+(?!\w)", integer, text)
+
+
+# --- the numbers of a text ------------------------------------------------------
+#
+# A wrong number fails the check whatever the WER, so both texts are read back into
+# numbers: after normalisation, the words of each number (a run such as "deux cent
+# quatre vingt onze", "zero virgule quarante cinq", "moins trois", "trente pour cent",
+# "vingt et unieme") give one value, and the two sequences must match in order.
+#
+# The article rule: a bare "un"/"une" (English "one"/"a"), not part of a longer
+# number, is usually an article ("un échantillon"). It is an *optional* 1: it matches
+# a 1 at that place on the other side, or nothing. It is a firm 1 only when it was
+# written as the digit "1". So "un échantillon" heard as "un échantillon" or
+# "1 échantillon" passes, and "une racine" heard as "2 racines" fails.
+
+_PHRASES = {
+    "fr": {
+        "thousand": "mille", "point": "virgule", "minus": "moins", "ones": {"un", "une"},
+        "units": [(("pour", "cent"), "%"), (("pour", "mille"), "‰")],
+    },
+    "en": {
+        "thousand": "thousand", "point": "point", "minus": "minus", "ones": {"one", "a"},
+        "units": [(("percent",), "%"), (("per", "cent"), "%"), (("per", "mille"), "‰")],
+    },
+}
+
+
+@dataclass(frozen=True)
+class Number:
+    value: Decimal
+    kind: str = ""  # "", "%", "‰", or "ord" for an ordinal
+    optional: bool = False  # a bare un/une/one/a: see the article rule above
+
+
+@functools.cache
+def _number_table(lang: str) -> tuple[dict[tuple[str, ...], tuple[int, str]], int]:
+    """Normalised words of every number below 1000 and ordinal up to 1000, with their
+    usual variants, mapped to ``(value, kind)``; and the longest key's length."""
+    table: dict[tuple[str, ...], tuple[int, str]] = {}
+
+    def add(words: str, value: int, kind: str = "") -> None:
+        table.setdefault(tuple(normalise(words, lang)), (value, kind))
+
+    for n in range(1000):
+        words = number_words(n, lang)
+        add(words, n)
+        if lang == "fr":
+            add(words.replace("cents", "cent").replace("vingts", "vingt"), n)
+        else:
+            add(words.replace("hundred ", "hundred and "), n)
+            if 100 <= n < 200:
+                add("a" + words.removeprefix("one"), n)
+                add("a" + words.removeprefix("one").replace("hundred ", "hundred and "), n)
+    for n in range(1, 1001):
+        words = ordinal_words(n, lang)
+        add(words, n, "ord")
+        if lang == "fr":
+            add(words + "s", n, "ord")
+            if n == 1:
+                add("première", 1, "ord")
+                add("premières", 1, "ord")
+    add({"fr": "une", "en": "a"}[lang], 1)
+    return table, max(map(len, table))
+
+
+def _together(tokens: list[_Token], i: int, j: int) -> bool:
+    """Whether token ``j`` can belong to the number starting at ``i``: same clause,
+    and same digit group (or both written), so "20 et 1" is two numbers."""
+    return j < len(tokens) and (tokens[i].group, tokens[i].clause) == (
+        tokens[j].group, tokens[j].clause
+    )
+
+
+def _match(tokens: list[_Token], i: int, lang: str) -> tuple[int, str, int] | None:
+    """The number word run starting at ``i`` below 1000 (or an ordinal):
+    ``(value, kind, end)``, longest first."""
+    table, longest = _number_table(lang)
+    end = i
+    while end < i + longest and _together(tokens, i, end):
+        end += 1
+    for end in range(end, i, -1):
+        found = table.get(tuple(token.word for token in tokens[i:end]))
+        if found:
+            return found[0], found[1], end
+    if tokens[i].word.isdigit():  # left as digits: beyond the speller's range
+        return int(tokens[i].word), "", i + 1
+    return None
+
+
+def _cardinal(tokens: list[_Token], i: int, lang: str) -> tuple[int, str, int] | None:
+    """The number (up to 999 999, or an ordinal) whose words start at ``i``."""
+    thousand = _PHRASES[lang]["thousand"]
+    found = _match(tokens, i, lang)
+    if found is None and tokens[i].word == thousand:
+        found = (1, "", i)  # "mille" alone
+    if found is None:
+        return None
+    value, kind, end = found
+    if kind == "" and _together(tokens, i, end) and tokens[end].word == thousand:
+        value, end = value * 1000, end + 1
+        rest = _match(tokens, end, lang) if _together(tokens, i, end) else None
+        if rest and rest[1] == "":
+            value, end = value + rest[0], rest[2]
+    return value, kind, end
+
+
+def numbers(text: str, lang: str) -> list[Number]:
+    """The numbers said in ``text``, in order (digits only, for other languages)."""
+    tokens = _tokens(text, lang)
+    words = [token.word for token in tokens]
+    if lang not in _PHRASES:
+        return [Number(Decimal(word)) for word in words if word.isdigit()]
+    phrases = _PHRASES[lang]
+    found: list[Number] = []
+    i = 0
+    while i < len(words):
+        negative = (
+            words[i] == phrases["minus"] and i + 1 < len(words)
+            and tokens[i].clause == tokens[i + 1].clause and bool(_cardinal(tokens, i + 1, lang))
+        )
+        start = i + 1 if negative else i
+        parsed = _cardinal(tokens, start, lang)
+        if parsed is None:
+            i += 1
+            continue
+        whole, kind, end = parsed
+        value = Decimal(whole)
+        if kind == "" and _together(tokens, start, end) and words[end] == phrases["point"]:
+            digits, k = "", end + 1
+            while (
+                _together(tokens, start, k)
+                and (part := _cardinal(tokens, k, lang)) and part[1] == ""
+            ):
+                digits, k = digits + str(part[0]), part[2]
+            if digits:
+                value, end = Decimal(f"{whole}.{digits}"), k
+        if kind == "":
+            for phrase, unit in phrases["units"]:
+                after = tokens[end:end + len(phrase)]
+                if tuple(t.word for t in after) == phrase and all(
+                    t.clause == tokens[start].clause for t in after
+                ):
+                    kind, end = unit, end + len(phrase)
+                    break
+        bare_one = (
+            end == start + 1 and not negative and kind == "" and value == 1
+            and words[start] in phrases["ones"] and tokens[start].group is None
+        )
+        found.append(Number(-value if negative else value, kind, optional=bare_one))
+        i = end
+    return found
+
+
+def same_numbers(a: list[Number], b: list[Number]) -> bool:
+    """Whether ``a`` and ``b`` say the same numbers in the same order; an optional 1
+    matches a 1 on the other side, or nothing."""
+
+    @functools.cache
+    def match(i: int, j: int) -> bool:
+        if i == len(a) and j == len(b):
+            return True
+        if i < len(a) and a[i].optional and match(i + 1, j):
+            return True
+        if j < len(b) and b[j].optional and match(i, j + 1):
+            return True
+        return (
+            i < len(a) and j < len(b) and (a[i].value, a[i].kind) == (b[j].value, b[j].kind)
+            and match(i + 1, j + 1)
+        )
+
+    return match(0, 0)
+
+
+def _show(found: list[Number], lang: str) -> str:
+    if not found:
+        return "none"
+    labels = []
+    for number in found:
+        label = str(number.value)
+        if lang == "fr":
+            label = label.replace(".", ",")
+        if number.kind in ("%", "‰"):
+            label += f" {number.kind}"
+        elif number.kind == "ord":
+            label += _ordinal_suffix(int(number.value), lang)
+        labels.append(label)
+    return ", ".join(labels)
+
+
+def _ordinal_suffix(n: int, lang: str) -> str:
+    if lang == "fr":
+        return "er" if n == 1 else "e"
+    if n % 100 in (11, 12, 13):
+        return "th"
+    return {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
 
 
 # --- numbers in words, 0 to 999 999 -------------------------------------------------

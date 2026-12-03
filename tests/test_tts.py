@@ -173,12 +173,75 @@ def test_numbers_heard_as_digits_pass_the_check(lang, written, heard):
     assert qc.check_clip([written], heard, lang, **_OK) == (0.0, None)
 
 
-def test_a_wrong_number_still_fails():
-    wer, reason = qc.check_clip(["Soit trente pour cent."], "Soit 13 %.", "fr", **_OK)
-    assert wer == 0.25 and "word error rate" in reason
-    assert qc.check_clip(["Trente pour cent."], "13 %.", "fr", **_OK)[1] is not None
-    assert qc.check_clip(["Soit zéro virgule quarante-cinq."], "Soit 0,54.", "fr", **_OK)[1]
-    assert qc.check_clip(["Il vaut moins trois."], "Il vaut 3.", "fr", **_OK)[1]
+def test_a_wrong_number_fails_whatever_the_sentence_length():
+    wer, reason = qc.check_clip(
+        ["Le seuil vaut trente pour cent."], "Le seuil vaut 13 %.", "fr", **_OK
+    )
+    assert wer < 0.2 and reason == "numbers differ: expected 30 %, heard 13 %"
+    assert qc.check_clip(["Trente pour cent."], "13 %.", "fr", **_OK)[1].startswith("numbers")
+    assert qc.check_clip(["Soit zéro virgule quarante-cinq."], "Soit 0,54.", "fr", **_OK)[1] == (
+        "numbers differ: expected 0,45, heard 0,54"
+    )
+    assert qc.check_clip(["Il vaut moins trois."], "Il vaut 3.", "fr", **_OK)[1] == (
+        "numbers differ: expected -3, heard 3"
+    )
+
+
+_SENTENCE = "La moyenne vaut douze et l'écart type vaut trois."
+
+
+@pytest.mark.parametrize("lang, written, heard, reason", [
+    ("fr", _SENTENCE, "La moyenne vaut 12 et l'écart-type vaut 3.", None),
+    ("fr", _SENTENCE, "La moyenne vaut 13 et l'écart-type vaut 3.",
+     "numbers differ: expected 12, 3, heard 13, 3"),
+    ("fr", _SENTENCE, "La moyenne vaut 12 et l'écart-type vaut.",
+     "numbers differ: expected 12, 3, heard 12"),
+    ("fr", _SENTENCE, "La moyenne vaut 12 et l'écart-type vaut 3 et 4.",
+     "numbers differ: expected 12, 3, heard 12, 3, 4"),
+    # "un"/"une" as an article is no number, unless the other side wrote 1 there.
+    ("fr", "On tire un échantillon de taille dix.", "On tire un échantillon de taille 10.", None),
+    ("fr", "On tire un échantillon de taille dix.", "On tire 1 échantillon de taille 10.", None),
+    ("fr", "Il y a une seule racine.", "Il y a une seule racine.", None),
+    ("fr", "Il y a une seule racine en x.", "Il y a 2 seules racines en x.",
+     "numbers differ: expected 1, heard 2"),
+    ("fr", "On ajoute un et on garde le reste.", "On ajoute 1 et on garde le reste.", None),
+    ("fr", "Il reste donc vingt et un cas.", "Il reste donc 21 cas.", None),
+    ("fr", "Il reste donc vingt et un cas.", "Il reste donc 20 et 1 cas.",
+     "numbers differ: expected 21, heard 20, 1"),
+    ("fr", "La pente vaut un virgule cinq ici.", "La pente vaut 1,5 ici.", None),
+    ("fr", "On pose x un égal à trois.", "On pose x1 égal à 3.", None),
+    ("fr", "Puis trois moins deux font un.", "Puis 3 - 2 font 1.", None),
+    ("fr", "C'est la deuxième ligne du tableau.", "C'est la 3e ligne du tableau.",
+     "numbers differ: expected 2e, heard 3e"),
+    ("en", "The mean is twelve and the variance is three.",
+     "The mean is 12 and the variance is 3.", None),
+    ("en", "The mean is twelve and the variance is three.",
+     "The mean is 13 and the variance is 3.", "numbers differ: expected 12, 3, heard 13, 3"),
+    ("en", "The mean is 12 and the variance is 3.",
+     "The mean is twelve and the variance is three.", None),
+    ("en", "We draw a sample and one more of size ten.",
+     "We draw a sample and one more of size 10.", None),
+    ("en", "Take the second row.", "Take the 3rd row.",
+     "numbers differ: expected 2nd, heard 3rd"),
+])
+def test_numbers_must_match(lang, written, heard, reason):
+    assert qc.check_clip([written], heard, lang, **_OK)[1] == reason
+
+
+def test_number_values():
+    def values(text, lang):
+        return [(str(n.value), n.kind, n.optional) for n in qc.numbers(text, lang)]
+
+    assert values("About a hundred and twenty cases, one of them at -0.5 %.", "en") == [
+        ("120", "", False), ("1", "", True), ("-0.5", "%", False),
+    ]
+    assert qc.same_numbers(qc.numbers("a hundred and twenty", "en"), qc.numbers("120", "en"))
+    assert values("Deux mille trois cents, le vingt et unième, quatre-vingt pour mille.", "fr") == [
+        ("2300", "", False), ("21", "ord", False), ("80", "‰", False),
+    ]
+    assert values("Un virgule zéro huit, un.", "fr") == [("1.08", "", False), ("1", "", True)]
+    assert values("1", "fr") == [("1", "", False)]
+    assert values("Es kostet 291 Euro.", "de") == [("291", "", False)]
 
 
 @pytest.mark.parametrize("n, words", [
@@ -518,7 +581,9 @@ def test_clip_failing_three_times_exits_1_and_is_not_cached(fake, tmp_path, monk
     assert _tts(proj) == 1
     assert [j["seed"] for j in _jobs(fake) if j["text"] == bad] == [1234, 1235, 1236]
     assert not (proj / "audio" / "clips" / f"{_key(bad)}.wav").exists()
-    assert _key(bad) not in json.loads((proj / "audio" / "qc.json").read_text())
+    record = json.loads((proj / "audio" / "qc.json").read_text())[_key(bad)]
+    assert record["seed"] == 1236 and record["heard"] == "Et là."
+    assert record["failed"].startswith("word error rate")
     err = capsys.readouterr().err
     line = next(x for x in err.splitlines() if "suite" in x)
     assert "sentence 2" in line and bad in line and "Et là." in line
@@ -527,6 +592,21 @@ def test_clip_failing_three_times_exits_1_and_is_not_cached(fake, tmp_path, monk
     jobs = len(_jobs(fake))
     assert _tts(proj) == 1
     assert {j["text"] for j in _jobs(fake)[jobs:]} == {bad}
+
+
+@needs_ffmpeg
+def test_a_wrong_number_is_named_in_the_error_and_qc_json(fake, tmp_path, monkeypatch, capsys):
+    sentence = "Le seuil de ce test vaut trente pour cent."
+    heard = "Le seuil de ce test vaut 13 %."
+    monkeypatch.setenv("FAKE_HEARD", json.dumps(
+        {sentence: {"1234": heard, "1235": heard, "1236": heard}}
+    ))
+    proj = _project(tmp_path / "v", [_scene("a", sentence)])
+    assert _tts(proj) == 1
+    reason = "numbers differ: expected 30 %, heard 13 %"
+    assert json.loads((proj / "audio" / "qc.json").read_text())[_key(sentence)]["failed"] == reason
+    line = next(x for x in capsys.readouterr().err.splitlines() if "sentence 1" in x)
+    assert "scene a" in line and f"({reason})" in line
 
 
 @needs_ffmpeg
@@ -630,7 +710,7 @@ def test_an_unchecked_clip_that_fails_leaves_the_cache(fake, tmp_path, monkeypat
     ))
     assert _tts(proj) == 1
     assert not (proj / "audio" / "clips" / f"{_key(bad)}.wav").exists()
-    assert _key(bad) not in json.loads((proj / "audio" / "qc.json").read_text())
+    assert "failed" in json.loads((proj / "audio" / "qc.json").read_text())[_key(bad)]
 
 
 @needs_ffmpeg
