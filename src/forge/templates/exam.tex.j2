@@ -1,4 +1,5 @@
-<# One template for the blank paper (sujet) and the correction (corrige). #>
+<# One template for the blank paper (sujet) and the correction (corrige); the hints sheet
+   (hints.tex.j2) extends it and replaces the ``body`` block. #>
 <# Keep ``body`` (a block of LaTeX) plus ``space`` cm of answer space on one page when they
    fit on one: set it in a box of the same width (as an environment, so listings work),
    measure it and ask for that much room. Taller than 0.8 of the text height: run
@@ -83,7 +84,7 @@
 <% endif %>
 
 \begin{center}
-  {\color{navy}\fontsize{22}{26}\selectfont << header.title >><% if corrige %> --- << labels.correction >><% endif %>}\\[6pt]
+  {\color{navy}\fontsize{22}{26}\selectfont << header.title >><% if subtitle %> --- << subtitle >><% endif %>}\\[6pt]
   {\footnotesize\bfseries\color{navy} << header.duration_line >>}\\
 <% if header.pages_line %>
   {\footnotesize\bfseries\color{navy} << header.pages_line >>}\\
@@ -91,6 +92,7 @@
   {\footnotesize\color{navy} << header.rules >>}
 \end{center}
 \vspace{1em}
+<% block body %>
 <% for ex in exercises %>
 
 <# Sujet: the heading and intro stay with the exercise's first item (measured together,
@@ -132,6 +134,15 @@
 << b.code >>
 \end{lstlisting}
 <% endif %>
+<% if b.marking %>
+
+\textbf{<< labels.marking >><< colon >>}
+\begin{itemize}\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}
+<% for m in b.marking %>
+\item << m.what >>\hfill << m.points >>~<< labels.points >>
+<% endfor %>
+\end{itemize}
+<% endif %>
 
 \emph{<< labels.reference >><< colon >> << b.ref >>}<% if b.trap %>\\
 \warnsign\ << b.trap >><% endif %>
@@ -149,6 +160,7 @@
 <% endif %>
 <% endfor %>
 <% endfor %>
+<% endblock %>
 <% if refcard %>
 \includepdf[pages=-]{<< refcard >>}
 <% endif %>

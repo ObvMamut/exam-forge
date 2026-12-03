@@ -62,6 +62,17 @@ exercises:
           Diviser par $n$ au lieu de $n - 1$, ou arrondir $\bar{x}$ avant de l'élever au
           carré.
         space: M
+        marking:   # one line per thing a marker ticks; the points add up to the item's
+          - points: 1
+            for: $\bar{x} = \frac{1}{n}\sum x_i$ et sa valeur
+          - points: 1
+            for: $s^2$ à partir des sommes, en divisant par $n - 1$
+          - points: 1
+            for: $s = \sqrt{s^2}$ et sa valeur, avec l'unité
+        hint: >-
+          Écrire $s^2$ à l'aide de $\sum x_i^2$ et de $\sum x_i$ : la moyenne arrondie
+          n'est pas nécessaire.
+        answer: 'sd_a'   # the last number asked for; forge exam sit scores the solver on it
       - kind: code
         points: 2
         pattern: fonction-proportion
@@ -86,6 +97,14 @@ exercises:
           Utiliser \texttt{>=} : une livraison d'exactement << v.limit | int >> minutes
           n'est pas en retard.
         space: S
+        marking:
+          - points: 1
+            for: la comparaison stricte \texttt{t > limite}
+          - points: 1
+            for: la proportion renvoyée (moyenne des booléens, ou effectif sur taille)
+        hint: >-
+          Comparer \texttt{t} à \texttt{limite} élément par élément donne un tableau de
+          booléens.
       - kind: question
         points: 2
         pattern: comparer-boites
@@ -104,3 +123,10 @@ exercises:
         ref: Fiche 2, éq. (7)
         trap: Comparer les médianes ou un point extrême au lieu des boîtes.
         space: S
+        marking:
+          - points: 1
+            for: le coursier B
+          - points: 1
+            for: la justification par la largeur des boîtes (l'écart interquartile)
+        hint: Quelle partie d'une boîte à moustaches mesure la dispersion ?
+        answer: 'iqr_b'   # a conclusion: the number it rests on

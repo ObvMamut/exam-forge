@@ -215,3 +215,40 @@ def test_int_prints_integral_values():
     import numpy as np
 
     assert render_text("<< v.a | int >> << v.b | int >> << v.c | int >>", {"a": 7, "b": 2228.0, "c": np.float64(-3)}) == "7 2228 -3"
+
+
+def test_marking_hint_and_answer_are_optional():
+    """An exam written before them still loads (selfcheck asks for them in new exams)."""
+    spec = ExamSpec.model_validate(_spec([_exercise([_question(), _code()])]))
+    question, code = spec.exercises[0].body
+    assert (question.marking, question.hint, question.answer) == ([], None, None)
+    assert (code.marking, code.hint) == ([], None)
+
+
+def test_marking_hint_and_answer_load():
+    marking = [{"points": 0.5, "for": "the formula"}, {"points": 0.5, "for": "the value"}]
+    spec = ExamSpec.model_validate(
+        _spec([_exercise([_question(marking=marking, hint="Start from the sum.", answer="total / n"),
+                          _code(marking=marking[:1], hint="Loop.")])])
+    )
+    question, code = spec.exercises[0].body
+    assert [(m.points, m.for_) for m in question.marking] == [(0.5, "the formula"), (0.5, "the value")]
+    assert (question.hint, question.answer) == ("Start from the sum.", "total / n")
+    assert (code.marking[0].for_, code.hint) == ("the formula", "Loop.")
+
+
+@pytest.mark.parametrize(
+    "mark",
+    [{"points": 0, "for": "x"}, {"points": -1, "for": "x"}, {"points": 1}, {"points": 1, "for_": "x"},
+     {"points": 1, "for": "x", "pts": 1}],
+    ids=["zero", "negative", "no-for", "python-name", "unknown-key"],
+)
+def test_bad_marking_line_rejected(mark):
+    with pytest.raises(pydantic.ValidationError):
+        ExamSpec.model_validate(_spec([_exercise([_question(marking=[mark])])]))
+
+
+def test_code_item_has_no_answer():
+    """``answer`` is a Question's final number; a Code item is scored by its checks."""
+    with pytest.raises(pydantic.ValidationError, match="Extra inputs are not permitted"):
+        ExamSpec.model_validate(_spec([_exercise([_code(answer="1")])]))

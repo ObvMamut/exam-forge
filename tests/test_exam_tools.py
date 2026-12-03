@@ -314,3 +314,77 @@ def test_selfcheck_values_in_trap_and_ref_need_checks(exam, field):
 
     edit_spec(exam, change)
     assert "Question 1.1: printed v.z not covered by its checks" in selfcheck(exam)
+
+
+# --- marking, hint, answer, scope ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("pos", "key", "message"),
+    [
+        (1, "hint", "Question 1.1: no hint"),
+        (2, "hint", "Code 1.2: no hint"),
+        (1, "marking", "Question 1.1: no marking (one line per point a marker awards)"),
+        (2, "marking", "Code 1.2: no marking (one line per point a marker awards)"),
+        (1, "answer", "Question 1.1: numeric but no answer (the final number, an expression over the build values)"),
+    ],
+)
+def test_selfcheck_needs_marking_hint_and_answer(exam, pos, key, message):
+    edit_spec(exam, lambda spec: item(spec, 0, pos).pop(key))
+    assert selfcheck(exam) == [message]
+
+
+def test_selfcheck_blank_hint_is_missing(exam):
+    edit_spec(exam, lambda spec: item(spec, 0, 1).update(hint="  "))
+    assert selfcheck(exam) == ["Question 1.1: no hint"]
+
+
+def test_selfcheck_answer_only_for_numeric_questions(exam):
+    """A Question that prints nothing needs no answer: forge exam sit leaves it for review."""
+    def change(spec):
+        q = item(spec, 1, 1)
+        q.pop("answer")
+        q["checks"] = [c for c in q["checks"] if c["expr"] == "z"]  # the exercise text prints z
+        q.update(numeric=False, prompt="Que signifie le niveau de confiance ?",
+                 solution="La proportion d'intervalles contenant la moyenne.", trap="Une probabilité.")
+
+    edit_spec(exam, change)
+    assert selfcheck(exam) == []
+
+
+def out_of_scope_course(tmp_path: Path, pattern: str) -> Path:
+    course = tmp_path / "course"
+    shutil.copytree(FIXTURES / "course_min", course)
+    path = course / "blueprint.json"
+    bp = json.loads(path.read_text(encoding="utf-8"))
+    next(p for p in bp["patterns"] if p["id"] == pattern)["out_of_scope"] = True
+    path.write_text(json.dumps(bp), encoding="utf-8")
+    return course
+
+
+def test_selfcheck_rejects_an_out_of_scope_pattern(exam, tmp_path, capsys):
+    course = out_of_scope_course(tmp_path, "histogram-code")
+    message = "Code 1.2: pattern 'histogram-code' is out of scope in the blueprint (the course no longer covers it)"
+    assert selfcheck(exam, course) == [message]
+    assert selfcheck(exam) == []  # without the course, verify alone checks it
+    assert main(["exam", "selfcheck", str(exam), "--course", str(course)]) == 1
+    assert capsys.readouterr().out.splitlines() == [message, "selfcheck: 1 problem"]
+    assert main(["exam", "selfcheck", str(exam), "--course", str(FIXTURES / "course_min")]) == 0
+
+
+def test_selfcheck_course_without_blueprint_is_a_problem(exam, tmp_path):
+    course = tmp_path / "course"
+    shutil.copytree(FIXTURES / "course_min", course)
+    (course / "blueprint.json").unlink()
+    assert selfcheck(exam, course) == [f"{course / 'blueprint.json'} not found: cannot check out-of-scope patterns"]
+
+
+def test_selfcheck_warns_about_integers_typed_into_hints_and_marking(exam):
+    def change(spec):
+        q = item(spec, 0, 1)
+        q["hint"] = "Sur 40 trajets."
+        q["marking"][0]["for"] = "la moyenne sur 40 trajets, à 12 près"
+
+    edit_spec(exam, change)
+    assert selfcheck(exam) == []
+    assert selfcheck_warnings(exam) == ["Question 1.1: integer 40 not templated", "Question 1.1: integer 12 not templated"]

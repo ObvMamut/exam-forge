@@ -26,8 +26,9 @@ finals with corrections, and it is already ingested.
 - **Exams.** `/exam-forge:exam final -d 3` writes a new paper in the style of the course's
   past papers (the annales). It keeps their structure and their mix of written and code
   questions, and draws themes and question patterns as often as they occur in the real
-  papers. The contexts and the data are new. You get `sujet.pdf`, the blank paper, and
-  `corrige.pdf`, which has a solution box under every question.
+  papers. The contexts and the data are new. You get `sujet.pdf`, the blank paper,
+  `corrige.pdf`, which has a solution box and a marking scheme under every question, and
+  `indices.pdf`, one hint per question for a student who is stuck.
 - **Lectures.** `/exam-forge:lecture 2` turns chapter 2 into one self-contained HTML page.
   You step through it with the arrow keys: definitions, derivations line by line, worked
   exam questions, and interactive widgets such as the regression above. There are 15
@@ -47,8 +48,14 @@ exam until `forge verify` passes, and has no option to skip that. It typesets on
 verify checked: it refuses if `exam.py`, `spec.yaml` or the course changed since, and if
 the exam's code gives other values the second time it runs.
 
-This catches wrong arithmetic, mistyped numbers and broken reference code. It does not
-prove that the exam is good. Whether a question is clear, fair, at the right level and
+Then a fresh Claude sits the blank paper, in a folder that holds only what a student
+gets: the paper, its figures and the reference card. `forge exam sit` scores its answers
+against the verified values and runs its code through the same checks. The exam skill
+then goes through every disagreement: a prompt that reads two ways is reworded, a wrong
+solution is fixed, and a slip of the sitter is noted in `sit.notes`.
+
+This catches wrong arithmetic, mistyped numbers, broken reference code and some ambiguous
+prompts. It does not prove that the exam is good. Whether a question is clear, fair, at the right level and
 tests the right skill is Claude's judgment, not a proof. **Read the paper and the
 correction before you hand them out.**
 
@@ -104,8 +111,8 @@ cp -r exam-forge/examples/toy-course ~/toy-course && cd ~/toy-course
 forge run exam final -d 2
 ```
 
-This writes `exams/<date>_final_d2/` with `sujet.pdf`, `corrige.pdf` and `verify.log`,
-which starts with `OK:`. On the toy course, one run took about 12 minutes.
+This writes `exams/<date>_final_d2/` with `sujet.pdf`, `corrige.pdf`, `indices.pdf`,
+`verify.log`, which starts with `OK:`, and `sit.log`, the blind sit's scores. On the toy course, one run took about 12 minutes.
 
 ## Usage
 
@@ -162,9 +169,10 @@ The skills call these commands. You can also run them yourself.
 | `forge course check <course>` | validate `course.yaml`, the manifest and `blueprint.json` |
 | `forge blueprint md <course>` | write `blueprint.md`, the readable version of the blueprint |
 | `forge exam stats <kind>` | the real papers of that kind: structure, written/code mix, themes, pattern frequencies |
-| `forge exam selfcheck <exam>` | static checks of an exam's `spec.yaml` and `exam.py`, before verify |
+| `forge exam selfcheck <exam>` | static checks of an exam's `spec.yaml` and `exam.py`, before verify; with `--course`, also no out-of-scope pattern |
 | `forge verify <exam>` | run every check, write `verify.log`, exit 1 on errors |
-| `forge render <exam>` | compile `sujet.pdf` and `corrige.pdf`; refuses an exam unless the last `forge verify` passed on the same sources, course and values |
+| `forge exam sit <exam>` | a fresh `claude -p` sits the blank paper with only Read and Glob, outside the workspace; its answers are scored into `sit.json` and `sit.log` (`--reply FILE` re-scores a saved reply) |
+| `forge render <exam>` | compile `sujet.pdf`, `corrige.pdf` and `indices.pdf`; refuses an exam unless the last `forge verify` passed on the same sources, course and values |
 | `forge history add <exam>`, `forge history recent` | record generated exams, list the recent ones |
 | `forge run exam [args]` | run the exam skill headless with `claude -p` |
 | `forge lecture build <dir>` | build `index.html` from `lecture.json` |
@@ -172,8 +180,8 @@ The skills call these commands. You can also run them yourself.
 | `forge video tts\|render\|assemble\|frames\|build <dir>` | the video pipeline, step by step or all at once |
 | `forge setup-video` | check the video toolchain and download the voice |
 
-`forge exam stats`, `forge verify` and `forge render` take `--course <dir>`; the default
-is `./course`.
+`forge exam stats`, `forge verify`, `forge exam sit` and `forge render` take
+`--course <dir>`; the default is `./course`.
 
 ## The course pack
 

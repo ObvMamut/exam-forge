@@ -134,3 +134,34 @@ def test_cli_history_add_bad_spec_fails(tmp_path, capsys):
     assert main(["history", "add", str(exam_dir)]) == 1
     assert "error" in capsys.readouterr().err
     assert not (tmp_path / "exams" / "history.json").exists()
+
+
+def test_old_entries_load_unsat(tmp_path):
+    history = tmp_path / "history.json"
+    old = {"dir": "a", "kind": "final", "difficulty": 3, "seed": 1, "context_summary": "c",
+           "patterns": ["p"], "created": "2026-01-01T10:00:00+01:00"}
+    history.write_text(json.dumps([old]), encoding="utf-8")
+    assert recent(history)[0].sat is False
+
+
+def test_cli_history_add_records_whether_the_verified_exam_was_sat(tmp_path, capsys):
+    exam_dir = verified_exam(tmp_path / "exams" / "x")
+    course = FIXTURES / "course_min"
+    history_file = tmp_path / "exams" / "history.json"
+
+    def sat() -> bool:
+        assert main(["history", "add", str(exam_dir)]) == 0
+        return json.loads(history_file.read_text(encoding="utf-8"))[-1]["sat"]
+
+    assert sat() is False  # no sit.json
+    reply = tmp_path / "reply.txt"
+    reply.write_text(json.dumps({"1.1": {"value": 4.92, "text": "", "code": None}}), encoding="utf-8")
+    assert main(["exam", "sit", str(exam_dir), "--course", str(course), "--reply", str(reply)]) == 0
+    assert sat() is True
+
+    # Edited and verified again: the sit was of another spec.
+    path = exam_dir / "spec.yaml"
+    path.write_text(path.read_text(encoding="utf-8").replace("Durées de trajet", "Durées des trajets"), encoding="utf-8")
+    assert verify_exam(exam_dir, load_course(course)).ok
+    assert sat() is False
+    capsys.readouterr()

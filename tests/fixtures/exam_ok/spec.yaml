@@ -35,6 +35,13 @@ exercises:
         ref: TEST101 ch1
         trap: Diviser par $n$ au lieu de $n - 1$.
         space: S
+        marking:
+          - points: 0.5
+            for: la moyenne $\bar{x}$
+          - points: 0.5
+            for: l'écart-type corrigé, en divisant par $n - 1$
+        hint: Calculer d'abord la moyenne, puis les écarts à la moyenne.
+        answer: ecart_type
       - kind: code
         points: 9
         pattern: histogram-code
@@ -64,6 +71,14 @@ exercises:
         ref: TEST101 ch1
         trap: Oublier les étiquettes d'axes.
         space: L
+        marking:
+          - points: 4
+            for: \texttt{centrer} renvoie les écarts à la moyenne
+          - points: 3
+            for: l'histogramme de \texttt{centrer(duree)}
+          - points: 2
+            for: les étiquettes des deux axes
+        hint: Soustraire à chaque durée la moyenne de la série, puis appeler \texttt{plt.hist}.
   - title: Estimation
     points: 10
     intro: On suppose les durées indépendantes et de même loi.
@@ -98,3 +113,12 @@ exercises:
         ref: TEST101 ch2
         trap: Prendre l'écart-type en $1/n$.
         space: M
+        marking:
+          - points: 4
+            for: la formule $\bar{x} \pm z \, s / \sqrt{n}$
+          - points: 3
+            for: les bornes de l'intervalle
+          - points: 3
+            for: la conclusion, justifiée par la borne inférieure
+        hint: Partir de la moyenne et de l'écart-type corrigé de l'exercice 1.
+        answer: ic_bas

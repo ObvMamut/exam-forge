@@ -1,5 +1,6 @@
 """The exam skill's worked example (skills/exam/example) passes every gate it teaches."""
 
+import json
 import shutil
 from pathlib import Path
 
@@ -8,6 +9,8 @@ import pytest
 from forge.cli import main
 from forge.course import load_course
 from forge.exam.selfcheck import selfcheck
+from forge.exam.spec import Question, item_numbers, load_spec
+from forge.exam.textfmt import render_text
 from forge.exam.verify import run_build, verify_exam
 
 EXAMPLE = Path(__file__).parent.parent / "skills" / "exam" / "example"
@@ -59,8 +62,39 @@ def test_example_solution_steps_reproduce_printed_values(exam):
     assert (a == limit).sum() >= 2  # the planted ties separate > from >=
 
 
+def test_every_item_has_marking_and_hint_and_numeric_ones_an_answer():
+    spec = load_spec(EXAMPLE / "spec.yaml")
+    for _, item in item_numbers(spec):
+        assert item.marking and item.hint
+        assert sum(m.points for m in item.marking) == item.points
+        if isinstance(item, Question) and item.numeric:
+            assert item.answer
+
+
 @needs_latex
 def test_example_renders(exam, capsys):
     assert main(["verify", str(exam), "--course", str(COURSE)]) == 0
     assert main(["render", str(exam), "--course", str(COURSE)]) == 0
     assert (exam / "sujet.pdf").is_file() and (exam / "corrige.pdf").is_file()
+    assert (exam / "indices.pdf").is_file()
+    # The hints sheet's source: every hint, values filled in, and nothing of the correction.
+    hints = (exam / "build" / "indices.tex").read_text(encoding="utf-8")
+    spec = load_spec(exam / "spec.yaml")
+    values = run_build(exam)
+    for _, item in item_numbers(spec):
+        assert render_text(item.hint, values) in hints
+    for leak in ("Le coursier B : sa boîte", "return np.mean(t > limite)", "Fiche 2", "Diviser par",
+                 "la comparaison stricte", "Pour le coursier A, on a"):
+        assert leak not in hints
+
+
+def test_example_sit_scores_a_correct_reply(exam, tmp_path, capsys):
+    assert verify_exam(exam, load_course(COURSE)).ok
+    reply = tmp_path / "reply.txt"
+    reply.write_text(json.dumps({
+        "1.1": {"value": 5.72, "text": "x̄ ≈ 37,38 min, s² ≈ 32,68, s ≈ 5,72 min", "code": None},
+        "1.2": {"value": None, "text": "", "code": "def part_retard(t, limite):\n    return (t > limite).sum() / len(t)\n"},
+        "1.3": {"value": 19, "text": "B : sa boîte est plus large", "code": None},
+    }), encoding="utf-8")
+    assert main(["exam", "sit", str(exam), "--course", str(COURSE), "--reply", str(reply)]) == 0
+    assert "3 items: 3 match, 0 mismatch, 0 review" in capsys.readouterr().out
