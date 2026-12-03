@@ -236,6 +236,39 @@ def _inside_control_word(tex: str, start: int, end: int) -> bool:
     )
 
 
+# A number key ("1", "0.393", "2{,}5"): it matches whole numbers only.
+_NUMBER = re.compile(r"\d+(?:(?:\.|\{,\})\d+)?")
+_DIGIT_BEFORE = re.compile(r"(?:\d|\d\.|\d\{,\})\Z")
+_DIGIT_AFTER = re.compile(r"\d|\.\d|\{,\}\d")
+
+
+def _script_groups(tex: str) -> list[tuple[int, int]]:
+    """The braces of each braced subscript or superscript: ``_{...}``, ``^{...}``."""
+    groups, stack = [], []
+    for i, c in enumerate(tex):
+        if c in "{}" and i and tex[i - 1] == "\\":
+            continue  # \{ and \}
+        if c == "{":
+            stack.append((i, tex[:i].rstrip().endswith(("_", "^"))))
+        elif c == "}" and stack:
+            start, script = stack.pop()
+            if script:
+                groups.append((start, i))
+    return groups
+
+
+def _inside_a_number(tex: str, start: int, end: int, groups: list[tuple[int, int]]) -> bool:
+    """Whether the number ``tex[start:end]`` is part of a longer number (1 of 11, 0.1,
+    1.5) or an index in a subscript it is not the whole of (1 of ``f_{X\\mid Y=1}``)."""
+    if _DIGIT_BEFORE.search(tex, 0, start) or _DIGIT_AFTER.match(tex, end):
+        return True
+    inner = [(a, b) for a, b in groups if a < start and end <= b]
+    if inner:
+        a, b = max(inner)  # the innermost: it opens last
+        return tex[a + 1:b].strip() != tex[start:end]
+    return False
+
+
 def _trim(fragment: str) -> str:
     out = fragment.strip()
     # Keep the space of a control space ("\ ") at the end.
@@ -248,21 +281,26 @@ def _split(tex: str, substrings: list[str]) -> tuple[list[tuple[str, str | None]
     """Fragments of ``tex``, each with the substring it isolates (or None).
 
     Also returns the substrings seen only where they cannot be isolated: as a
-    subscript or superscript, or as an unbraced argument of ``\\frac``.
+    subscript or superscript, as an unbraced argument of ``\\frac``, or inside
+    the span of a longer substring (``\\sigma_1`` in ``\\widehat\\sigma_1^2``).
     """
     ordered = sorted({s for s in substrings if s}, key=len, reverse=True)
+    groups = _script_groups(tex)
     out: list[tuple[str, str | None]] = []
     kept: set[str] = set()
     start = pos = 0
     while pos < len(tex):
         hit = next(
             (s for s in ordered
-             if tex.startswith(s, pos) and not _inside_control_word(tex, pos, pos + len(s))),
+             if tex.startswith(s, pos) and not _inside_control_word(tex, pos, pos + len(s))
+             and not (_NUMBER.fullmatch(s) and _inside_a_number(tex, pos, pos + len(s), groups))),
             None,
         )
         if hit is None:
             pos += 1
             continue
+        # The span is the longest key's: a shorter key inside it is not cut out of it.
+        kept |= {s for s in ordered if len(s) < len(hit) and s in hit}
         begin, end = pos, pos + len(hit)
         word = _WORD_BEFORE.search(tex, start, begin)
         before = tex[:begin].rstrip()
@@ -294,8 +332,10 @@ def _split(tex: str, substrings: list[str]) -> tuple[list[tuple[str, str | None]
 def isolate(tex: str, substrings: list[str]) -> list[str]:
     """Split ``tex`` so that each occurrence of a substring is its own fragment.
 
-    The longest substring wins at a position. A match inside a control word
-    (``x`` in ``\\exp``) is skipped. An accent or font command right before a
+    The longest substring wins at a position, and a shorter one is not looked
+    for inside its span. A match inside a control word (``x`` in ``\\exp``) is
+    skipped, and so is a number inside another number (``1`` in ``11``, ``0.1``)
+    or inside a subscript it is not the whole of (``1`` in ``f_{X\\mid Y=1}``). An accent or font command right before a
     match goes with it (``\\bar x``, ``\\hat{\\theta}``), since LaTeX needs its
     argument in the same part. A match right after ``_`` or ``^``, or as an
     unbraced argument of ``\\frac`` (first or second), stays in its neighbour
@@ -336,9 +376,13 @@ def tex(*parts: str, roles: dict[str, str] | None = None, **kwargs) -> MathTex:
                 found.add(sub)
     absent = [s for s in roles if s not in found]
     if absent:
-        raise ValueError(
-            f"{', '.join(absent)} does not occur in {' '.join(parts)!r} outside a control word"
-        )
+        formula = " ".join(parts)
+        raise ValueError("; ".join(
+            f"role key {s!r} does not occur in {formula!r} as a whole: "
+            + ("only inside another number or a subscript"
+               if _NUMBER.fullmatch(s) and s in formula
+               else "only inside a control word" if s in formula else "not at all")
+            for s in absent))
     formula = MathTex(*fragments, **kwargs)
     formula.tex_to_color_map = colours
     # Colour the parts themselves (manim's set_color_by_tex colours only their

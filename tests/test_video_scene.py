@@ -280,6 +280,45 @@ def test_isolate_leaves_sub_and_superscripts_with_their_base():
     assert style.isolate(r"\hat x y", ["y"]) == [r"\hat x", "y"]
 
 
+def test_a_key_inside_a_longer_key_s_span_is_not_cut_out_of_it():
+    """``\\sigma_1`` inside ``\\widehat\\sigma_1^2``: the longer key takes the span, and the
+    shorter one, seen there, is not missing; elsewhere it is isolated as usual."""
+    style = _style()
+    keys = [r"\sigma_1", r"\widehat\sigma_1^2"]
+    assert style.isolate(r"\widehat\sigma_1^2 = \frac{1}{n_1}", keys) == [
+        r"\widehat\sigma_1^2", r"= \frac{1}{n_1}"]
+    assert style.isolate(r"\widehat\sigma_1^2 \neq \sigma_1 = 1.2", keys) == [
+        r"\widehat\sigma_1^2", r"\neq", r"\sigma_1", "= 1.2"]
+
+
+def test_a_number_key_matches_whole_numbers_only():
+    """A number is a token: the key ``1`` is not the 1 of 11, 0.1, 1.5, 2{,}1, nor an
+    index inside a subscript (Y=1 in f_{X\\mid Y=1}); it is a subscript only when it
+    is that whole subscript."""
+    style = _style()
+    assert style.isolate(r"p_{Y\mid X=x}(1) = 0.1 + 11 + 1.5 + 2{,}1 + 1", ["1"]) == [
+        r"p_{Y\mid X=x}(", "1", r") = 0.1 + 11 + 1.5 + 2{,}1 +", "1"]
+    assert style.isolate(r"f_{X\mid Y=1}(x) \geq 1", ["1"]) == [r"f_{X\mid Y=1}(x) \geq", "1"]
+    assert style.isolate(r"\frac{1}{2}", ["1"]) == [r"\frac{", "1", "}{2}"]
+    assert style.isolate(r"x_{12} + 12", ["12"]) == ["x_{", "12", "} +", "12"]
+
+
+def test_tex_names_the_key_and_the_formula_it_does_not_occur_in(restore_style):
+    style = restore_style
+    with pytest.raises(ValueError) as e:
+        style.tex(r"f_{X\mid Y=1} + 0.1 + 11", roles={"1": "class1"})
+    assert "role key '1'" in str(e.value) and "Y=1} + 0.1 + 11" in str(e.value)
+    assert "only inside another number or a subscript" in str(e.value)
+    with pytest.raises(ValueError) as e:
+        style.tex(r"\mu_1", roles={r"\mu_2": "class1"})
+    assert "mu_2'" in str(e.value) and "mu_1'" in str(e.value) and "not at all" in str(e.value)
+    # Inside a longer key only, or the whole subscript: no error.
+    formula = style.tex(r"\widehat\sigma_1^2 = 1.44 + x_{12}",
+                        roles={r"\widehat\sigma_1^2": "class1", r"\sigma_1": "class1", "12": "param"})
+    assert formula.tex_to_color_map == {r"\widehat\sigma_1^2": style.ROLES["class1"],
+                                        "12": style.ROLES["param"]}
+
+
 def test_load_roles_merges_the_course_file(tmp_path):
     style = _style()
     project = tmp_path / "videos" / "01-intro"
