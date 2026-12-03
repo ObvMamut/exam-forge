@@ -2,9 +2,11 @@
 
 With no name, every public block of every ``forge.video.kit`` module; with a module
 name (``regression``), that module's blocks; for each, the constructor signature, the
-first paragraph of its docstring, its public trackers, properties and methods. With a
-block name (``FitLine``), that block's whole docstring and each method's first
-docstring line. The skill points authors here rather than copying the kit's API.
+first paragraph of its docstring, its public trackers, its parts (public mobject
+attributes, with their class, whether they are a coordinate system with ``c2p``, and the
+roles the code colours them with), properties and methods. With a block name
+(``FitLine``), that block's whole docstring and each method's first docstring line. The
+skill points authors here rather than copying the kit's API.
 
 Importing a kit module imports manim, so this module imports them only when asked.
 """
@@ -140,6 +142,124 @@ def trackers(cls: type) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def _roles_in(node: ast.AST, names: dict[str, list[str]], funcs: dict[str, ast.AST],
+              seen: frozenset[str] = frozenset()) -> list[str]:
+    """The roles ``node`` colours with: each ``ROLES["r"]`` in it, each local name set from
+    one, and those of each local function it names (a function given to
+    ``always_redraw``)."""
+    found: list[str] = []
+    for n in ast.walk(node):
+        if (isinstance(n, ast.Subscript) and isinstance(n.value, ast.Name)
+                and n.value.id == "ROLES" and isinstance(n.slice, ast.Constant)
+                and isinstance(n.slice.value, str)):
+            found.append(n.slice.value)
+        elif isinstance(n, ast.Name):
+            found += names.get(n.id, [])
+            if n.id in funcs and n.id not in seen:
+                found += _roles_in(funcs[n.id], names, funcs, seen | {n.id})
+    return list(dict.fromkeys(found))
+
+
+def _locals(
+    method: ast.AST,
+) -> tuple[dict[str, list[str]], dict[str, ast.AST], dict[str, ast.AST]]:
+    """A method's local names set from roles (``c0, c1 = ROLES["class0"], ...``), its
+    local functions, and the expression each local name was last set to."""
+    names: dict[str, list[str]] = {}
+    values: dict[str, ast.AST] = {}
+    funcs = {n.name: n for n in ast.walk(method)
+             if isinstance(n, ast.FunctionDef) and n is not method}
+    for node in ast.walk(method):
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                names[target.id] = _roles_in(node.value, names, {})
+                values[target.id] = node.value
+            elif (isinstance(target, ast.Tuple) and isinstance(node.value, ast.Tuple)
+                  and len(target.elts) == len(node.value.elts)):
+                for t, v in zip(target.elts, node.value.elts):
+                    if isinstance(t, ast.Name):
+                        names[t.id] = _roles_in(v, names, {})
+                        values[t.id] = v
+    return names, funcs, values
+
+
+def _resolve(name: str, namespace: dict) -> type | None:
+    """The class ``name`` stands for in ``namespace``: a class, or the class a function
+    is annotated to return."""
+    from manim import Mobject
+
+    obj = namespace.get(name)
+    if inspect.isfunction(obj):
+        returned = inspect.signature(obj).return_annotation
+        if isinstance(returned, str):
+            head = returned.split("[")[0].split("|")[0].strip()
+            returned = obj.__globals__.get(head)
+        obj = returned
+    return obj if inspect.isclass(obj) and issubclass(obj, Mobject) else None
+
+
+def _made(expr: ast.AST, namespace: dict, funcs: dict[str, ast.AST]) -> tuple[type | None, bool]:
+    """The mobject class an expression builds, and whether it is redrawn every frame."""
+    if not (isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name)):
+        return None, False
+    if expr.func.id == "always_redraw" and expr.args:
+        made = expr.args[0]
+        if isinstance(made, ast.Name) and made.id in funcs:
+            returns = [n for n in ast.walk(funcs[made.id]) if isinstance(n, ast.Return)]
+            made = returns[-1].value if returns and returns[-1].value else None
+        elif isinstance(made, ast.Lambda):
+            made = made.body
+        return (_made(made, namespace, funcs)[0] if made is not None else None), True
+    return _resolve(expr.func.id, namespace), False
+
+
+def parts(cls: type) -> list[tuple[str, str, bool, list[str]]]:
+    """The block's public mobject attributes, in the order set: name, class (the first
+    public one of its bases), whether it is a coordinate system (has ``c2p``), and the
+    roles it is coloured with when the code names them.
+
+    Read from the source, like ``trackers``: ``self.curve = always_redraw(lambda:
+    _graph(..., ROLES["model"]))`` is a redrawn ``VMobject`` in ``model``. An attribute
+    whose class the code does not show (``plane.plot(...)``) is left out.
+    """
+    namespace = vars(sys.modules[cls.__module__])
+    skip = set(trackers(cls))
+    found: dict[str, tuple[str, str, bool, list[str]]] = {}
+    tree = ast.parse(textwrap.dedent(inspect.getsource(cls)))
+    for method in (n for n in tree.body[0].body if isinstance(n, ast.FunctionDef)):
+        names, funcs, values = _locals(method)
+        for node in ast.walk(method):
+            if not isinstance(node, ast.Assign):
+                continue
+            value = node.value
+            if isinstance(value, ast.Name):  # self.plane = low, with low = _Plane(...)
+                value = values.get(value.id, value)
+            made, redrawn = _made(value, namespace, funcs)
+            if made is None:
+                continue
+            for target in node.targets:
+                if not (isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name)
+                        and target.value.id == "self" and not target.attr.startswith("_")
+                        and target.attr not in skip and target.attr not in found):
+                    continue
+                public = next(c for c in made.__mro__ if not c.__name__.startswith("_"))
+                kind = f"{public.__name__}, redrawn" if redrawn else public.__name__
+                found[target.attr] = (target.attr, kind, hasattr(made, "c2p"),
+                                      _roles_in(value, names, funcs))
+    return list(found.values())
+
+
+def _part(name: str, kind: str, coords: bool, roles: list[str]) -> str:
+    shown = f"{name} ({kind}"
+    if coords:
+        shown += ", coordinates: c2p"
+    if roles:
+        shown += "; " + ", ".join(roles)
+    return shown + ")"
+
+
 def _members(cls: type) -> tuple[list[str], list[tuple[str, object]]]:
     """The class's own public properties and methods, in source order."""
     props, methods = [], []
@@ -158,11 +278,14 @@ def _first_paragraph(doc: str | None) -> str:
 
 
 def _state(cls: type) -> list[str]:
-    """The trackers and properties lines of a block."""
+    """The trackers, parts (with their coordinate systems and roles) and properties
+    lines of a block."""
     props, _ = _members(cls)
+    shown = [_part(*p) for p in parts(cls)]
     return [
         _wrapped(head, names)
-        for head, names in (("    trackers: ", trackers(cls)), ("    properties: ", props))
+        for head, names in (("    trackers: ", trackers(cls)), ("    parts: ", shown),
+                            ("    properties: ", props))
         if names
     ]
 

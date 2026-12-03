@@ -113,6 +113,66 @@ def test_one_block_prints_its_whole_docstring_and_method_docs(capsys):
             assert doc.splitlines()[0] in out, name
 
 
+_BLOCK = """
+from __future__ import annotations
+
+from manim import Axes, Line, ValueTracker, VGroup, VMobject, always_redraw
+
+from forge.video.style import ROLES
+
+
+def _curve(axes, colour) -> VMobject:
+    return axes.plot(lambda x: x, color=colour)
+
+
+class Block(VGroup):
+    def __init__(self):
+        super().__init__()
+        fit, _ = ROLES["model"], ROLES["data"]
+        self.t = ValueTracker(0.0)
+        self.axes = axes = Axes()
+        self.curve = _curve(axes, fit)
+
+        def marker():
+            x = self.t.get_value()
+            return Line(axes.c2p(x, 0), axes.c2p(x, 1), color=ROLES["param"])
+
+        self.marker = always_redraw(marker)
+        self.mean = 3.0
+        self.fitted = axes.plot(lambda x: x)
+        self._hidden = Line()
+"""
+
+
+@needs_manim
+def test_parts_with_their_class_coordinates_and_roles(tmp_path, monkeypatch):
+    from forge.video import kitdoc
+
+    path = tmp_path / "kitdoc_block.py"
+    path.write_text(_BLOCK, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("kitdoc_block", path)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "kitdoc_block", module)
+    spec.loader.exec_module(module)
+    # The tracker, a number, a part whose class the code does not show and a private
+    # part are left out; a function's return annotation gives its part's class.
+    assert kitdoc.parts(module.Block) == [
+        ("axes", "Axes", True, []),
+        ("curve", "VMobject", False, ["model"]),
+        ("marker", "Line, redrawn", False, ["param"]),
+    ]
+
+
+@needs_manim
+def test_kit_blocks_show_their_coordinate_systems_and_part_roles(capsys):
+    assert main(["video", "kit", "classif"]) == 0
+    two = _section(capsys.readouterr().out, "TwoDensities")
+    assert "coordinates: c2p" in two
+    assert "curves (VGroup; class0, class1)" in two
+    assert "readout (VGroup; error)" in two
+    assert "crossings" not in two.split("parts:")[1].split("methods:")[0]  # data, not a part
+
+
 @needs_manim
 def test_unknown_name_names_the_modules(capsys):
     assert main(["video", "kit", "nosuchthing"]) == 1
