@@ -1,11 +1,12 @@
 """Scene rendering with manim, several scenes at a time.
 
 A scene's render is ``render/<id>.mp4``; ``render/<id>.json`` holds the
-quality and the scene timing it was rendered with. A scene is rendered again
-when its file (``scenes.py``, or the scene's ``file`` in ``video.yaml``) or the
-course's ``video_style.yaml`` is newer than its render, or when its timing or
-the quality changed, so a narration edit re-renders only the scenes it touches,
-and an edit to one file only that file's scenes; ``force`` renders regardless.
+quality, the scene timing and the file it was rendered with. A scene is
+rendered again when its file (``scenes.py``, or the scene's ``file`` in
+``video.yaml``) or the course's ``video_style.yaml`` is newer than its render,
+or when its timing, the quality or its file changed, so a narration edit
+re-renders only the scenes it touches, and an edit to one file only that
+file's scenes; ``force`` renders regardless.
 """
 
 from __future__ import annotations
@@ -66,6 +67,7 @@ class RenderRecord(BaseModel):
 
     quality: str
     timing: SceneTiming
+    file: str  # the scene's file: moved to another one, it renders again
 
 
 def is_stale(project: Path, scene_id: str, timing: SceneTiming, quality: str,
@@ -80,9 +82,9 @@ def is_stale(project: Path, scene_id: str, timing: SceneTiming, quality: str,
         return True
     try:
         record = RenderRecord.model_validate_json(dump.read_text(encoding="utf-8"))
-    except ValidationError:  # written before the quality was recorded
+    except ValidationError:  # written before the quality (or the file) was recorded
         return True
-    return record != RenderRecord(quality=quality, timing=timing)
+    return record != RenderRecord(quality=quality, timing=timing, file=file)
 
 
 def render_scene(
@@ -105,7 +107,9 @@ def render_scene(
     if proc.returncode != 0:
         lines = (proc.stderr.strip() or proc.stdout.strip()).splitlines()
         raise RenderFailed(scene.id, "\n".join(lines[-_TAIL:]))
-    produced = list(media.glob(f"videos/scenes/*/{scene.id}.mp4"))
+    # manim writes under videos/<file stem>/<quality>/: the scene's own file only, not a
+    # video of the same id left by an earlier file.
+    produced = list(media.glob(f"videos/{Path(scene.file).stem}/*/{scene.id}.mp4"))
     if not produced:
         raise RenderFailed(scene.id, f"manim produced no {scene.id}.mp4 under {media}")
     # Several quality dirs can coexist; take the newest.
@@ -117,8 +121,8 @@ def render_scene(
     # Written last: a run killed before this point leaves the scene stale.
     dump = project / "render" / f"{scene.id}.json"
     tmp = _partial(dump)
-    tmp.write_text(RenderRecord(quality=spec.quality, timing=timing).model_dump_json(),
-                   encoding="utf-8")
+    tmp.write_text(RenderRecord(quality=spec.quality, timing=timing, file=scene.file)
+                   .model_dump_json(), encoding="utf-8")
     tmp.replace(dump)
     output = proc.stdout.splitlines() + proc.stderr.splitlines()
     return [line for line in output if _FINDING.match(line)]

@@ -440,13 +440,14 @@ def test_lesson_reads_its_cues(restore_style, timed_project, monkeypatch):
 # --- render: staleness ---------------------------------------------------------------
 
 
-def _rendered(project: Path, scene_id: str, timing: SceneTiming, quality: str = "m") -> None:
+def _rendered(project: Path, scene_id: str, timing: SceneTiming, quality: str = "m",
+              file: str = "scenes.py") -> None:
     from forge.video.render import RenderRecord
 
     (project / "scenes.py").write_text("# scenes\n")
     (project / "render").mkdir(exist_ok=True)
     (project / "render" / f"{scene_id}.mp4").write_bytes(b"x")
-    record = RenderRecord(quality=quality, timing=timing)
+    record = RenderRecord(quality=quality, timing=timing, file=file)
     (project / "render" / f"{scene_id}.json").write_text(record.model_dump_json())
     old = 1_000_000_000
     os.utime(project / "scenes.py", ns=(old, old))
@@ -583,8 +584,8 @@ def _two_files(project: Path, monkeypatch) -> list[str]:
         "  - id: c\n    cls: C\n    narration: Un. Deux. Trois.\n    file: scenes_b.py\n"
     )
     write_timings(project, Timings(scenes={"a": TIMING, "b": TIMING, "c": TIMING}))
-    for scene in ("a", "b", "c"):
-        _rendered(project, scene, TIMING, quality="l")
+    for scene, file in (("a", "scenes.py"), ("b", "scenes.py"), ("c", "scenes_b.py")):
+        _rendered(project, scene, TIMING, quality="l", file=file)
     (project / "scenes_b.py").write_text("# scenes\n")
     old = 1_000_000_000
     os.utime(project / "scenes_b.py", ns=(old, old))
@@ -638,11 +639,36 @@ def test_render_scene_runs_manim_on_the_scene_s_file(tmp_path, monkeypatch):
         "title: T\nscenes:\n  - id: c\n    cls: C\n    narration: Un.\n    file: scenes_b.py\n")
     spec = load_spec(tmp_path)
     calls = []
-    monkeypatch.setattr(render.subprocess, "run", lambda cmd, **kw: calls.append(cmd)
-                        or SimpleNamespace(returncode=1, stdout="", stderr="stopped here"))
-    with pytest.raises(render.RenderFailed):
-        render.render_scene(tmp_path, spec, spec.scenes[0], TIMING)
+    media = tmp_path / "render" / "_media" / "c" / "videos"
+
+    def manim(cmd, **kw):
+        # manim writes under videos/<file stem>/<quality>/; a newer video of the same id
+        # from when the scene lived in scenes.py must not be taken for it.
+        calls.append(cmd)
+        for stem, data in (("scenes_b", b"from scenes_b"), ("scenes", b"stale, from scenes")):
+            (media / stem / "480p15").mkdir(parents=True, exist_ok=True)
+            (media / stem / "480p15" / "c.mp4").write_bytes(data)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(render.subprocess, "run", manim)
+    render.render_scene(tmp_path, spec, spec.scenes[0], TIMING)
     assert calls[0][-2:] == ["scenes_b.py", "C"]
+    assert (tmp_path / "render" / "c.mp4").read_bytes() == b"from scenes_b"
+
+
+def test_a_scene_moved_to_another_file_renders_again(tmp_path):
+    from forge.video.render import RenderRecord, is_stale
+
+    _rendered(tmp_path, "a", TIMING)
+    (tmp_path / "scenes_b.py").write_text("# scenes\n")
+    old = 1_000_000_000
+    os.utime(tmp_path / "scenes_b.py", ns=(old, old))  # older than the render
+    assert not is_stale(tmp_path, "a", TIMING, "m", "scenes.py")
+    assert is_stale(tmp_path, "a", TIMING, "m", "scenes_b.py")
+    # A record from before the file was recorded: rendered again once.
+    (tmp_path / "render" / "a.json").write_text(
+        RenderRecord(quality="m", timing=TIMING, file="scenes.py").model_dump_json(exclude={"file"}))
+    assert is_stale(tmp_path, "a", TIMING, "m", "scenes.py")
 
 
 def test_render_with_a_missing_scenes_file_says_so_in_one_line(tmp_path, monkeypatch, capsys):
@@ -911,12 +937,42 @@ def test_render_in_parallel_reports_failures_and_warnings(tmp_path, capsys):
     for scene in ("good", "crowded"):
         assert _duration(project / "render" / f"{scene}.mp4") == pytest.approx(6.0, abs=0.15)
         assert json.loads((project / "render" / f"{scene}.json").read_text()) == {
-            "quality": "l", "timing": TIMING.model_dump(),
+            "quality": "l", "timing": TIMING.model_dump(), "file": "scenes.py",
         }
     assert not (project / "render" / "broken.mp4").exists()
     # A fresh scene is not rendered again.
     assert render(project, only="good") == 0
     assert "render: good" not in capsys.readouterr().out
+
+
+@pytest.mark.slow
+@needs_manim_stack
+def test_scenes_in_two_files_render_and_get_their_sheets(tmp_path, capsys):
+    """A scene from a second file renders for real (manim writes it under the file's
+    stem) and gets its contact sheet, next to a scene of scenes.py."""
+    from forge.video.frames import frames
+    from forge.video.render import render
+
+    (tmp_path / "video.yaml").write_text(
+        "title: T\nquality: l\nscenes:\n"
+        "  - id: good\n    cls: Good\n    narration: Un. Deux. Trois.\n"
+        "  - id: other\n    cls: Good\n    narration: Un. Deux. Trois.\n    file: scenes_b.py\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "scenes.py").write_text(_SCENES, encoding="utf-8")
+    (tmp_path / "scenes_b.py").write_text(_SCENES, encoding="utf-8")
+    write_timings(tmp_path, Timings(scenes={"good": TIMING, "other": TIMING}))
+    code, first = render(tmp_path, jobs=2), capsys.readouterr()
+    assert code == 0, first.out + first.err
+    for scene in ("good", "other"):
+        assert _duration(tmp_path / "render" / f"{scene}.mp4") == pytest.approx(6.0, abs=0.15)
+    assert list((tmp_path / "render" / "_media" / "other").glob("videos/scenes_b/*/other.mp4"))
+    assert frames(tmp_path) == 0
+    assert (tmp_path / "frames" / "good.png").exists() and (tmp_path / "frames" / "other.png").exists()
+    # Fresh now: a second run renders nothing.
+    capsys.readouterr()
+    assert render(tmp_path) == 0
+    assert "render:" not in capsys.readouterr().out
 
 
 @pytest.mark.slow
