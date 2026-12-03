@@ -26,7 +26,7 @@ from manim import (
     rate_functions,
 )
 
-from forge.video.style import BODY, ROLES, SMALL, tex
+from forge.video.style import BODY, ROLES, SMALL, _digit_bottom, number, tex
 
 __all__ = ["CdfTrace", "DensityArea", "DiscreteLaw", "JointTable", "LikelihoodCurve"]
 
@@ -59,10 +59,10 @@ def _log(p: float) -> float:
 
 
 def _decimal(value: float, decimals: int, size: float = SMALL, color=None) -> DecimalNumber:
-    """A number as the kit shows it: no thousands separator (it differs by language)."""
+    """A number as the kit shows it: the course's decimal separator (``style.number``),
+    no thousands separator (it differs by language)."""
     kwargs = {} if color is None else {"color": color}
-    return DecimalNumber(value, num_decimal_places=decimals, font_size=size,
-                         group_with_commas=False, **kwargs)
+    return number(value, decimals, font_size=size, group_with_commas=False, **kwargs)
 
 
 class _Plane(VGroup):
@@ -257,7 +257,8 @@ class _Readout(VGroup):
         if label:
             ref = tex(label, "=", "0", font_size=size)
             ref[0].set_color(color)
-            self.number.align_to(ref[2], LEFT).align_to(ref[2], DOWN)
+            self.number.align_to(ref[2], LEFT)
+            self.number.shift((ref[2].get_bottom()[1] - _digit_bottom(self.number)) * UP)
             ref.remove(ref[2])
             self.label = ref
             self.add(ref)
@@ -300,9 +301,9 @@ def _strip(readouts: Sequence[_Readout], anchor, buff: float = 0.7) -> VGroup:
     Left-aligned so that a number growing a digit grows into free space.
     """
     row = VGroup(*readouts).arrange(RIGHT, buff=buff)
-    base = row[0].number.get_bottom()[1]
+    base = _digit_bottom(row[0].number)
     for r in readouts:
-        r.shift((base - r.number.get_bottom()[1]) * UP)
+        r.shift((base - _digit_bottom(r.number)) * UP)
     return row.next_to(anchor, UP, buff=0.3).align_to(anchor, LEFT)
 
 
@@ -486,9 +487,9 @@ class DensityArea(VGroup):
         plane = self.plane
         ends = sorted((self.lo.get_value(), self.hi.get_value()))
         feet = [plane.c2p(plane.clip_x(x), plane.y0) for x in ends]
-        for number, x, foot in zip(labels, ends, feet):
-            number.set_value(x)
-            number.next_to(foot, DOWN, buff=0.15)
+        for label, x, foot in zip(labels, ends, feet):
+            label.set_value(x)
+            label.next_to(foot, DOWN, buff=0.15)
         left, right = labels
         if left.get_right()[0] + 0.12 > right.get_left()[0]:
             left.shift((feet[0][0] - 0.05 - left.get_right()[0]) * RIGHT)
@@ -658,7 +659,7 @@ class DiscreteLaw(VGroup):
         self.values, self.probs = values, probs
         self.mean = float(values @ probs)
         self.counts = np.zeros(len(values), dtype=int)
-        model, param, data = ROLES["model"], ROLES["param"], ROLES["data"]
+        param, data = ROLES["param"], ROLES["data"]
 
         spacing = float(np.diff(np.sort(values)).min()) if len(values) > 1 else 1.0
         self._spacing = spacing
