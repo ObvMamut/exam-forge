@@ -37,16 +37,19 @@ the two-digit chapter number and `<slug>` a short kebab-case name of the topic
   (`<scratch>`: your scratchpad or a temporary directory). A lecture is private course
   material: never copy it, or anything from the pack, into the engine repository or any
   other git repository.
-- **Never name a person.** No personal data from lab documents: names, student
-  numbers, e-mails in "who are you" cells or anywhere else. Never name the teachers,
-  nor anyone else a deck or a doc credits. Slides print the teacher's name on the title
-  page and in every footer: never copy a title page or a footer line; cite a deck by its
-  doc id and page.
+- **Never name a person connected with the course**: its teachers, the authors of its
+  material, its students. No personal data from lab documents either: names, student
+  numbers, e-mails in "who are you" cells or anywhere else. Slides print the teacher's
+  name on the title page and in every footer: never copy a title page or a footer line;
+  cite a deck by its ref (section 2). Names attached to the mathematics are fine: a
+  theorem, a law, a test or an algorithm named after its inventor (Bayes' rule, Newton's
+  method).
 - **One language:** everything the student reads is in `course.yaml` `language` (also
   the lecture's `lang`). Widget labels too, wherever the widget accepts them.
 - **One notation:** the chapter's `notation` (blueprint) wins wherever the sources
-  differ: sheet, corrections, labs, textbook. Without it, the sheet's. The exam is
-  written in this year's symbols; a second set is one more thing to learn.
+  differ: sheet, corrections, labs, textbook. Without it, the slides' notation when the
+  chapter has a deck, then the sheet's. The exam is written in this year's symbols; a
+  second set is one more thing to learn.
 - **Every number is recomputed.** Extracted PDF text garbles maths (lost bars, hats,
   exponents, fractions split over lines, wrong sums; on slides, dropped minus signs and
   garbled Greek letters too). Recompute every value you show with Python before writing
@@ -60,7 +63,7 @@ the two-digit chapter number and `<slug>` a short kebab-case name of the topic
   a bug: show the corrected answer and say in one line what the official one got wrong.
 - **Slides can be wrong too.** A transcript flags a known slip with
   `% slide error: <the correct line>`; re-deriving finds others. Teach the correct
-  statement and say in one line, with the page (`ch03-slides p. 17`), what the slide
+  statement and say in one line, with the slide's ref (section 2), what the slide
   prints: the student rereading the deck is then not confused by the difference.
 - **Lab variants** (`meta.variant` in `sources/manifest.yaml`): `statement` docs are the
   exercise text only, never reference code, even if the file name says "expected" or
@@ -79,10 +82,12 @@ Read everything before writing a step.
    `description`, `examples`, `occurrences`, `pitfalls`, `refs`, `source`, `in_slides`,
    `out_of_scope`. `blueprint.md` shows the same patterns ranked by frequency, then the
    chapter's "Notation", "Taught, never asked" (`source: "slides"`) and "Out of scope".
+   Note how the patterns' `refs` cite the chapter's deck: the lecture cites slides in
+   the same wording (section 2).
 3. **The slides doc** (`sources/docs/<id>.txt`, a `doc_ids` entry of kind `slides` in
    `sources/manifest.yaml`), in full: the primary source when the chapter has one. Each
-   kept page starts with `--- page N ---` (N = the PDF page, the N of a `<doc-id> p. N`
-   ref); a page whose content is a picture carries its transcript after a line
+   kept page starts with `--- page N ---` (N = the PDF page, the page number slide refs
+   cite); a page whose content is a picture carries its transcript after a line
    `[transcribed from the image on this page]`. A deck listed in two chapters'
    `doc_ids` teaches both: keep the pages of this one. List as you go:
    - the **order of ideas**: one line per page or run of pages; the lecture follows it;
@@ -145,6 +150,13 @@ slides (order, running example, wording, proof), follow the sheet. The slide-onl
 to cite or depart from. `notation` and `out_of_scope` still apply when the blueprint
 has them.
 
+**A chapter with a slides doc but no chapter doc:** build it from the slides, then the
+labs and the correction items. Without a sheet there are no equation numbers: titles
+and the summary cite slide refs. What a rule below takes from the sheet (a proof the
+slides skip, exercises, warnings) comes from the corrections and labs, or is standard
+material flagged in the step (a short "complement, not in the course docs" in the
+course language). The `source_note` says that no revision sheet covers the chapter.
+
 **A topic with neither slides nor chapter doc** (a chapter whose `doc_ids` hold only
 labs and corrections): build it from the labs, the correction items and standard
 textbook material, in the chapter's `notation`, else the corrections'. Its
@@ -202,8 +214,13 @@ asked this one.
 
 ### What each step type must contain
 
-A step built from a slide ends its title with the slide's ref, in the blueprint's form
-(`… · ch03-slides p. 12`), so the student can find the slide again.
+A step built from a slide ends its title with the slide's ref (`… · ch03-slides p. 12`),
+so the student can find the slide again. **Write a slide ref in the same wording as the
+blueprint's pattern `refs` that cite that deck**: the student meets those refs elsewhere
+(the blueprint, the exam corrections), and one wording maps to one slide. Only when no
+pattern ref cites the deck, write `<doc-id> p. N` (`pp. N-M` for a run of pages). Every
+slide ref of the lecture uses that one form: titles, exam `source`, slide errors,
+`source_note`.
 
 - **Intuition:** concrete. Name the objects of the running example, the question, the
   picture. No formula before the student knows what it is for.
@@ -414,11 +431,15 @@ grep -c '</span>\$' <lecture dir>/index.html                # must print 0 (a $$
 (the page's `#N` address is 1-based). Fix and re-run until it prints the path of
 `index.html` and exits 0.
 
-**Then check names and slide refs.** Write `<scratch>/people.txt`: every person the
-docs you read name (deck title pages and footers, lab header cells, credits), one per
-line; it stays in `<scratch>`. The script prints any of them the lecture names and any
-`<doc-id> p. N` ref whose page that doc does not keep (a mistyped page, or an overlay
-build instead of the full slide), or `sources OK`:
+**Then check names and slide refs.** Write `<scratch>/people.txt`: every person
+connected with the course that the docs you read name (teachers and authors on deck
+title pages and footers, students in lab header cells), one per line; it stays in
+`<scratch>`. The script prints any of them the lecture names, and any
+`<doc-id> p. N` or `<doc-id> pp. N-M` ref (both ends of a range) whose page that slides
+doc does not keep: a mistyped page, or an overlay build instead of the full slide. A
+ref it cannot map to a doc kept page by page (a correction, a wording without the doc
+id) is skipped: check those against the blueprint refs by eye. Otherwise it prints
+`sources OK`.
 
 ```bash
 cat > <scratch>/check_sources.py <<'EOF'
@@ -429,10 +450,15 @@ course, lecture, people = sys.argv[1:4]
 docs, text = Path(course) / "sources" / "docs", Path(lecture).read_text("utf-8")
 bad = [f"names a person: {name}" for name in Path(people).read_text("utf-8").split("\n")
        if name.strip() and re.search(rf"\b{re.escape(name.strip())}\b", text, re.I)]
-for doc, page in sorted(set(re.findall(r"([A-Za-z0-9][\w.-]*) pp?\. (\d+)", text))):
+missing = set()
+refs = r"([A-Za-z0-9][\w.-]*),? pp?\.\s*(\d+)(?:\s*[-–]\s*(\d+))?"
+for doc, first, last in set(re.findall(refs, text)):
     path = docs / f"{doc}.txt"
-    if path.is_file() and f"--- page {page} ---" not in path.read_text("utf-8"):
-        bad.append(f"cites a page its doc does not keep: {doc} p. {page}")
+    pages = path.read_text("utf-8") if path.is_file() else ""
+    if "--- page " not in pages:
+        continue  # not a doc id, or a doc not kept page by page
+    missing |= {(doc, p) for p in (first, last) if p and f"--- page {p} ---" not in pages}
+bad += [f"cites a page its doc does not keep: {d} p. {p}" for d, p in sorted(missing)]
 print("\n".join(bad) or "sources OK")
 sys.exit(1 if bad else 0)
 EOF
@@ -544,7 +570,9 @@ step, the out-of-scope topics left out, and anything you could not cover.
 | Exam answer revealed in one block | 2-6 `steps_md`, one move each |
 | Topic outside the sheets presented as if a sheet covered it | `source_note` says so; standard material flagged in the step |
 | Personal data from a lab doc's header cell | Never quoted |
-| A teacher's name or a slide footer copied into a step | Never; cite the deck id and page, `check_sources.py` prints `sources OK` |
+| A teacher's name or a slide footer copied into a step | Never; cite the slide by its ref, `check_sources.py` prints `sources OK` |
+| A theorem's or a test's eponym avoided as if it were a person's name | Names attached to the mathematics are fine; only people connected with the course are never named |
+| Slide refs in another wording than the blueprint's `refs` | The blueprint refs' wording; `<doc-id> p. N` only when no ref cites the deck |
 | Lecture in the sheet's order, on a textbook example, while the chapter has a deck | The slides' order and running examples, same data, numbers recomputed |
 | A formula taken from a slide's raw text (minus sign lost, Greek garbled) | The transcript block; without one, render the page at `-r 130` and read it |
 | A transcribed proof used as read | Re-derive every line, recompute every number |
