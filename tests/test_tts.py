@@ -228,20 +228,122 @@ def test_numbers_must_match(lang, written, heard, reason):
     assert qc.check_clip([written], heard, lang, **_OK)[1] == reason
 
 
-def test_number_values():
-    def values(text, lang):
-        return [(str(n.value), n.kind, n.optional) for n in qc.numbers(text, lang)]
+_QUANTILE = "Le quantile vaut moins un virgule quatre-vingt-seize."
 
+
+@pytest.mark.parametrize("lang, written, heard, reason", [
+    # A minus is its own element: "n moins un" is [-, 1], as "n-1" and "n − 1" are.
+    ("fr", "n moins un", "n-1", None),
+    ("fr", "n moins un", "n - 1", None),
+    ("fr", "n moins un", "n − 1", None),
+    ("fr", "La loi de Student à n moins deux degrés de liberté",
+     "La loi de Student à n-2 degrés de liberté", None),
+    ("fr", _QUANTILE, "Le quantile vaut -1,96.", None),
+    ("fr", _QUANTILE, "Le quantile vaut −1,96.", None),
+    ("fr", _QUANTILE, "Le quantile vaut 1,96.", "numbers differ: expected -1,96, heard 1,96"),
+    ("fr", "On garde n moins un.", "On garde n.", "numbers differ: expected -1, heard none"),
+    ("fr", "plus ou moins deux écarts types", "± 2 écarts-types", None),
+    ("fr", "plus ou moins deux écarts types", "Plus ou moins 2 écarts types", None),
+    ("en", "We divide by n minus one.", "We divide by n-1.", None),
+    ("en", "Plus or minus two standard deviations.", "± 2 standard deviations.", None),
+    # Superscripts: ² and ³ read as carré/cube or as a power, other ones as a power.
+    ("fr", "R carré vaut zéro virgule neuf", "R² vaut 0,9", None),
+    ("fr", "sigma carré", "σ²", None),
+    ("fr", "x au carré", "x²", None),
+    ("fr", "dix puissance trois", "10³", None),
+    ("fr", "dix au cube", "10³", None),
+    ("fr", "dix puissance moins trois", "10⁻³", None),
+    ("fr", "dix puissance six", "10⁶", None),
+    ("fr", "On trouve dix puissance quatre.", "On trouve 10³.",
+     "numbers differ: expected 10, 4, heard 10"),
+    ("en", "Then x squared and y cubed.", "Then x² and y³.", None),
+    ("en", "Ten to the power six.", "10⁶.", None),
+    # A bare un/une/one/a before punctuation, et/ou/and/or or the end is the number 1.
+    ("fr", "Le biais vaut un.", "Le biais vaut.", "numbers differ: expected 1, heard none"),
+    ("fr", "Le poids vaut deux.", "Le poids vaut deux un.",
+     "numbers differ: expected 2, heard 2, 1"),
+    ("fr", "Le biais vaut un.", "Le biais vaut 1.", None),
+    ("fr", "Il en reste un ou deux.", "Il en reste deux.",
+     "numbers differ: expected 1, 2, heard 2"),
+    ("fr", "x un et x deux", "x1 et x2", None),
+    ("en", "The bias is one.", "The bias is.", "numbers differ: expected 1, heard none"),
+    # "un" and "une" are one word.
+    ("fr", "Une fois sur deux.", "1 fois sur 2.", None),
+    ("fr", "Une fois sur deux.", "Un fois sur deux.", None),
+    # Millions.
+    ("fr", "Il y a un million d'échantillons.", "Il y a 1 000 000 d'échantillons.", None),
+    ("fr", "Il y a un million d'échantillons.", "Il y a 1 million d'échantillons.", None),
+    ("fr", "Soit deux millions cinq cent mille.", "Soit 2 500 000.", None),
+    ("fr", "Soit deux millions de cas.", "Soit 3 millions de cas.",
+     "numbers differ: expected 2000000, heard 3000000"),
+    ("fr", "Soit deux virgule cinq millions de cas.", "Soit 2,5 millions de cas.", None),
+    ("en", "About two million five hundred thousand.", "About 2,500,000.", None),
+])
+def test_signs_superscripts_articles_and_millions(lang, written, heard, reason):
+    assert qc.check_clip([written], heard, lang, **_OK)[1] == reason
+
+
+@pytest.mark.parametrize("n, lang, words", [
+    (1_000_000, "fr", "un million"),
+    (2_500_000, "fr", "deux millions cinq cent mille"),
+    (80_000_000, "fr", "quatre-vingts millions"),
+    (999_999_999, "fr", "neuf cent quatre-vingt-dix-neuf millions neuf cent "
+                        "quatre-vingt-dix-neuf mille neuf cent quatre-vingt-dix-neuf"),
+    (2_500_000, "en", "two million five hundred thousand"),
+    (1_000_001, "en", "one million one"),
+])
+def test_number_words_up_to_a_billion(n, lang, words):
+    assert qc.number_words(n, lang) == words
+
+
+def test_number_words_stop_below_a_billion():
+    with pytest.raises(ValueError, match="999999999"):
+        qc.number_words(1_000_000_000, "fr")
+
+
+def test_number_values():
+    def values(text, lang, power=False):
+        found = qc.numbers(text, lang, power=power)
+        return [(f"{n.value.normalize():f}", n.kind, n.optional) for n in found]
+
+    minus = ("0", "-", False)
     assert values("About a hundred and twenty cases, one of them at -0.5 %.", "en") == [
-        ("120", "", False), ("1", "", True), ("-0.5", "%", False),
+        ("120", "", False), ("1", "", True), minus, ("0.5", "%", False),
     ]
     assert qc.same_numbers(qc.numbers("a hundred and twenty", "en"), qc.numbers("120", "en"))
     assert values("Deux mille trois cents, le vingt et unième, quatre-vingt pour mille.", "fr") == [
         ("2300", "", False), ("21", "ord", False), ("80", "‰", False),
     ]
-    assert values("Un virgule zéro huit, un.", "fr") == [("1.08", "", False), ("1", "", True)]
+    # A bare "un" before a word may be an article; before punctuation, et/ou or the
+    # end, or after a minus, it is the number 1.
+    assert values("Un virgule zéro huit, un cas et un.", "fr") == [
+        ("1.08", "", False), ("1", "", True), ("1", "", False),
+    ]
+    assert values("Un ou deux, moins un cas.", "fr") == [
+        ("1", "", False), ("2", "", False), minus, ("1", "", False),
+    ]
     assert values("1", "fr") == [("1", "", False)]
     assert values("Es kostet 291 Euro.", "de") == [("291", "", False)]
+    # The sign is its own element; a hyphen inside words or compound numbers is not one.
+    assert values("3 - 2, n-1, x−4 et -5", "fr") == [
+        ("3", "", False), minus, ("2", "", False), minus, ("1", "", False),
+        minus, ("4", "", False), minus, ("5", "", False),
+    ]
+    assert values("Quatre-vingt-dix, l'écart-type, peut-être x-barre.", "fr") == [("90", "", False)]
+    assert values("Au moins, plus ou moins deux.", "fr") == [minus, ("2", "", False)]
+    # Millions, in words or digits, and a decimal before "millions".
+    assert values("Deux millions cinq cent mille, 2 500 000, 1 million, 2,5 millions.", "fr") == [
+        ("2500000", "", False), ("2500000", "", False), ("1000000", "", False),
+        ("2500000", "", False),
+    ]
+    assert values("A million and 1.5 million.", "en") == [
+        ("1000000", "", False), ("1500000", "", False),
+    ]
+    # Superscripts: ² and ³ are carré/cube (not numbers) or a power; others a power.
+    assert values("10³ et x⁻¹", "fr") == [("10", "", False), minus, ("1", "", False)]
+    assert values("10³ et x⁻¹", "fr", power=True) == [
+        ("10", "", False), ("3", "", False), minus, ("1", "", False),
+    ]
 
 
 @pytest.mark.parametrize("n, words", [
@@ -738,6 +840,12 @@ def test_check_language_comes_from_lang_then_the_voice_name():
     assert narration_language(spec(voice="en_US-lessac-medium")) == "en"
     assert narration_language(spec(voice="narrator-1", lang="en")) == "en"
     assert narration_language(spec(voice="fr_FR-siwis-medium", lang="en")) == "en"
+    for lang, primary in [("fr", "fr"), ("fr-FR", "fr"), ("fr_FR", "fr"), ("FR", "fr"),
+                          ("fra", "fra")]:
+        assert narration_language(spec(voice="narrator-1", lang=lang)) == primary
+    for lang in ("french", "f", "f1", "-FR", ""):
+        with pytest.raises(SystemExit, match="`lang:"):
+            narration_language(spec(voice="narrator-1", lang=lang))
     with pytest.raises(SystemExit, match="set `lang:` in video.yaml"):
         narration_language(spec(voice="narrator-1"))
 

@@ -24,7 +24,7 @@ class VideoSpec(BaseModel):
     title: str
     engine: str = "piper"
     voice: str = DEFAULT_VOICE
-    # The narration's language for the transcript check (e.g. "fr"); when unset it
+    # The narration's language for the transcript check (e.g. "fr", or "fr-FR"); when unset it
     # comes from a piper-style voice name such as fr_FR-siwis-medium.
     lang: str | None = None
     seed: int = 1234

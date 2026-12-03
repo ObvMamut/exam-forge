@@ -97,11 +97,18 @@ forge setup-video        # checks ffmpeg, LaTeX, dvisvgm, manim; installs piper 
 and has faster-whisper transcribe it on the CPU: a clip that does not match its sentence
 is synthesised again, and after three failed tries the command exits 1 and names the
 sentence. `forge video tts --no-qc` skips that check; the next run without it checks the
-clips it made. The check listens for the language in `lang:` of `video.yaml`, or else the
-one in the voice name (`fr_FR-siwis-medium`: French). In French and English, numbers the
-transcriber writes as digits or symbols (`30 %`, `0,45`, `1er`) are compared as words. In
-other languages digits are compared as digits: write such a number in digits in the
-narration and give its spoken form in `pronunciation:`.
+clips it made. The check listens for the language in `lang:` of `video.yaml` (`fr`,
+`fr-FR` and `FR` are all French), or else the one in the voice name
+(`fr_FR-siwis-medium`: French). In French and English, numbers the transcriber writes as
+digits or symbols (`30 %`, `0,45`, `1er`, `2 500 000`, `-3`, `n-1`, `±`) are compared as
+words, and a clip whose numbers differ from the sentence's fails whatever else matches. A
+minus sign counts on its own, so `n moins un` matches `n-1` (a dash before a digit is
+always a minus: `Covid-19` and `2010-2020` read as minus signs). `²` and `³` are heard as
+carré and cube or as a power: write `sigma carré` or `dix puissance trois`, not
+`sigma deux`, which may fail. A bare `un` before a word may be an article; at the end of
+a clause it is the number 1 and must be heard. In other languages digits are compared as
+digits: write such a number in digits in the narration and give its spoken form in
+`pronunciation:`.
 
 `/exam-forge:video` picks the voice from the course's language: `fr_FR-siwis-medium` for
 French, `en_US-lessac-medium` for English, and a medium

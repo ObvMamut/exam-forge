@@ -102,9 +102,16 @@ _PIPER_VOICE = re.compile(r"([a-z]{2,3})_[A-Z]{2}-")
 
 
 def narration_language(spec: VideoSpec) -> str:
-    """The language the transcript check listens for: ``lang``, else the voice's locale."""
+    """The language the transcript check listens for: ``lang`` (its primary subtag,
+    lowercase: "fr-FR" is "fr"), else the voice's locale."""
     if spec.lang:
-        return spec.lang
+        primary = re.split(r"[-_]", spec.lang.strip(), maxsplit=1)[0].lower()
+        if not re.fullmatch(r"[a-z]{2,3}", primary):
+            raise SystemExit(
+                f"`lang: {spec.lang}` in video.yaml is not a language code: give one such "
+                "as `lang: fr` or `lang: en-US`"
+            )
+        return primary
     match = _PIPER_VOICE.match(spec.voice)
     if not match:
         raise SystemExit(
