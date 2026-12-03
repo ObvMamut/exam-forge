@@ -27,9 +27,9 @@ revising, and one built on another textbook's path cannot.
 in the current directory unless `--course` names another directory. A topic is matched
 against `blueprint.json` chapter titles; ask if it matches none or several.
 
-**Output:** `<course>/../lectures/NN-<slug>/lecture.json` and `index.html`, where `NN` is
-the two-digit chapter number and `<slug>` a short kebab-case name of the topic
-(e.g. `03-linear-regression`).
+**Output:** `<course>/../lectures/NN-<slug>/lecture.json`, `index.html` and `NOTES.md`,
+where `NN` is the two-digit chapter number and `<slug>` a short kebab-case name of the
+topic (e.g. `03-linear-regression`).
 
 ## Hard rules
 
@@ -45,7 +45,8 @@ the two-digit chapter number and `<slug>` a short kebab-case name of the topic
   theorem, a law, a test or an algorithm named after its inventor (Bayes' rule, Newton's
   method).
 - **One language:** everything the student reads is in `course.yaml` `language` (also
-  the lecture's `lang`). Widget labels too, wherever the widget accepts them.
+  the lecture's `lang`). Widget labels too: every widget takes `labels` for every word
+  and symbol it prints (section 4).
 - **One notation:** the chapter's `notation` (blueprint) wins wherever the sources
   differ: sheet, corrections, labs, textbook. Without it, the slides' notation when the
   chapter has a deck, then the sheet's. The exam is written in this year's symbols; a
@@ -54,6 +55,10 @@ the two-digit chapter number and `<slug>` a short kebab-case name of the topic
   exponents, fractions split over lines, wrong sums; on slides, dropped minus signs and
   garbled Greek letters too). Recompute every value you show with Python before writing
   it. When a source is wrong, show the right value.
+- **A recomputed number that differs from a slide:** show both, the slide's value as
+  printed (with its ref) and the recomputed one. State a cause only when you verified
+  it: "rounding" only if a rounding you ran reproduces the slide's value, "a typo" only
+  if the rendered page shows the digits you name. Otherwise say only that they differ.
 - **Slide maths is trusted only after re-deriving** (section 1, "Reading maths off a
   slide"). A transcript block beats the page's raw text, the rendered page settles any
   doubt, and a transcript is still a reading of a picture: every transcribed proof line
@@ -62,9 +67,11 @@ the two-digit chapter number and `<slug>` a short kebab-case name of the topic
   corrections (wrong counts, globals used instead of parameters, typos). Never reproduce
   a bug: show the corrected answer and say in one line what the official one got wrong.
 - **Slides can be wrong too.** A transcript flags a known slip with
-  `% slide error: <the correct line>`; re-deriving finds others. Teach the correct
-  statement and say in one line, with the slide's ref (section 2), what the slide
-  prints: the student rereading the deck is then not confused by the difference.
+  `% slide error: <the correct line>`; re-deriving finds others. Before calling anything
+  an error, render the page (section 1) and read it there: extracted text has produced
+  false errata. Teach the correct statement and say in one line, with the slide's ref
+  (section 2), what the slide prints: the student rereading the deck is then not
+  confused by the difference. Every error goes in `NOTES.md` (section 6).
 - **Lab variants** (`meta.variant` in `sources/manifest.yaml`): `statement` docs are the
   exercise text only, never reference code, even if the file name says "expected" or
   "solution". Reference code style comes from `solution` docs, then `student` docs (a
@@ -168,19 +175,32 @@ the course docs" in the course language).
 
 Write the outline in `<scratch>` first: one line per step, its type, and its source
 (slide page, sheet section, equation, correction item, pitfall). Then check the outline
-against this list. Typical size: 35 to 50 steps.
+against this list. Typical size: 35 to 50 steps; a chapter with a large deck (50 kept
+pages or more) may run to about 75. Each step fits the screen (section 3, "Fit the
+page"): a long example or exam solution becomes two steps, not one tall one.
 
 | # | Part | Steps |
 |---|---|---|
 | 1 | Title | one `title` step: chapter title, one-line subtitle saying what the student will be able to do |
-| 2 | Intuition | 1-2 `text` `intuition` steps on the slides' running example: the question it asks, the idea of the answer, before any formula. Say how much of the exam the chapter weighs (from the blueprint frequencies) |
+| 2 | Intuition | 1-2 `text` `intuition` steps on the slides' running example: the question it asks, the idea of the answer, before any formula. Say how much of the exam the chapter weighs (below) |
 | 3 | Sections, in the slides' order | per definition: `text` `definition` (notation, in words) then a `formula` step that builds it part by part; per proof: a `derivation`; per property: `text` `property` (statement) then its `derivation`; an `example` on real numbers (the slides' running examples first, then sheet exercises, correction data); a `viz` step wherever a widget makes the idea visible |
-| 4 | Not in this year's slides | one part per `in_slides: false` pattern (below) |
+| 4 | Not in this year's slides | one part per `in_slides: false` pattern (below), after the deck's sections and before the traps and the past exams |
 | 5 | Traps | `trap` steps covering **every** pitfall of the chapter's in-scope patterns (group 2-3 related ones per step) plus the slides' and the sheet's own warnings |
 | 6 | Past exams | 3-5 `exam` steps from real occurrences, then one per `slides` pattern (below) |
 | 7 | Summary | one `text` `summary` step: the formulas and rules to know by heart, with equation numbers or slide refs |
 
 Traps may also sit right after the step they concern; the trap part then holds the rest.
+
+**Exam weight.** Count it from the blueprint, the way it gives it. Patterns carry their
+`occurrences` per paper and exercise, not per chapter: count the distinct papers and the
+items in which the chapter's patterns occur, and say that (e.g. "asked in 5 of the 6
+papers, 9 questions"). Give a share of the marks only when the blueprint gives the
+points of those items; never turn a count of exercises into a percentage of the exam.
+
+**A topic only in the revision sheet** (no slide, no pattern, no past exam): leave it
+out. When a slide or a pattern cannot be understood without it, give it one short step
+marked as an addition (citation forms, below) with the sheet's section in the title.
+The report names the sheet topics left out.
 
 **Out of scope.** A topic in the chapter's `out_of_scope`, or a pattern with
 `out_of_scope: true`, gets at most one line saying it is outside this year's syllabus,
@@ -189,11 +209,14 @@ exam step. The student's time goes to what the exam can ask.
 
 **Not in this year's slides.** An in-scope pattern with `in_slides: false` is asked by
 the past papers but taught by no slide of this year's deck. It gets its own part after
-the sections, so the student does not look for it in the deck. The part opens with a
-`text` `intuition` step whose title says where it comes from, the past papers that ask
-it (in the course language, e.g. `Asked in the 2023 and 2025 finals: paired t-test`),
-then the usual definition, derivation and example steps, built from the sheet when it
-covers the skill and from the corrections, in the chapter's notation.
+the deck's sections and before the traps and the past exams, so the student does not
+look for it in the deck. The part opens with a `text` `intuition` step whose title says
+where it comes from, the past papers that ask it (in the course language, e.g.
+`Asked in the 2023 and 2025 finals: paired t-test`), then the usual definition,
+derivation and example steps, built from the sheet when it covers the skill and from
+the corrections, in the chapter's notation. Each step of the part ends its title with
+the papers instead of a slide ref (`Paired t-test · 2023 and 2025 finals`): no slide
+ref appears in the part, since no slide teaches it.
 
 **Choosing the exam steps.** Take the most frequent in-scope `exams` patterns first
 (finals count more than midterms when the course has both), cover both `question` and
@@ -207,20 +230,39 @@ bugs. `source` = `<correction doc id> <item>`, items as printed, e.g.
 **Slides patterns** (`source: "slides"`, in scope): the deck teaches the skill and no
 paper has asked it yet, so the next paper may. Each gets one exam-style step built on
 the slides' worked example (its data, its numbers, recomputed), asked the way the papers
-ask the chapter's other patterns. `source` = the slide ref, then the marker in the
-course language, e.g. `ch03-slides p. 18 — taught this year, not asked yet`: the page
-labels every exam step as a past exam, and the marker tells the student no paper has
-asked this one.
+ask the chapter's other patterns. `source` = the slide ref, an em dash, then the marker
+"taught this year, not asked yet" translated into the lecture's language, e.g.
+`Lecture 3, slide p. 18 — taught this year, not asked yet`: the page labels every exam
+step as a past exam, and the marker tells the student no paper has asked this one.
 
 ### What each step type must contain
 
-A step built from a slide ends its title with the slide's ref (`… · ch03-slides p. 12`),
-so the student can find the slide again. **Write a slide ref in the same wording as the
-blueprint's pattern `refs` that cite that deck**: the student meets those refs elsewhere
-(the blueprint, the exam corrections), and one wording maps to one slide. Only when no
-pattern ref cites the deck, write `<doc-id> p. N` (`pp. N-M` for a run of pages). Every
-slide ref of the lecture uses that one form: titles, exam `source`, slide errors,
-`source_note`.
+A step built from a slide ends its title with the slide's ref (`… · Lecture 3, slide
+p. 12`), so the student can find the slide again. **Write a slide ref in the same
+wording as the blueprint's pattern `refs` that cite that deck**: the deck's name and the
+word for a slide exactly as they write them (`Lecture 3, slide p. 12` in an English
+blueprint, `Cours 3, diapo p. 12` in a French one); the student meets those refs
+elsewhere (the blueprint, the exam corrections), and one wording maps to one slide.
+Only when no pattern ref cites the deck, use the doc id as the name (`ch03-slides
+p. 12`). `forge lecture check` resolves every ref written in these forms to a page the
+pack keeps (section 5):
+
+| Cite | Form (English blueprint wording) |
+|---|---|
+| one page | `Lecture 3, slide p. 12` |
+| a run of pages | `Lecture 3, slides pp. 12-14` (the plural word) |
+| several pages | `Lecture 3, slides pp. 4, 7, 12-14` |
+| the recap deck | its name as the blueprint's refs write it, same forms (`Review, slide p. 6`); the doc id when no ref names it |
+| inside the chapter's own prose | `slide p. 12` alone means the chapter's own deck; titles, exam `source` and `source_note` always name the deck |
+| a worked item on a slide topic never examined | exam `source` = the ref, ` — `, then "taught this year, not asked yet" in the lecture's language |
+| pages in a summary table | a column titled with the deck and the plural word (`Lecture 3, slides`) holding bare page numbers (`12`, `12-14`, `4, 7`); `—` where no slide applies |
+| a step no slide page supports | the title ends with "addition" in the lecture's language (`Bias of the plug-in variance · addition`) instead of a slide ref |
+| a proof of a result the slides only state | allowed: the derivation's title is marked as an addition, and its first `why_md` cites the page that states the result |
+
+A ref names a page the deck keeps: an overlay build (a page dropped from
+`sources/docs/<id>.txt` because the next page completes it) is cited by the full slide,
+the next kept page. Every slide ref of the lecture uses these forms: titles, exam
+`source`, slide errors, tables, `source_note`.
 
 - **Intuition:** concrete. Name the objects of the running example, the question, the
   picture. No formula before the student knows what it is for.
@@ -241,14 +283,22 @@ slide ref of the lecture uses that one form: titles, exam `source`, slide errors
 - **Example:** real numbers, every intermediate value shown, the conclusion in words.
   The slides' running examples keep their data and numbers (recomputed), so the
   student recognises them.
-- **Viz:** see the widget section. The caption says what to press, then what to notice.
+- **Viz:** see the widget section. The explanation goes in a `text` step just before
+  the widget; the caption says only what Space and → do (2 lines at most).
 - **Trap:** the wrong move as students write it, why it is wrong, the right move (with
   the formula or the code line). Bold the rule.
 - **Exam:** `prompt_md` = the statement with its data; `steps_md` = the solution
   revealed one move at a time (2-6 entries), the last one the final answer in the form
   the correction expects (value with unit, code, sentence). Code in fenced blocks.
 - **Summary:** a compact formula sheet (Markdown table or list), equation numbers or
-  slide refs, plus the three most common exam traps.
+  slide refs (a table's page column as above), plus the three most common exam traps.
+  A summary taller than the screen becomes two steps.
+
+**Conventions that differ between sources** (rows or columns of a table, a sign, a
+denominator n or n − 1, a parameterisation): show both, say which one the slides use,
+and give advice the student can act on in the exam ("write on your answer sheet which
+variable is in the rows"; "state the formula before the number"). "Confirm with your
+instructor" never appears in the lecture: it goes in `NOTES.md` (section 6).
 
 ## 3. Write `lecture.json`
 
@@ -261,6 +311,7 @@ maths.
 lecture = {
     "chapter": 3, "slug": "03-linear-regression", "title": "Linear regression",
     "lang": "en",  # course.yaml language
+    "decimal": ".",  # "," when the course writes 0,5: the widgets' numbers follow it
     "source_note": "Built from ch03-slides, ch03 (revision sheet), lab03-solution, "
                    "lab03-student, 2024-final-correction (Q1.2-1.5), "
                    "2025-midterm-correction (Ex. 2), recap-slides p. 6. "
@@ -282,6 +333,10 @@ lecture = {
 items, other chapters, the recap deck) and says which steps are standard material
 outside the course docs, which slide errors the lecture corrects, and which widget data
 is simulated.
+
+`decimal` (top level, `"."` by default): the decimal separator of every number the
+widgets print. Set it to `","` when the course writes `0,5`. It changes nothing else:
+the numbers you write in the steps are written your way.
 
 ### Maths and Markdown
 
@@ -319,9 +374,13 @@ step can be entirely invisible. Budget:
   for each derivation line and each `$$…$$`.
 - **Code: at most 70 characters per line.** Put long comments on their own line and
   break long expressions inside parentheses.
-- **Viz captions: at most 4 lines.** The widget fills most of the screen and the caption
-  sits under it. First sentence: what to press; then what to notice. Longer explanation
-  goes in the text step before the viz.
+- **Viz captions: at most 2 lines**, saying what Space and → do. The page scales the
+  widget's drawing down to keep the widget and up to 4 caption lines on screen, but
+  every line of caption is drawing lost. What to notice goes in the `text` step before
+  the viz.
+- **One screen per step.** `forge lecture check` warns, per step, how far content runs
+  below the fold at 1280×900 and which element. Split a tall example or exam step in
+  two (the data and the first moves; the rest), a long summary into two tables.
 
 ## 4. Widgets
 
@@ -331,27 +390,41 @@ merged over the widget's `defaults` (in `<name>.js`); keys listed as `required` 
 `<name>.json` must be given. Read `<name>.js` (`defaults`, `validate`, `mount`) before
 using a widget you have not used yet.
 
-Every widget's own text (buttons, legends, readouts) follows the lecture's `lang`:
-English or French; any other language shows English. The word params replace some of
-those words, and the axis titles, in any language.
+Every widget's own text (buttons, legends, axis titles, readouts, the symbols on the
+curve) follows the lecture's `lang`: English or French; any other language shows
+English. **`labels` renames any of it**: every word and symbol a widget prints is a key
+of the `en` table in `STRINGS` of `<name>.js`. A value may hold `{name}` slots: another
+label (a symbol inside a sentence, as `"{f}({x})"`) or a value the widget fills in (the
+table's own defaults show which). An unknown key fails `forge lecture check` with the
+list of valid keys. Every number a widget prints uses the lecture's `decimal`.
 
-| widget | required | main optional params | → presses | Space | word params |
+| widget | required | main optional params | → presses | Space | symbol labels (beside the words) |
 |---|---|---|---|---|---|
-| `histogram` | `data` | `bins` (1-100), `xLabel`, `yLabel` | none | regrow bars | `xLabel`, `yLabel` |
-| `boxplot` | `groups` `[{label, values}]` (label ≤ 10 characters, longer is clipped) | `xLabel`, `captions` (exactly 5) | 4 stages: points, median, box, whiskers, outliers | play stages | `xLabel` |
-| `discrete-law` | `values` (distinct), `probs` (sum 1 ± 1e-6) | `xLabel`, `editable` | 2: E, then V | play | `xLabel` |
-| `contingency-simpson` | `strata` (≥ 2) `[{label, a: {success, total}, b: {…}}]` | `labels {a, b}`, `yLabel` | 2: per stratum, pooled | play | `labels {a, b}`, `yLabel` |
-| `scatter-regression` | `points` `[[x, y]…]` | `xLabel`, `yLabel`, `showResiduals` | none | animated refit (points are draggable) | `xLabel`, `yLabel` |
-| `kmeans-stepper` | `k` (2-5) | `points` `[[x, y]…]` or `n` (≤ 500) + `seed`; `seed` also draws the k initial centres among the points; `steps` | `steps` presses, each one assignment **or** one update | run to convergence | `labels {step, play, pause, reset, iter, cluster}` |
-| `dichotomy` | `f`, `a`, `b` (f(a)·f(b) < 0) | `steps` (1-30) | one halving each | play | `labels {step, play, pause, reset, width}` |
-| `newton-stepper` | `f`, `x0` | `mode` `"root"`/`"min"`, `df`, `d2f`, `steps` (1-20), `xmin`/`xmax` | one iteration each | play | `labels {step, play, pause, reset, model}` |
-| `gradient-descent` | `f` (in x, or x and y), `x0` (number or `[x, y]`) | `gamma`, `gammaMax`, `steps` (1-100), `df`, `xmin`…`ymax` | one iteration each | play; γ slider | `labels {step, play, pause, reset, gamma, diverges, levels, path}` |
-| `pdf-cdf-quantile` | `dist` `normal`/`exponential`/`uniform` | `mu`, `sigma`, `lambda`, `a`, `b`, `p` (0-1) | none | sweep p | `labels {play, pause, dist, p, normal, exponential, uniform}` |
-| `likelihood-curve` | `family` `bernoulli`/`poisson`/`normal` | `n`, `nMax` (≤ 2000), `theta`, `seed`, `yDrop` | none | grow n | none |
-| `monte-carlo` | `fn` `quarter-circle`/`square`/`sine`/`exp` | `n`, `nMax`, `seed`, `estimator` `hit`/`mean` | none | throw darts | none |
-| `logistic-threshold` | `a`, `b` (sliders: a ∈ [−20, 20], b ∈ [−4, 4]) | `threshold`, `n`, `seed`, `trueA`, `trueB`, `xMin`, `xMax` (data simulated from trueA, trueB) | none | slide (a, b) to the maximum-likelihood fit of the simulated data | none |
-| `confusion-matrix` | `tp`, `fp`, `fn`, `tn` | `labels [positive, negative]`, `rowTitle` (true class, rows), `colTitle` (prediction, columns), `seed` | none | replay the tally | `labels`, `rowTitle`, `colTitle` |
-| `cross-validation` | `n` (6-200), `p` (0-1) | `mode` `holdout`/`kfold`, `reps`, `folds`, `k` (k-NN neighbours, 1-15), `seed` | none | play the splits | none |
+| `histogram` | `data` | `bins` (1-100) | none | regrow bars | `xLabel`, `yLabel`, `density` |
+| `boxplot` | `groups` `[{label, values}]` | `captions` (exactly 5, = `labels.caption0`-`4`) | 4 stages: points, median, box, whiskers, outliers | play stages | `xLabel`, `q1`, `median`, `q3`, `iqr`, `med` |
+| `discrete-law` | `values` (distinct), `probs` (sum 1 ± 1e-6) | `editable` | 2: E, then V | play | `X`, `x`, `p`, `P`, `E`, `V`, `sigma`, `xLabel`, `yLabel` |
+| `contingency-simpson` | `strata` (≥ 2) `[{label, a: {success, total}, b: {…}}]` | | 2: per stratum, pooled | play | `a`, `b` (the groups), `yLabel`, `pooled` |
+| `scatter-regression` | `points` `[[x, y]…]` | `showResiduals` | none | animated refit (points are draggable) | `x`, `y`, `yhat`, `slope`, `intercept`, `eq`, `R2`, `SSE`, `SST`, `xLabel`, `yLabel` |
+| `kmeans-stepper` | `k` (2-5) | `points` `[[x, y]…]` or `n` (≤ 500) + `seed`; `seed` also draws the k initial centres among the points; `steps` | `steps` presses, each one assignment **or** one update | run to convergence | `dIntra`, `dTotal`, `iter`, `cluster` |
+| `dichotomy` | `f`, `a`, `b` (f(a)·f(b) < 0) | `steps` (1-30) | one halving each | play | `a`, `b`, `m`, `f`, `n` |
+| `newton-stepper` | `f`, `x0` | `mode` `"root"`/`"min"`, `df`, `d2f`, `steps` (1-20), `xmin`/`xmax` | one iteration each | play | `f`, `x`, `xk` (`"{x}_{i}"`), `xMark`, `tangent`, `quad` |
+| `gradient-descent` | `f` (in x, or x and y), `x0` (number or `[x, y]`) | `gamma`, `gammaMax`, `steps` (1-100), `df`, `xmin`…`ymax` | one iteration each | play; γ slider | `f`, `x`, `k`, `gamma`, `levels`, `path` |
+| `pdf-cdf-quantile` | `dist` `normal`/`exponential`/`uniform` | `mu`, `sigma`, `lambda`, `a`, `b`, `p` (0-1) | none | sweep p | `p`, `q`, `x`, `X`, `f`, `F`, `P` |
+| `likelihood-curve` | `family` `bernoulli`/`poisson`/`normal` | `n`, `nMax` (≤ 2000), `theta`, `seed`, `yDrop` | none | grow n | `p`, `lambda`, `mu` (the parameter), `hat`, `ell`, `n` |
+| `monte-carlo` | `fn` `quarter-circle`/`square`/`sine`/`exp` | `n`, `nMax`, `seed`, `estimator` `hit`/`mean` | none | throw darts | `theta`, `thetaHat`, `sigmaHat`, `g`, `u`, `U`, `n` |
+| `logistic-threshold` | `a`, `b` (sliders: a ∈ [−20, 20], b ∈ [−4, 4]) | `threshold`, `n`, `seed`, `trueA`, `trueB`, `xMin`, `xMax` (data simulated from trueA, trueB) | none | slide (a, b) to the maximum-likelihood fit of the simulated data | `pi`, `x`, `a`, `b`, `P`, `Y`, `xStar` |
+| `confusion-matrix` | `tp`, `fp`, `fn`, `tn` | `seed`; `labels` may also be `[positive, negative]` | none | replay the tally | `pos`, `neg`, `rowTitle` (the true class, rows), `colTitle` (the prediction, columns), `TP`, `FP`, `FN`, `TN` |
+| `cross-validation` | `n` (6-200), `p` (0-1) | `mode` `holdout`/`kfold`, `reps`, `folds`, `k` (k-NN neighbours, 1-15), `seed` | none | play the splits | `p`, `train`, `test`, `fold`, `rep` |
+
+The older word params still work and mean the same label: `xLabel`, `yLabel`,
+`captions`, `rowTitle`, `colTitle`.
+
+**A symbol a widget prints is the chapter's symbol, and is introduced first.** Rename
+every symbol the widget shows to the chapter's `notation` (e.g. `"labels": {"p": "u"}`
+when the course writes the order of a quantile u, `"yhat": "ỹ"` when it writes fitted
+values with a tilde), and make sure a `text` or `formula` step before the viz has
+introduced each symbol and term the widget prints (σ, a quantile, a model): the student
+meets nothing on a widget for the first time.
 
 Expressions (`f`, `df`, `d2f`) are strings in `x` (and `y`): `+ - * / ^`, parentheses,
 `sin cos tan exp log ln sqrt abs …`, constants `pi`, `e`. No implicit product: `2*x`.
@@ -375,172 +448,116 @@ How to use them well:
   the lecture moves on (`steps` presses for the steppers). Keep `steps` to what the
   lesson needs, e.g. the exact number of half-iterations to convergence; say in the
   caption what each press does.
-- **A lecture in neither English nor French:** the widgets show English. Pass the word
-  params in the course language where the widget has them; the caption translates the
-  remaining English words the student must read (legend, readout, phase).
+- **A lecture in neither English nor French:** the widgets show English. Pass every
+  `labels` key the step shows, in the course language.
 - One widget per idea. Two viz steps in a row (same data, two parameter values) teach a
   contrast well: two initialisations, raw vs standardised data, a small vs a large k.
 
-### Validate widget params before building
+### The widget's maths in Node
 
-`forge lecture build` checks only the `required` keys. The widget's own `validate()`
-runs in the browser, where a bad value shows an error box instead of the widget. Run
-it in Node first:
+`forge lecture build` checks only the `required` keys; `forge lecture check` runs each
+widget's own `validate()` (section 5). To choose seeds and check the numbers a caption
+quotes, load the widget's pure functions in Node:
 
-```bash
-cat > <scratch>/check_widgets.mjs <<'EOF'
-// node check_widgets.mjs <lecture.json> <widgets dir>
+```javascript
+// node --input-type=module -e '…' (or a .mjs file in <scratch>)
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
-const [lecturePath, dir] = process.argv.slice(2);
-const load = (name) => {
+const load = (dir, name) => {
   const reg = {};
   vm.runInContext(readFileSync(`${dir}/${name}.js`, "utf8"),
     vm.createContext({ ForgeWidgets: { register: (n, d) => { reg[n] = d; } }, Math, console }));
   return reg[name];
 };
-let bad = 0;
-JSON.parse(readFileSync(lecturePath, "utf8")).steps.forEach((s, i) => {
-  if (s.type !== "viz") return;
-  const w = load(s.widget);
-  try { w.validate?.({ ...w.defaults, ...s.params }); }
-  catch (e) { bad++; console.log(`step ${i} (${s.widget}): ${e.message}`); }
-});
-console.log(bad ? `${bad} invalid viz step(s)` : "widgets OK");
-process.exit(bad ? 1 : 0);
-EOF
-node <scratch>/check_widgets.mjs <lecture dir>/lecture.json <widgets>
+const { math } = load("<widgets>", "kmeans-stepper");
 ```
 
-The same `load(name).math` gives the widget's pure functions (e.g. `kmeans-stepper`:
-`mulberry32`, `initCenters`, `assign`, `update`, `dintra`, `dtotal`;
-`logistic-threshold`: `makeData`, `fit`) for choosing seeds and checking the numbers your
-caption quotes. `kmeans-stepper` draws its initial centres with
-`initCenters(points, k, mulberry32(seed + 1))`.
+`math` holds e.g. for `kmeans-stepper`: `mulberry32`, `initCenters`, `assign`, `update`,
+`dintra`, `dtotal`; for `logistic-threshold`: `makeData`, `fit`. `kmeans-stepper` draws
+its initial centres with `initCenters(points, k, mulberry32(seed + 1))`.
 
-## 5. Build until clean
+## 5. Build and check until clean
+
+Write `<scratch>/people.txt` first: every person connected with the course that the
+docs you read name (teachers and authors on deck title pages and footers, students in
+lab header cells), one per line; it stays in `<scratch>`. Then:
 
 ```bash
-node <scratch>/check_widgets.mjs <lecture dir>/lecture.json <widgets>
 forge lecture build <lecture dir>
-grep -c 'src="http\|href="http' <lecture dir>/index.html   # must print 0
-grep -c '</span>\$' <lecture dir>/index.html                # must print 0 (a $$ block inside a paragraph)
+forge lecture check <lecture dir> --people <scratch>/people.txt --shots <scratch>/shots
 ```
 
-`forge lecture build` names the failing step by its **0-based** index in `steps`
-(the page's `#N` address is 1-based). Fix and re-run until it prints the path of
-`index.html` and exits 0.
+`forge lecture build` ends with `built <path of index.html>`. It names a failing step by
+its **0-based** index in `steps`; everything `forge lecture check` prints uses the step
+number of the page address (1-based, `#12` = step 12). `check` finds the course pack at
+`<lecture dir>/../../course`; give `--course <dir>` when it is elsewhere. It prints one
+line per check, then the warnings:
 
-**Then check names and slide refs.** Write `<scratch>/people.txt`: every person
-connected with the course that the docs you read name (teachers and authors on deck
-title pages and footers, students in lab header cells), one per line; it stays in
-`<scratch>`. The script prints any of them the lecture names, and any
-`<doc-id> p. N` or `<doc-id> pp. N-M` ref (both ends of a range) whose page that slides
-doc does not keep: a mistyped page, or an overlay build instead of the full slide. A
-ref it cannot map to a doc kept page by page (a correction, a wording without the doc
-id) is skipped: check those against the blueprint refs by eye. Otherwise it prints
-`sources OK`.
-
-```bash
-cat > <scratch>/check_sources.py <<'EOF'
-# python3 check_sources.py <course> <lecture.json> <people.txt>
-import re, sys
-from pathlib import Path
-course, lecture, people = sys.argv[1:4]
-docs, text = Path(course) / "sources" / "docs", Path(lecture).read_text("utf-8")
-bad = [f"names a person: {name}" for name in Path(people).read_text("utf-8").split("\n")
-       if name.strip() and re.search(rf"\b{re.escape(name.strip())}\b", text, re.I)]
-missing = set()
-refs = r"([A-Za-z0-9][\w.-]*),? pp?\.\s*(\d+)(?:\s*[-–]\s*(\d+))?"
-for doc, first, last in set(re.findall(refs, text)):
-    path = docs / f"{doc}.txt"
-    pages = path.read_text("utf-8") if path.is_file() else ""
-    if "--- page " not in pages:
-        continue  # not a doc id, or a doc not kept page by page
-    missing |= {(doc, p) for p in (first, last) if p and f"--- page {p} ---" not in pages}
-bad += [f"cites a page its doc does not keep: {d} p. {p}" for d, p in sorted(missing)]
-print("\n".join(bad) or "sources OK")
-sys.exit(1 if bad else 0)
-EOF
-python3 <scratch>/check_sources.py <course> <lecture dir>/lecture.json <scratch>/people.txt
+```text
+widgets OK
+sources OK
+refs OK
+links OK
+page OK
 ```
 
-**Then check the page in a browser.** The build cannot see a formula that is too wide,
-a clipped label or a widget that throws. With Chromium installed, run this script
-(Node 22 or later): it steps through the lecture with →, presses Space on each viz
-step, screenshots every state into `<scratch>/shots/` (`s12-2.png` = step 12, fragment
-2; `-space` after Space), and prints too-wide blocks, KaTeX and widget errors, console
-errors, or `page OK`.
+- `widgets`: every viz step through its widget's `validate()` with the lecture's `lang`
+  and `decimal`: bad values, unknown `labels` keys (with the valid ones).
+- `sources`: no person of `people.txt` is named anywhere in the lecture, widget params
+  included.
+- `refs`: every slide ref in the forms of section 2 names a deck of the pack and a page
+  it keeps; an overlay build is reported with the page to cite instead.
+- `links`: no `http`, no network `src`/`href`, no `$$` inside a paragraph, and an
+  `index.html` built from this `lecture.json`.
+- `page`: a headless Chromium (`CHROME=<path>` to choose one) steps through the page with
+  →, presses Space on each viz step, saves a screenshot of every state in `--shots`
+  (`s12-2.png` = step 12, fragment 2; `-space` after Space), and fails on too-wide
+  formulas, tables or code, KaTeX and widget errors, console errors. At 1280×900 it
+  measures two defects per step and prints each as a warning, not a failure:
 
-```bash
-cat > <scratch>/check_page.mjs <<'EOF'
-// node check_page.mjs <index.html> <shots dir>   (Node >= 22, Chromium; CHROME=<path> to override)
-import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import path from "node:path";
-const [file, out] = process.argv.slice(2);
-mkdirSync(out, { recursive: true });
-const port = 9300 + Math.floor(Math.random() * 500), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const chrome = spawn(process.env.CHROME || "chromium", ["--headless=new", `--remote-debugging-port=${port}`,
-  `--user-data-dir=${mkdtempSync(path.join(out, "profile-"))}`, "--hide-scrollbars", "about:blank"], { stdio: "ignore" });
-let tabs; for (let i = 0; i < 50 && !tabs; i++) { try { tabs = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json(); } catch { await sleep(200); } }
-const ws = new WebSocket(tabs.find((t) => t.type === "page").webSocketDebuggerUrl);
-await new Promise((r) => ws.addEventListener("open", r));
-let id = 0; const wait = new Map(), events = [], problems = [];
-ws.addEventListener("message", ({ data }) => {
-  const m = JSON.parse(data);
-  if (m.id) return wait.get(m.id)?.(m.result);
-  if (m.method === "Runtime.exceptionThrown") events.push("exception: " + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
-  if (m.method === "Runtime.consoleAPICalled" && /error|warn/.test(m.params.type)) events.push(`console.${m.params.type}: ` + m.params.args.map((a) => a.value ?? a.description).join(" "));
-  if (m.method === "Log.entryAdded" && m.params.entry.level !== "verbose") events.push(`log: ${m.params.entry.text}`);
-});
-const send = (method, params = {}) => new Promise((r) => { wait.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
-const key = async (key, code, k) => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: k }); };
-const shot = async (name) => writeFileSync(path.join(out, name + ".png"), Buffer.from((await send("Page.captureScreenshot")).data, "base64"));
-const state = async () => (await send("Runtime.evaluate", { returnByValue: true, expression: `({
-  hash: location.hash, viz: !!document.querySelector('#stage .step-viz'), last: document.getElementById('next').disabled,
-  bad: [...document.querySelectorAll('#stage .plate, #stage .katex-display, #stage pre, #stage table')]
-         .filter((e) => e.scrollWidth > e.clientWidth + 2).map((e) => 'too wide: ' + (e.className || e.tagName))
-       .concat([...document.querySelectorAll('#stage .katex-error, #stage .viz-error')].map((e) => 'error: ' + e.textContent.slice(0, 80))) })` })).result.value;
-await send("Page.enable"); await send("Runtime.enable"); await send("Log.enable");
-await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
-await send("Page.navigate", { url: "file://" + path.resolve(file) }); await sleep(1500);
-const name = (h) => "s" + h.slice(1).replace(".", "-");
-const played = new Set();
-for (let st = await state(), n = 0; n < 1000; n++) {
-  for (const b of st.bad) problems.push(`${st.hash} ${b}`);
-  await shot(name(st.hash));
-  const step = st.hash.split(".")[0];
-  if (st.viz && !played.has(step)) {
-    played.add(step); await key(" ", "Space", 32); await sleep(2500);
-    const after = await state();
-    if (after.hash === st.hash) { await shot(name(st.hash) + "-space"); await key(" ", "Space", 32); await sleep(300); }
-  }
-  if (st.last) break;
-  const before = st.hash; await key("ArrowRight", "ArrowRight", 39); await sleep(st.viz ? 900 : 300);
-  st = await state();
-  if (st.hash === before) { problems.push(`${before} → does not advance`); break; }
-}
-console.log([...new Set(problems)].concat(events).join("\n") || "page OK");
-ws.close(); chrome.kill(); process.exit(0);
-EOF
-node <scratch>/check_page.mjs <lecture dir>/index.html <scratch>/shots
-```
+  ```text
+  WARNING: step 23: content 140 px below the fold at 1280×900 (solution step 4 of 5)
+  WARNING: step 9: label "Q3 5" crosses the drawing's right edge by 13 px
+  ```
 
-With another browser tool, do the same by hand. Either way, **look at the
-screenshots**: at least the last state of every formula, derivation, table, code and
-exam step, and every viz step before and after Space. Check that the widget draws and
-moves, its labels are readable and not clipped, and the caption matches what it shows.
-Fix, rebuild and re-check until the script prints `page OK` and the screenshots look
-right.
+A failing check prints `<check>: <problem>` lines instead of its OK line and the command
+exits 1. **Done means all five lines OK, and every WARNING fixed or explained in
+`NOTES.md`** (section 6: the step, and why the content stays below the fold). A step
+below the fold is fixed by splitting it (section 3, "Fit the page"); a clipped widget
+label by shorter labels or other params, else reported.
+
+Then **look at the screenshots**: at least the last state of every formula, derivation,
+table, code and exam step, and every viz step before and after Space. Check that the
+widget draws and moves, its labels are readable and in the chapter's notation, and the
+caption matches what it shows. Fix, rebuild and re-check until the lines are OK and the
+screenshots look right.
 
 ## 6. Report
 
+Write `<lecture dir>/NOTES.md` for whoever maintains the lecture (the student never
+sees it), with three separate tables, each `none` when empty:
+
+1. **Errors in official material**: slides, revision sheet, official corrections and
+   lab statements or solutions. | Doc and page or item | What it prints | Correct |
+   How it was verified |. Each one is **verified on the rendered page** before it is
+   listed (`pdftoppm`, section 1): extracted text has produced false errata. A claim
+   taken from a student's copy of a lab (`meta.variant: student`) is not official
+   material and is not listed here.
+2. **Omissions and imprecisions** (not errors): a result stated without proof, a symbol
+   used before its definition, a sloppy wording. | Doc and page | What | How the
+   lecture handles it |.
+3. **Conventions to confirm**: where the sources disagree or are silent (section 2,
+   "Conventions that differ"): what to ask the instructor. | Topic | Slides | Other
+   source | Lecture |.
+
+Then the `forge lecture check` warnings that stay, one line each: the step and why.
+
 Tell the user: the lecture path, the number of steps by type, the widgets used, the
-exam items used, the doc ids read, the checks run and their result, any source error
+exam items used, the doc ids read, the `forge lecture check` lines, any source error
 you corrected (slide error with its page, sheet typo, wrong official solution), the
 patterns taught outside this year's slides and the `slides` patterns given an exam
-step, the out-of-scope topics left out, and anything you could not cover.
+step, the out-of-scope topics and sheet-only topics left out, and anything you could
+not cover.
 
 ## Common mistakes
 
@@ -552,33 +569,40 @@ step, the out-of-scope topics left out, and anything you could not cover.
 | A formula wider than the page (later parts invisible) | About 45 typeset characters per formula step; split it, side conditions to the caption |
 | `\\` used to break a long formula | It does not break inside a part: split into two formula steps |
 | Formula part with `\left(` in one part and `\right)` in the next | Each part a complete TeX expression |
-| `$$…$$` inside a paragraph or list item without blank lines | Its own paragraph; `grep -c '</span>\$'` prints 0 |
+| `$$…$$` inside a paragraph or list item without blank lines | Its own paragraph; `forge lecture check` prints `links OK` |
 | `\displaystyle` sums in inline maths | `$$…$$` on its own line |
 | `\|x\|` in a Markdown table cell | `\lVert x\rVert` |
 | `$` in a `title` or exam `source` | Plain text; Unicode symbols |
 | Code lines longer than 70 characters | Comment on its own line, break inside parentheses |
-| Viz caption of 8 lines, instructions at the end | What to press first, at most 4 lines, explanation in the step before |
-| Boxplot group labels longer than 10 characters | Short labels ("Wind, Y=0"), details in the caption |
+| Viz caption of 8 lines, instructions at the end | What Space and → do, at most 2 lines; the explanation in a text step before |
+| A step that runs below the fold | Split it; `forge lecture check` names the step and the element |
+| A widget printing p, X or ŷ where the chapter writes u, Y or ỹ | `labels` in the chapter's notation, every symbol introduced before the viz step |
 | Official solution copied with its bug | Fix it and say what was wrong |
 | Reference code taken from a `statement` lab doc | `solution`, then `student` docs |
 | Widget left on its defaults | The course's numbers, or simulated data that mimics them, seeds chosen by computation |
 | Caption quoting a number the widget does not show | Run the widget's `math` on the same params |
-| Widget params that build but fail in the browser | `check_widgets.mjs` before `forge lecture build` |
+| Widget params that build but fail in the browser | `forge lecture check` prints `widgets OK` |
 | `steps: 20` on a stepper: the student presses → twenty times to leave | Only the presses the lesson needs |
-| Build passes, page never opened | `check_page.mjs`, then look at the screenshots |
+| Build passes, page never opened | `forge lecture check --shots`, then look at the screenshots |
 | Exam step without the data it needs | Restate the data in `prompt_md` |
 | Exam answer revealed in one block | 2-6 `steps_md`, one move each |
 | Topic outside the sheets presented as if a sheet covered it | `source_note` says so; standard material flagged in the step |
 | Personal data from a lab doc's header cell | Never quoted |
-| A teacher's name or a slide footer copied into a step | Never; cite the slide by its ref, `check_sources.py` prints `sources OK` |
+| A teacher's name or a slide footer copied into a step | Never; cite the slide by its ref, `forge lecture check` prints `sources OK` |
 | A theorem's or a test's eponym avoided as if it were a person's name | Names attached to the mathematics are fine; only people connected with the course are never named |
-| Slide refs in another wording than the blueprint's `refs` | The blueprint refs' wording; `<doc-id> p. N` only when no ref cites the deck |
+| Slide refs in another wording than the blueprint's `refs` | The blueprint refs' wording; `<doc-id> p. N` only when no ref cites the deck; `refs OK` |
+| An overlay build cited (a page the deck does not keep) | The full slide, the page `refs` names |
+| A step added with no slide behind it, titled like a slide step | Its title marked as an addition |
+| A recomputed number that disagrees with a slide, explained by a guess ("rounding") | Both values, the slide's as printed; a cause only when verified |
+| An erratum read off extracted text | Verified on the rendered page before it goes in `NOTES.md` |
+| "Confirm with your instructor" in a step | Advice the student can act on in the exam; the question goes in `NOTES.md` |
+| Exam weight given as a percentage the blueprint does not give | Papers and items counted from the patterns' occurrences |
 | Lecture in the sheet's order, on a textbook example, while the chapter has a deck | The slides' order and running examples, same data, numbers recomputed |
 | A formula taken from a slide's raw text (minus sign lost, Greek garbled) | The transcript block; without one, render the page at `-r 130` and read it |
 | A transcribed proof used as read | Re-derive every line, recompute every number |
 | A slide error copied, or fixed without a word | Correct statement, plus one line naming what the slide prints and its page |
 | Symbols from the sheet or a past paper where the chapter's `notation` differs | The chapter's `notation` everywhere |
 | An out-of-scope topic taught in full | At most one line saying it is outside this year's syllabus |
-| An `in_slides: false` pattern mixed into the slides' sections | Its own part, titled with the past papers that ask it |
+| An `in_slides: false` pattern mixed into the slides' sections | Its own part after the sections, before the traps, titled with the past papers that ask it |
 | A `slides` pattern left out because no paper asks it | One exam-style step, marked "taught this year, not asked yet" in the course language |
 | A lecture built from the recap deck | The recap deck only links chapters; the chapter's own docs are the sources |
