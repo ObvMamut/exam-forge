@@ -1183,11 +1183,13 @@ class LikelihoodCurve(VGroup):
         def rider() -> VGroup:
             th = plane.clip_x(self.theta.get_value())
             value = self.loglik(th)
-            if not math.isfinite(value):
-                return VGroup()
-            y = float(plane.clip_y(value))
-            return VGroup(_vline(plane, th, param, width=2, dashed=True, y_top=y),
+            # A likelihood of 0: on the axis, transparent, rather than nothing (a part that
+            # came back would be made of placeholder points, with no extent to frame).
+            finite = math.isfinite(value)
+            y = float(plane.clip_y(value)) if finite else plane.y0
+            ride = VGroup(_vline(plane, th, param, width=2, dashed=True, y_top=y),
                           Dot(plane.c2p(th, y), radius=0.09, color=param))
+            return ride if finite else ride.set_opacity(0.0)
 
         self.rider = always_redraw(rider)
         self.label = _value_label(plane, self.theta.get_value, param)

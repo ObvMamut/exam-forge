@@ -382,8 +382,7 @@ def test_likelihood_curve_with_a_zero_density():
     assert lik.theta_hat >= max(sample)
     _play(lik)
     assert [d.get_tex_string() for d in _drawn(lik.readout)] == [r"-\infty"]  # -inf: -oo
-    assert all(len(np.unique(m.points.round(9), axis=0)) <= 1
-               for m in lik.rider.family_members_with_points())  # no dot
+    assert _opacity(lik.rider) == 0  # no dot
     # The curve starts at max(sample): nothing is drawn left of it.
     start = lik.plane.c2p(max(sample), 0)[0]
     assert min(piece.get_left()[0] for piece in lik.curve) >= start - 0.01
@@ -714,6 +713,74 @@ def test_two_densities_at_an_edge_read_as_one_class_everywhere(mu0):
     assert _opacity(two.label) == 0
 
 
+def test_two_densities_reveal_errors_with_or_without_the_readout():
+    two = classif.TwoDensities(0, 1, 2, 1, show_errors=False)
+    _play(two, two.reveal_errors(readout=False))
+    assert _opacity(two.error_areas) == pytest.approx(0.6) and _opacity(two.readout) == 0
+    _play(two, two.reveal_readout(), fade_in=False)
+    assert _opacity(two.readout) == pytest.approx(1.0)
+    both = classif.TwoDensities(0, 1, 2, 1, show_errors=False)
+    _play(both, both.reveal_errors())  # by default with the readout of their total
+    assert _opacity(both.error_areas) == pytest.approx(0.6) and _opacity(both.readout) == pytest.approx(1.0)
+
+
+def _errors_revealed():
+    two = classif.TwoDensities(0, 1, 2, 1, show_errors=False)
+    shown = classif.TwoDensities(0, 1, 2, 1)
+    return two, [two.reveal_errors()], lambda b: b.error_areas[0], shown
+
+
+def _bayes_areas_shown():
+    two = classif.TwoDensities(0, 1, 2.5, 2, pi0=0.7)
+    return two, [two.show_bayes_rule()], lambda b: b.bayes_areas[0], None
+
+
+def _crossing_marks_shown():
+    two = classif.TwoDensities(0, 1, 2.5, 2, pi0=0.7)
+    return two, [two.show_bayes_rule()], lambda b: b.crossing_marks[0], None
+
+
+def _threshold_onto_the_plot():
+    logit = classif.LogisticCurve(-3, 0, (-1, 4))  # b = 0: no threshold to start with
+    return logit, [logit.b.animate.set_value(2).build()], lambda b: b.marker[1], None
+
+
+def _likelihood_back_from_zero():
+    lik = proba.LikelihoodCurve(None, (0.5, 4), sample=[0.4, 1.3, 2.1], pdf=_uniform_pdf, theta=1.0)
+    return lik, [lik.theta.animate.set_value(3.0).build()], lambda b: b.rider[1], None
+
+
+@pytest.mark.parametrize("build", [_errors_revealed, _bayes_areas_shown, _crossing_marks_shown,
+                                   _threshold_onto_the_plot, _likelihood_back_from_zero])
+def test_a_redrawn_part_has_its_real_extent_once_it_shows(build):
+    """A part redrawn every frame that starts hidden (or leaves and comes back) is the
+    real thing once it shows: a camera can frame it by its width and height."""
+    block, steps, part, reference = build()
+    _play(block, *steps)
+    piece = part(block)
+    pieces = piece.family_members_with_points()
+    assert max(max(m.get_fill_opacity(), m.get_stroke_opacity() * (m.get_stroke_width() > 0))
+               for m in pieces) > 0.05
+    points = np.vstack([m.points for m in pieces])
+    lo, hi = points.min(axis=0), points.max(axis=0)
+    assert piece.width == pytest.approx(float(hi[0] - lo[0]))
+    assert piece.height == pytest.approx(float(hi[1] - lo[1]))
+    assert piece.width > 0.1 or piece.height > 0.1
+    if reference is not None:
+        _play(reference)
+        assert piece.width == pytest.approx(part(reference).width)
+
+
+def test_hidden_error_areas_keep_their_real_extent():
+    """Before their reveal, the error areas are there, transparent, at their size."""
+    two = classif.TwoDensities(0, 1, 2, 1, show_errors=False)
+    _play(two)
+    shown = classif.TwoDensities(0, 1, 2, 1)
+    _play(shown)
+    assert _opacity(two.error_areas) == 0
+    assert [a.width for a in two.error_areas] == pytest.approx([a.width for a in shown.error_areas])
+
+
 def test_two_densities_that_never_cross_predict_one_class():
     two = classif.TwoDensities(0, 3, 0, 1, pi0=0.9)  # π0·f0 above π1·f1 everywhere
     assert two._roots() == [] and two.crossings == []
@@ -909,8 +976,8 @@ def test_logistic_curve_threshold_follows_a_and_b():
     logit.b.set_value(0)
     logit.update()
     assert logit.threshold() is None
-    # Nothing left to draw: become(VGroup()) collapses the parts to one point.
-    assert all(len(np.unique(m.points.round(9), axis=0)) <= 1
+    # No threshold to show: the marker is drawn transparent, at the plot's end.
+    assert all(m.get_fill_opacity() == 0 and (m.get_stroke_opacity() == 0 or m.get_stroke_width() == 0)
                for m in logit.marker.family_members_with_points())
 
 

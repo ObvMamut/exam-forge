@@ -104,7 +104,7 @@ class TwoDensities(VGroup):
     ``constant_rule`` (None, or the class to predict everywhere when that
     beats every crossing).
     Methods: ``error()`` (``reveal_readout()`` is the same), ``reveal_errors()``
-    (the areas and the readout), ``reveal_threshold()``, ``to_best_threshold()``
+    (the areas and the readout; ``readout=False``: the areas alone), ``reveal_threshold()``, ``to_best_threshold()``
     (``to_bayes()`` is an alias), ``show_bayes_rule()``, ``best_threshold()``,
     ``error_probability(t=None)``, ``posterior(x)``, ``f0(x)``, ``f1(x)``.
 
@@ -156,10 +156,11 @@ class TwoDensities(VGroup):
         def threshold_on() -> float:
             return (1 - rule()) * self._threshold_on.get_value()
 
+        # The redrawn parts are drawn even while hidden, transparent: a part that starts
+        # empty and fills in later is made of placeholder points, with no extent a camera
+        # could frame.
         def errors() -> VGroup:
             on = (1 - rule()) * self._errors_on.get_value()
-            if on <= 0:
-                return VGroup()
             # Class 0 wrongly called 1 lies on μ1's side, class 1 wrongly called 0 on μ0's.
             ends = (t(), x1) if self._side > 0 else (x0, t())
             other = (x0, t()) if self._side > 0 else (t(), x1)
@@ -168,8 +169,6 @@ class TwoDensities(VGroup):
 
         def bayes_errors() -> VGroup:
             on = rule()
-            if on <= 0:
-                return VGroup()
             cuts = [x0, *self.crossings, x1]
             parts = VGroup()
             for a, b in zip(cuts, cuts[1:]):
@@ -217,8 +216,6 @@ class TwoDensities(VGroup):
 
         def crossing_marks() -> VGroup:
             on = rule()
-            if on <= 0:
-                return VGroup()
             marks = VGroup()
             for r in self.crossings:
                 marks.add(_Dashed(lowest.c2p(r, 0), plane.c2p(r, top), color=param,
@@ -375,9 +372,13 @@ class TwoDensities(VGroup):
 
     reveal_readout = error
 
-    def reveal_errors(self) -> Animation:
-        """Bring in the threshold's error areas and the readout of their total."""
-        return AnimationGroup(_go(self._errors_on, 1.0), self.readout.reveal())
+    def reveal_errors(self, readout: bool = True) -> Animation:
+        """Bring in the threshold's error areas and, unless ``readout=False``, the readout
+        of their total (``reveal_readout()`` brings it in later)."""
+        steps = [_go(self._errors_on, 1.0)]
+        if readout:
+            steps.append(self.readout.reveal())
+        return AnimationGroup(*steps)
 
     def reveal_threshold(self) -> Animation:
         """Bring in the threshold, its value and its point on the posterior."""
@@ -817,9 +818,11 @@ class LogisticCurve(VGroup):
 
         def mark() -> VGroup:
             # Hidden, it is still there (transparent): the block keeps its size and place.
+            # Off the plot (or b = 0) too, at the plot's end: a part that came and went
+            # would be made of placeholder points, with no extent a camera could frame.
             x, on = self.threshold(), self._threshold_on.get_value()
             if x is None or not x0 <= x <= x1:
-                return VGroup()
+                x, on = (x0 if x is None else min(max(x, x0), x1)), 0.0
             # Sized by the plot's zoom: redrawn each frame, it does not scale with the block.
             zoom = plane.zoom()
             number = _decimal(x, decimals, SMALL * zoom, param).set_opacity(on)
