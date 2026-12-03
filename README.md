@@ -128,11 +128,39 @@ where the grammar allows it: `20 et 1` is `vingt et un`, `4 20 10` `quatre-vingt
 `60 10` `soixante-dix`, `1000 200` `mille deux cents`, `2000 20` `deux mille vingt`,
 `1000 et 1` `mille et un`, but `20 et 2` stays two numbers. A clip whose numbers, minus
 signs and powers differ from the sentence's, in value or in order, fails whatever else
-matches; so does one whose one-letter variables differ (`prenons n observations` heard
-`prenons l'observation`): a letter said as a letter must be heard, in order, as that
-letter, its name (`ène`, `ixe`, `i grec`) or a word that sounds like it (`cas` for `k`).
-`a`, `à`, the `y` of `il y a`, an elision (`l'`, `n'`) and a letter right after a number
-(`20 h`, `10 x`) are not variables. A dash is a minus by what stands around it: `n-1`,
+matches; so does one whose variables differ. A variable is a letter said as a letter
+(`n` in `prenons n observations`, `ène`, `ixe`, `i grec`) or a Greek letter (`mu`, `μ`;
+`xi`, `ksi` and `ξ` alike, never `x` and `i`), with its marks: `x barre` (`x̄`) is not
+`x`, and `f'`, `x'` and `t*` are `f prime`, `x prime` and `t étoile`. The transcript is
+aligned to the sentence as the word error rate aligns them, and each variable must be
+heard in its place, as that letter, its name or a word that sounds like it (`cas` for
+`k`, `haine` for `n`, `dé`, `elle`), which then counts as said in the word error rate
+too; such a word said elsewhere in the sentence does not count (`dans ce cas, k vaut
+trois` heard `dans ce cas, vaut trois` fails), and a letter heard where the sentence has
+none fails too (`l x` for `l'x`). Two letters heard glued are the two the sentence says
+side by side (`bx` for `b x`, `xi` for `x indice i`), and `indice` between two
+variables may go unheard. A letter's ordinal is that letter, however written: `n-ième`,
+`n-ème`, `nième`, `énième` and `ène-ième` are `n`, `ième` is `i`; `ème` alone is `m`.
+These are not variables: an elided letter (`l'`, `n'`, `d'`, `qu'` before a vowel or
+an `h`, `d'1`; in English the `'s`, `'t` and `'re` of a contraction), but a letter
+after an elision is one (`l'x`, `d'n`) and so is a letter before a prime; `à`; the `y`
+of `il y a` and `n'y`, the `t` of `a-t-il`, the `n` of `n°`; `x`, `h`, `m`, `s`, `g`
+or `l` right after a number (`10 x`, `20 h`, `5 m`), a times sign or a unit; `e`, the
+constant. `a`, and in English `i`, are variables only in a maths context: `soit a`,
+`a fois`, `a et b`, `a x plus b`, `a plus b`, `a > 0`, `a²`, `a carré`, `égale a`, `le
+coefficient a`, `a chapeau`, `let a`, `a is`, `a and b`, `for i`, `i-th`, `x sub i`,
+`x_i`, `sum over i`, `i equals`; never after `il`, `on`, `y` or `qui` (`il a x
+points`). Elsewhere (`le réel a`, `la fonction a`, `observation i`) they are words, so
+a dropped one is caught only by the word error rate. `égal à x` sounds as `égale a
+x`, so its `à` may go unheard. A dotted abbreviation reads as its letters, which are
+variables: `U.S.A.` heard `USA` fails, and `e.g.` holds a `g`, so give it a
+`pronunciation:` entry (`U.S.A.: u, esse, a`, or the words to say). Such a failure
+reads `variables differ: expected k, heard none` (the letters where the two texts part,
+`none` for nothing). Listen to the take: when it drops or changes the letter, reword
+the sentence so the letter stands next to a word that carries it (`le paramètre k`,
+`n observations`, `x indice i`) and synthesise again; when it says a spelt term,
+spell it in `pronunciation:` (`k-nn: ka-ène-ène`); add a `qc_accept:` entry only when
+the text heard is the same reading. A dash is a minus by what stands around it: `n-1`,
 `n - 1`, `-1,96`, `x - μ`, `x̄ - μ`, `θ chapeau - θ` and `(a+b) - c` hold one, like
 `n moins un`; `Covid-19`, `écart-type` and the range `12-15` do not. A
 power is said with `au carré`, `au cube` or `puissance` and written with `²`, `³` or `^`:
@@ -146,7 +174,8 @@ paste into `video.yaml` (the sentence and the text heard; none for a silent take
 no entry clears): listen to the take first, and never list one that says a different
 word or number. A `pronunciation:` entry that
 spells letters (`k-nn: ka-ène-ène`, `i.i.d.: i, i, dé`) lets the transcript write them
-glued, spaced or dotted (`KNN`, `K N N`, `k.n.n.`). In other languages digits are
+glued, spaced or dotted (`KNN`, `K N N`, `k.n.n.`); the term is then a variable, which
+must be heard in its place. In other languages digits are
 compared as digits: write such a number in digits in the narration and give its spoken
 form in `pronunciation:`.
 

@@ -122,7 +122,7 @@ def test_tokens_fold_case_accents_punctuation_apostrophes_and_hyphens():
     assert _words("Y a-t-il des biais ?") == ["y", "a", "t", "il", "des", "biais"]
     assert _words("Y a-t'il des biais ?") == ["y", "a", "t", "il", "des", "biais"]
     assert _words("Va-t-on y arriver ?") == ["va", "t", "on", "y", "arriver"]
-    assert _words("yt, Xn, xi, ξ, si") == ["y", "t", "x", "n", "x", "i", "xi", "si"]
+    assert _words("yt, Xn, xi, ξ, ksi, si") == ["y", "t", "x", "n", "xi", "xi", "xi", "si"]
 
 
 @pytest.mark.parametrize("n, words", [
@@ -443,7 +443,11 @@ def test_check_clip_rules():
     for heard in ("Les KNN.", "Les K N N.", "les k.n.n.", "Les k-nn."):
         assert qc.check_clip(["Les k-nn.", "Les ka-ène-ène."], heard, spelt=["knn"], **ok)[1] is None
     assert "variables differ" in qc.check_clip(["Les k-nn."], "Les KNN.", **ok)[1]
-    assert "exactly" in qc.check_clip(["Les k-nn."], "Les KMN.", spelt=["knn"], **ok)[1]
+    # A spelt term is a variable: it must be heard in its place.
+    reason = qc.check_clip(["Les k-nn."], "Les KMN.", spelt=["knn"], **ok)[1]
+    assert reason == "variables differ: expected knn, heard kmn"
+    reason = qc.check_clip(["Les k-nn sont simples ici."], "Les NN sont simples ici.", spelt=["knn"], **ok)[1]
+    assert reason == "variables differ: expected knn, heard nn"
     # Speaking rate outside 0.5x-1.8x the median.
     assert "speaking rate" in qc.check_clip([sentence], sentence, **{**ok, "rate": 4.9})[1]
     assert "speaking rate" in qc.check_clip([sentence], sentence, **{**ok, "rate": 18.1})[1]
@@ -489,17 +493,40 @@ def _variables(text: str, lang: str) -> list[str]:
     ("fr", "Prenons n observations.", ["n"]),
     ("fr", "Prenons l'observation, il n'y a qu'elle.", []),  # elisions
     ("fr", "Il y a k voisins. Y a-t-il un biais ?", ["k"]),  # the y of il y a, the t of a-t-il
-    ("fr", "Le score vaut a fois x plus b, à peu près.", ["x", "b"]),  # « a » and « à » are words
-    ("fr", "x barre, y chapeau et les x i", ["x", "y", "x", "i"]),
+    ("fr", "Le score vaut a fois x plus b, à peu près.", ["a", "x", "b"]),  # « à » is a word
+    ("fr", "Il a x points, il y a plus de b, on a k.", ["x", "b", "k"]),  # the verb a
+    ("fr", "x barre, y chapeau et les x i", ["x", "barre", "y", "chapeau", "x", "i"]),  # marks
     ("fr", "ène, ixe, i grec, ka, zède, double vé", ["n", "x", "y", "k", "z", "w"]),
     ("fr", "On répète 10 x, 2x3, 20 h 10, 5 m.", []),  # a times sign, units
     ("fr", "On fait deux n comparaisons, 2n en tout.", ["n", "n"]),
-    ("fr", "Le modèle n°3 et y = a + bx.", ["y", "b", "x"]),
+    ("fr", "Le modèle n°3 et y = a + bx.", ["y", "a", "b", "x"]),
     ("fr", "Les k-nn et e puissance x.", ["k", "x"]),  # e is the constant
     ("en", "Take n observations; the model's error is z.", ["n", "z"]),
     ("en", "I think a sample of size n is fine, e.g. here.", ["n", "g"]),
-    ("en", "The line is y = ax + b, not by 2.", ["y", "x", "b"]),
-    ("fr", "y = -ax et a - bx, une prévision ex-post.", ["y", "x", "b", "x"]),
+    ("en", "The line is y = ax + b, not by 2.", ["y", "a", "x", "b"]),
+    ("fr", "y = -ax et a - bx, une prévision ex-post.", ["y", "a", "x", "a", "b", "x"]),
+    # a, i, e: variables in a maths context only
+    ("fr", "Soit a un réel, a et b deux constantes, le coefficient a, a chapeau.", ["a", "a", "b", "a", "a", "chapeau"]),
+    ("fr", "Il a dit que e vaut deux virgule sept.", []),
+    ("fr", "Si a > 0 et a² < 4, a carré aussi ; le réel a, lui, a changé.", ["a", "a", "a"]),
+    ("en", "The sum over i, for each i, let i run; all I want is a cat.", ["i", "i", "i"]),
+    ("en", "Let a be real; for i from 1 to n, the i-th term, x sub i, x_i, a and b.",
+     ["a", "i", "n", "i", "x", "i", "x", "i", "a", "b"]),
+    ("en", "I think a plus side is a bar chart with a prime number; e is a constant.", []),
+    # apostrophes: an elision before a vowel, a prime after a letter
+    ("fr", "La dérivée f'(x), le point x', l'x et d'n, l'erreur n'est pas d'un.",
+     ["f", "prime", "x", "x", "prime", "x", "n"]),
+    ("fr", "Il n'y a pas, s'il y a, qu'y faire, jusqu'à n, d'1 point.", ["n"]),
+    ("en", "It's x's value; f'(x) and x' don't differ.", ["x", "f", "prime", "x", "x", "prime"]),
+    # ordinals of a letter, in any spelling: the suffix is none
+    ("fr", "Le i-ème, le n-ième, le ène-ième, le ième, le énième, le nème, le kième, le n ème terme.",
+     ["i", "n", "n", "i", "n", "n", "k", "n"]),
+    ("fr", "On note m la médiane, l'IMC se dit i ème cé.", ["m", "i", "m"]),  # cé: a word too
+    # Greek letters are variables, never split
+    ("fr", "Le paramètre xi, ksi, ξ, nu, mu, pi, khi, chi, psi, phi, êta, tau, rhô.",
+     ["xi", "xi", "xi", "nu", "mu", "pi", "khi", "khi", "psi", "phi", "eta", "tau", "rho"]),
+    ("en", "The parameter xi, ksi, nu, mu, pi, chi, khi, psi, phi, eta, tau, rho, θ*.",
+     ["xi", "xi", "nu", "mu", "pi", "chi", "chi", "psi", "phi", "eta", "tau", "rho", "theta", "star"]),
 ])
 def test_one_letter_variables(lang, text, variables):
     assert _variables(text, lang) == variables
@@ -515,14 +542,26 @@ def test_variables_must_be_heard_in_order():
     error, reason = qc.check_clip([sentence], "Pour assez grand, la moyenne suit une loi normale.", **ok)
     assert error < 0.2 and reason == "variables differ: expected n, heard none"
     reason = qc.check_clip([sentence], "Pour l'assez grand, la moyenne suit une loi normale.", **ok)[1]
-    assert reason == "variables differ: expected n, heard none"  # an elided l is no n
+    assert reason == "variables differ: expected n, heard l"  # an elided l is no n
     sentence = "La variable y dépend de x dans ce modèle."
     reason = qc.check_clip([sentence], "La variable x dépend de y dans ce modèle.", **ok)[1]
     assert reason == "variables differ: expected y, x, heard x, y"
     # A word that sounds like a letter's name may stand for an expected variable only.
     knn, cases = "Les k plus proches voisins votent ici.", "Les cas plus proches voisins votent ici."
     assert qc.check_clip([knn], cases, **ok)[1] is None
-    assert qc.check_clip([cases], knn, **ok)[1] == "variables differ: expected none, heard k"
+    assert qc.check_clip([cases], knn, **ok)[1] == "variables differ: expected cas, heard k"
+    # ... and only in its place, never when the same word is said there.
+    for said, heard in [
+        ("Dans ce cas, k vaut trois.", "Dans ce cas, vaut trois."),
+        ("En pratique, on choisit n par validation croisée.", "En pratique, on choisit par validation croisée."),
+        ("Soit d la distance de l'origine au point.", "Soit la distance de l'origine au point."),
+    ]:
+        assert qc.check_clip([said], heard, **ok)[1].startswith("variables differ: expected "), heard
+    assert qc.check_clip(["Dans ce cas, k vaut trois."], "Dans ce cas, cas vaut trois.", **ok) == (0.0, None)
+    assert qc.check_clip(["k vaut trois"], "cas vaut trois", **ok) == (0.0, None)  # no edit
+    # Two letters heard glued are the two letters the narration says side by side.
+    assert qc.check_clip(["Le modèle s'écrit a plus b x."], "Le modèle s'écrit a plus bx.", **ok)[1] is None
+    assert qc.check_clip(["On pose x indice i."], "On pose xi.", **ok)[1] is None
     # Numbers are compared first.
     assert qc.check_clip([sentence], "La variable 1 dépend de x dans ce modèle.", **ok)[1].startswith(
         "numbers differ"
@@ -1159,6 +1198,12 @@ def test_spoken_text_keeps_the_stop_of_a_key_that_ends_the_sentence():
     assert spoken_text("Des i.i.d. tirages.", rules) == "Des i, i, dé tirages."
     assert spoken_text("Des lois, etc.", rules) == "Des lois, et cetera."
     assert spoken_text("Sont-elles i.i.d. ?", rules) == "Sont-elles i, i, dé ?"
+    # Exactly one final stop, the sentence's, whatever stop the value ends with.
+    for value in ("i, i, dé!", "i, i, dé?", "i, i, dé…", "i, i, dé.", "i, i, dé. ", "i, i, dé !"):
+        assert spoken_text("Elles sont i.i.d.", {"i.i.d.": value}) == "Elles sont i, i, dé.", value
+        assert spoken_text("Sont-elles i.i.d.?", {"i.i.d.": value}) == "Sont-elles i, i, dé?", value
+    assert spoken_text("Elles sont i.i.d...", {"i.i.d.": "i, i, dé!"}) == "Elles sont i, i, dé..."
+    assert spoken_text("Elles sont iid", {"iid": "i, i, dé!"}) == "Elles sont i, i, dé"
 
 
 def test_clip_key_formula(fake, monkeypatch):
