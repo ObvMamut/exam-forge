@@ -270,6 +270,14 @@ def test_isolate_leaves_sub_and_superscripts_with_their_base():
     assert style.isolate("x_i", ["i"]) == ["x_i"]
     assert style.isolate("e^x + x", ["x"]) == ["e^x +", "x"]
     assert style.isolate(r"\frac x2", ["x"]) == [r"\frac x2"]
+    # So does an unbraced second argument, after any first one.
+    assert style.isolate(r"\frac x y", ["y"]) == [r"\frac x y"]
+    assert style.isolate(r"\frac12", ["2"]) == [r"\frac12"]
+    assert style.isolate(r"\frac{a} y + y", ["y"]) == [r"\frac{a} y +", "y"]
+    assert style.isolate(r"\binom\alpha\beta", [r"\beta"]) == [r"\binom\alpha\beta"]
+    # After a whole \frac{1}{n}, or after a one-argument accent, it is isolated.
+    assert style.isolate(r"\frac{1}{n} y", ["y"]) == [r"\frac{1}{n}", "y"]
+    assert style.isolate(r"\hat x y", ["y"]) == [r"\hat x", "y"]
 
 
 def test_load_roles_merges_the_course_file(tmp_path):
@@ -376,6 +384,7 @@ def test_tex_colours_role_parts_and_keeps_them_matchable(styled):
     ([r"\bar x = \frac{1}{n}\sum x_i"], {"x": "data"}, {r"\bar x": "data", "x": "data"}),
     ([r"\hat\theta = 2"], {r"\theta": "param"}, {r"\hat\theta": "param"}),
     (["x_i"], {"i": "data"}, {}),
+    ([r"\frac x y + y"], {"y": "data"}, {"y": "data"}),
 ])
 def test_tex_compiles_accents_and_scripts(styled, parts, roles, coloured):
     from manim import ManimColor, TransformMatchingTex

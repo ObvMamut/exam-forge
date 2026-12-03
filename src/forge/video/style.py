@@ -196,14 +196,35 @@ _ONE_ARGUMENT = frozenset("""
     mathcal mathbb mathfrak mathscr mathnormal operatorname text textrm textbf
     textit textsf texttt textnormal mbox sqrt cancel bcancel xcancel boxed
 """.split())
-# Control words with two arguments: an unbraced first argument cannot be cut
-# out, so such an occurrence is not isolated.
+# Control words with two arguments: an unbraced argument cannot be cut out, so
+# such an occurrence is not isolated.
 _TWO_ARGUMENTS = frozenset(
     "frac dfrac tfrac cfrac binom dbinom tbinom overset underset stackrel".split()
 )
 _WORD_BEFORE = re.compile(r"\\([A-Za-z]+)\s*\Z")
 _WORD_BRACE_BEFORE = re.compile(r"\\([A-Za-z]+)\s*\{\s*\Z")
 _BRACE_AFTER = re.compile(r"\s*\}")
+
+
+def _after_first_argument(tex: str) -> bool:
+    """Whether ``tex`` ends with a two-argument control word and its first argument, so
+    that what follows is the second argument: ``\\frac x``, ``\\frac{a}``, ``\\binom\\alpha``."""
+    head = tex.rstrip()
+    if head.endswith("}"):  # a braced argument: back to its opening brace
+        depth = 0
+        for i in range(len(head) - 1, -1, -1):
+            depth += {"}": 1, "{": -1}.get(head[i], 0)
+            if depth == 0:
+                head = head[:i]
+                break
+        else:
+            return False
+    elif word := re.search(r"\\[A-Za-z]+\Z", head):
+        head = head[:word.start()]
+    else:
+        head = head[:-1]
+    word = _WORD_BEFORE.search(head)
+    return word is not None and word[1] in _TWO_ARGUMENTS
 
 
 def _inside_control_word(tex: str, start: int, end: int) -> bool:
@@ -228,7 +249,7 @@ def _split(tex: str, substrings: list[str]) -> tuple[list[tuple[str, str | None]
     """Fragments of ``tex``, each with the substring it isolates (or None).
 
     Also returns the substrings seen only where they cannot be isolated: as a
-    subscript or superscript, or as the unbraced first argument of ``\\frac``.
+    subscript or superscript, or as an unbraced argument of ``\\frac``.
     """
     ordered = sorted({s for s in substrings if s}, key=len, reverse=True)
     out: list[tuple[str, str | None]] = []
@@ -245,7 +266,12 @@ def _split(tex: str, substrings: list[str]) -> tuple[list[tuple[str, str | None]
             continue
         begin, end = pos, pos + len(hit)
         word = _WORD_BEFORE.search(tex, start, begin)
-        if tex[start:begin].rstrip().endswith(("_", "^")) or (word and word[1] in _TWO_ARGUMENTS):
+        before = tex[:begin].rstrip()
+        if (
+            tex[start:begin].rstrip().endswith(("_", "^"))
+            or (word and word[1] in _TWO_ARGUMENTS)
+            or (not before.endswith("{") and _after_first_argument(before))
+        ):
             kept.add(hit)  # stays inside its neighbour part
             pos = end
             continue
@@ -272,8 +298,9 @@ def isolate(tex: str, substrings: list[str]) -> list[str]:
     The longest substring wins at a position. A match inside a control word
     (``x`` in ``\\exp``) is skipped. An accent or font command right before a
     match goes with it (``\\bar x``, ``\\hat{\\theta}``), since LaTeX needs its
-    argument in the same part. A match right after ``_`` or ``^``, or as the
-    unbraced first argument of ``\\frac``, stays in its neighbour fragment.
+    argument in the same part. A match right after ``_`` or ``^``, or as an
+    unbraced argument of ``\\frac`` (first or second), stays in its neighbour
+    fragment.
     Fragments are trimmed and empty ones dropped, so ``"a = b"`` and
     ``"a", "=", "b"`` give the same parts.
     """
