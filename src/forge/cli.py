@@ -4,6 +4,10 @@ Each feature module exposes ``register(sub)``, which adds its subcommand(s) to
 the argparse subparsers and binds a handler with
 ``parser.set_defaults(func=handler)``. A handler takes the parsed
 ``argparse.Namespace`` and returns an exit code.
+
+Only the invoked command's module is imported: a module that fails to import (a
+missing optional dependency of the video pipeline, say) never blocks another
+command. ``forge --help`` lists every command from ``COMMANDS`` without importing any.
 """
 
 from __future__ import annotations
@@ -14,23 +18,41 @@ import sys
 
 from forge import __version__
 
-# Dotted names of modules exposing ``register(sub)``. Later tasks append here.
-COMMAND_MODULES: tuple[str, ...] = (
-    "forge.sources.pdfsplit",
-    "forge.sources.notebooks",
-    "forge.blueprint",
-    "forge.exam.verify",
-    "forge.video.pipeline",
-    "forge.video.setup",
-    "forge.lecture.build",
-    "forge.exam.render",
-    "forge.exam.history",
-    "forge.run",
-    "forge.exam.commands",
+# (command, the module whose ``register(sub)`` adds it, the help ``forge --help`` lists:
+# the one that module gives it). Later tasks append here.
+COMMANDS: tuple[tuple[str, str, str], ...] = (
+    ("pages", "forge.sources.pdfsplit", "extract a PDF page by page with an index"),
+    ("split", "forge.sources.pdfsplit", "split course sources per sources/manifest.yaml"),
+    ("nb2txt", "forge.sources.notebooks", "convert a notebook to text (outputs dropped)"),
+    ("course", "forge.blueprint", "course configuration commands"),
+    ("blueprint", "forge.blueprint", "blueprint commands"),
+    ("verify", "forge.exam.verify", "run every check of an exam and write verify.log (exit 1 on errors)"),
+    ("video", "forge.video.pipeline", "narrated video pipeline"),
+    (
+        "setup-video",
+        "forge.video.setup",
+        "check the video toolchain, install the voice engine and the transcriber, "
+        "download the voice and the models",
+    ),
+    ("lecture", "forge.lecture.build", "lecture commands"),
+    (
+        "render",
+        "forge.exam.render",
+        "compile sujet.pdf, corrige.pdf and indices.pdf (hints) of an exam with XeLaTeX",
+    ),
+    ("history", "forge.exam.history", "record generated exams and list the recent ones"),
+    ("run", "forge.run", "run the exam skill headless with claude -p (e.g. forge run exam final -d 3)"),
+    ("exam", "forge.exam.commands", "helpers of the exam skill: stats of the real papers, selfcheck, sit"),
 )
 
 
-def build_parser() -> argparse.ArgumentParser:
+def _invoked(argv: list[str]) -> str | None:
+    """The command ``argv`` names: its first argument that is not an option (none take a value)."""
+    return next((arg for arg in argv if not arg.startswith("-")), None)
+
+
+def build_parser(command: str | None = None) -> argparse.ArgumentParser:
+    """The parser, with ``command``'s module registered and every other command listed only."""
     parser = argparse.ArgumentParser(
         prog="forge",
         description="Forge exams, lectures and videos from course material.",
@@ -39,13 +61,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--version", action="store_true", help="print the version and exit"
     )
     sub = parser.add_subparsers(dest="command", metavar="<command>")
-    for name in COMMAND_MODULES:
-        importlib.import_module(name).register(sub)
+    module = next((m for name, m, _ in COMMANDS if name == command), None)
+    for name, owner, help_ in COMMANDS:
+        if owner != module:
+            sub.add_parser(name, help=help_)
+        elif name not in sub.choices:  # the module registers all its commands at once
+            importlib.import_module(owner).register(sub)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = build_parser()
+    argv = sys.argv[1:] if argv is None else argv
+    parser = build_parser(_invoked(argv))
     args = parser.parse_args(argv)
     if args.version:
         print(__version__)

@@ -68,7 +68,7 @@ def test_every_item_has_marking_and_hint_and_numeric_ones_an_answer():
         assert item.marking and item.hint
         assert sum(m.points for m in item.marking) == item.points
         if isinstance(item, Question) and item.numeric:
-            assert item.answer
+            assert item.keys()
 
 
 @needs_latex
@@ -83,7 +83,7 @@ def test_example_renders(exam, capsys):
     values = run_build(exam)
     for _, item in item_numbers(spec):
         assert render_text(item.hint, values) in hints
-    for leak in ("Le coursier B : sa boîte", "return np.mean(t > limite)", "Fiche 2", "Diviser par",
+    for leak in ("Oui : la boîte de B", "return np.mean(t > limite)", "Fiche 2", "Diviser par",
                  "la comparaison stricte", "Pour le coursier A, on a"):
         assert leak not in hints
 
@@ -92,9 +92,9 @@ def test_example_sit_scores_a_correct_reply(exam, tmp_path, capsys):
     assert verify_exam(exam, load_course(COURSE)).ok
     reply = tmp_path / "reply.txt"
     reply.write_text(json.dumps({
-        "1.1": {"value": 5.72, "text": "x̄ ≈ 37,38 min, s² ≈ 32,68, s ≈ 5,72 min", "code": None},
+        "1.1": {"values": {"Moyenne": 37.38, "écart-type corrigé": 5.72}, "text": "s² ≈ 32,68", "code": None},
         "1.2": {"value": None, "text": "", "code": "def part_retard(t, limite):\n    return (t > limite).sum() / len(t)\n"},
-        "1.3": {"value": 19, "text": "B : sa boîte est plus large", "code": None},
+        "1.3": {"value": 1, "text": "oui : la boîte de B est plus large", "code": None},
     }), encoding="utf-8")
     assert main(["exam", "sit", str(exam), "--course", str(COURSE), "--reply", str(reply)]) == 0
     assert "3 items: 3 match, 0 mismatch, 0 review" in capsys.readouterr().out

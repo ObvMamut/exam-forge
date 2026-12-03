@@ -1,9 +1,11 @@
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 from forge.cli import main
 from forge.course import load_course
@@ -145,22 +147,12 @@ def test_old_entries_load_unsat(tmp_path):
     assert recent(history)[0].sat is False
 
 
-def test_cli_history_add_records_whether_the_verified_exam_was_sat(tmp_path, monkeypatch, capsys):
+def sat_exam(tmp_path, monkeypatch):
+    """A verified exam the solver (a fake claude) sat; ``sat()`` records it and says whether it was sat."""
     exam_dir = verified_exam(tmp_path / "exams" / "x")
     course = FIXTURES / "course_min"
     history_file = tmp_path / "exams" / "history.json"
     answers = json.dumps({"1.1": {"value": 4.92, "text": "", "code": None}})
-
-    def sat() -> bool:
-        assert main(["history", "add", str(exam_dir)]) == 0
-        return json.loads(history_file.read_text(encoding="utf-8"))[-1]["sat"]
-
-    assert sat() is False  # no sit.json
-    reply = tmp_path / "reply.txt"
-    reply.write_text(answers, encoding="utf-8")
-    assert main(["exam", "sit", str(exam_dir), "--course", str(course), "--reply", str(reply)]) == 0
-    assert sat() is False  # a reply file is not the solver's sit
-
     real_run = subprocess.run
 
     def fake_claude(argv, **kwargs):  # the solver, answering without a real claude
@@ -170,11 +162,153 @@ def test_cli_history_add_records_whether_the_verified_exam_was_sat(tmp_path, mon
 
     monkeypatch.setattr(sit.subprocess, "run", fake_claude)
     assert main(["exam", "sit", str(exam_dir), "--course", str(course)]) == 0
+
+    def sat() -> bool:
+        assert main(["history", "add", str(exam_dir)]) == 0
+        return json.loads(history_file.read_text(encoding="utf-8"))[-1]["sat"]
+
+    return exam_dir, course, sat
+
+
+def edit_and_verify(exam_dir: Path, course: Path, change) -> None:
+    path = exam_dir / "spec.yaml"
+    spec = yaml.safe_load(path.read_text(encoding="utf-8"))
+    change(spec)
+    path.write_text(yaml.safe_dump(spec, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    report = verify_exam(exam_dir, load_course(course))
+    assert report.ok, report.text()
+
+
+def test_cli_history_add_records_whether_the_verified_exam_was_sat(tmp_path, monkeypatch, capsys):
+    exam_dir = verified_exam(tmp_path / "exams" / "x")
+    course = FIXTURES / "course_min"
+    history_file = tmp_path / "exams" / "history.json"
+    assert main(["history", "add", str(exam_dir)]) == 0
+    assert json.loads(history_file.read_text(encoding="utf-8"))[-1]["sat"] is False  # no sit.json
+    reply = tmp_path / "reply.txt"
+    reply.write_text(json.dumps({"1.1": {"value": 4.92, "text": "", "code": None}}), encoding="utf-8")
+    assert main(["exam", "sit", str(exam_dir), "--course", str(course), "--reply", str(reply)]) == 0
+    assert main(["history", "add", str(exam_dir)]) == 0
+    assert json.loads(history_file.read_text(encoding="utf-8"))[-1]["sat"] is False  # not the solver's sit
+
+    exam_dir, course, sat = sat_exam(tmp_path / "second", monkeypatch)
+    assert sat() is True
+    capsys.readouterr()
+
+
+def item(spec, ex: int, pos: int) -> dict:
+    return spec["exercises"][ex]["body"][pos]
+
+
+def layout_and_correction_edits(spec) -> None:
+    """Nothing the solver reads or is scored on: layout, solution, marking, hint, ref, trap."""
+    spec["exercises"][1]["body"].insert(0, {"kind": "text", "body": "\\newpage"})
+    spec["exercises"][1]["body"][1]["keep_with_next"] = True
+    q = item(spec, 0, 1)
+    q["prompt"] += "\\vspace{1cm}"
+    q["space"] = "L"
+    q["solution"] += " (fin)"
+    q["hint"] += " Puis la racine."
+    q["marking"][0]["for"] += ", avec l'unité"
+    q["ref"] += ", éq. (2)"
+    q["trap"] += " Ou oublier la racine."
+    item(spec, 0, 0)["width"] = 0.5
+    item(spec, 0, 2)["pattern"] = "mean-variance"
+
+
+def test_a_sit_survives_edits_the_solver_could_not_see(tmp_path, monkeypatch):
+    exam_dir, course, sat = sat_exam(tmp_path, monkeypatch)
+    edit_and_verify(exam_dir, course, layout_and_correction_edits)
     assert sat() is True
 
-    # Edited and verified again: the sit was of another spec.
-    path = exam_dir / "spec.yaml"
-    path.write_text(path.read_text(encoding="utf-8").replace("Durées de trajet", "Durées des trajets"), encoding="utf-8")
-    assert verify_exam(exam_dir, load_course(course)).ok
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda spec: item(spec, 1, 1).update(prompt=item(spec, 1, 1)["prompt"].replace("<< v.niveau | int >>",
+                                                                                      "<< (v.niveau - 5) | int >>")),
+        lambda spec: item(spec, 0, 1).update(answer="round(ecart_type, 2)"),
+        lambda spec: item(spec, 0, 1)["checks"][2].update(expect="df.shape[0]"),
+        lambda spec: item(spec, 0, 2)["checks"][2].update(expect="[-2.0, -1.0, 3.0000001]", rel=1e-3),
+        lambda spec: spec["exercises"][0].update(intro=spec["exercises"][0]["intro"] + " Bonne chance."),
+    ],
+    ids=["number-in-a-question", "answer-key", "question-check", "code-check", "intro-text"],
+)
+def test_a_sit_goes_stale_when_what_the_solver_saw_or_was_scored_on_changes(tmp_path, monkeypatch, change):
+    exam_dir, course, sat = sat_exam(tmp_path, monkeypatch)
+    edit_and_verify(exam_dir, course, change)
     assert sat() is False
+
+
+# --- forge history reserve -----------------------------------------------------------
+
+
+def reserve_cli(exams: Path, name: str, patterns: list[str], functions: list[str], seed: int = 11) -> int:
+    return main(["history", "reserve", str(exams / name), "--kind", "final", "-d", "3", "--seed", str(seed),
+                 "--patterns", *patterns, "--functions", *functions, "--context", f"plan {name}"])
+
+
+def test_reserve_records_a_planned_entry_that_add_replaces(tmp_path, capsys):
+    exams = tmp_path / "exams"
+    assert reserve_cli(exams, "x", ["mean-variance", "histogram-code", "confidence-interval"], ["centrer"]) == 0
+    assert (exams / "x").is_dir()
+    [entry] = history.load_entries(exams / "history.json")
+    assert (entry.dir, entry.planned, entry.functions, entry.sat) == ("x", True, ["centrer"], False)
+    assert entry.patterns == ["mean-variance", "histogram-code", "confidence-interval"]
+
+    shutil.rmtree(exams / "x")
+    verified_exam(exams / "x")  # the exam is written, then verified
+    assert main(["history", "add", str(exams / "x")]) == 0
+    [entry] = history.load_entries(exams / "history.json")
+    assert (entry.dir, entry.planned, entry.functions) == ("x", False, ["centrer"])
     capsys.readouterr()
+
+
+def test_reserve_refuses_a_directory_another_run_took(tmp_path, capsys):
+    exams = tmp_path / "exams"
+    (exams / "taken").mkdir(parents=True)
+    assert reserve_cli(exams, "taken", ["mean-variance"], []) == 1
+    assert "exists: choose another directory" in capsys.readouterr().err
+    assert history.load_entries(exams / "history.json") == []
+    assert reserve_cli(exams, "mine", ["mean-variance"], []) == 0
+    assert reserve_cli(exams, "mine", ["histogram-code"], []) == 0  # the same run plans again
+    assert [e.patterns for e in history.load_entries(exams / "history.json")] == [["histogram-code"]]
+
+
+def test_reserve_prints_what_the_plan_shares_with_the_last_exams(tmp_path, capsys):
+    exams = tmp_path / "exams"
+    assert reserve_cli(exams, "a", ["mean-variance", "histogram-code"], ["centrer"], seed=5) == 0
+    capsys.readouterr()
+    assert reserve_cli(exams, "b", ["histogram-code", "confidence-interval"], ["centrer", "reduire"], seed=5) == 0
+    out = capsys.readouterr().out
+    assert "patterns also in a (planned): histogram-code" in out
+    assert "functions also in a (planned): centrer" in out
+    assert "seed also in a (planned): 5" in out
+
+
+def test_stats_marks_the_patterns_of_the_last_exams_planned_ones_included(tmp_path, capsys):
+    toy = Path(__file__).parent.parent / "examples" / "toy-course" / "course"
+    exams = tmp_path / "exams"
+    assert reserve_cli(exams, "a", ["sample-mean", "least-squares-coefficients"], []) == 0
+    capsys.readouterr()
+    assert main(["exam", "stats", "final", "--course", str(toy), "--history", str(exams / "history.json")]) == 0
+    out = capsys.readouterr().out
+    assert re.search(r"least-squares-coefficients .* used: a \(planned\)$", out, re.M)
+    assert re.search(r"sample-mean .* used: a \(planned\)$", out, re.M)
+    assert "last exams (newest first): a (planned)" in out
+    assert main(["exam", "stats", "final", "--course", str(toy), "--history", str(tmp_path / "none.json")]) == 0
+    assert "used:" not in capsys.readouterr().out
+
+
+def test_selfcheck_warns_about_a_function_name_of_another_exam(tmp_path, capsys):
+    exams = tmp_path / "exams"
+    assert reserve_cli(exams, "other", ["mean-variance"], ["centrer"]) == 0
+    exam_dir = verified_exam(exams / "x")
+    capsys.readouterr()
+    assert main(["exam", "selfcheck", str(exam_dir)]) == 0
+    assert "warning: Code 1.2: function centrer is also in other (planned) (history): name it differently" in (
+        capsys.readouterr().out)
+    assert reserve_cli(exams, "other", ["mean-variance"], ["moyenne_glissante"]) == 0
+    capsys.readouterr()
+    assert main(["exam", "selfcheck", str(exam_dir)]) == 0
+    assert "centrer" not in capsys.readouterr().out

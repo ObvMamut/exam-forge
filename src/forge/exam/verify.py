@@ -16,6 +16,7 @@ way before it is compared. Texts are rendered last, on a copy.
 from __future__ import annotations
 
 import argparse
+import ast
 import builtins
 import cmath
 import copy
@@ -73,9 +74,11 @@ class VerifyReport:
     tolerances: list[str] = field(default_factory=list)  # checks with a non-default rel or abs
 
     def text(self) -> str:
-        """The human-readable report: OK/FAIL line, errors, warnings, widened tolerances, values."""
+        """The human-readable report: the OK/FAIL line, errors, warnings, widened tolerances,
+        values, then the OK/FAIL line again (the log starts and ends with it)."""
         head = "OK" if self.ok else "FAIL"
-        lines = [f"{head}: {_count(self.errors, 'error')}, {_count(self.warnings, 'warning')}"]
+        status = f"{head}: {_count(self.errors, 'error')}, {_count(self.warnings, 'warning')}"
+        lines = [status]
         lines += [_entry("error", e) for e in self.errors]
         lines += [_entry("warning", w) for w in self.warnings]
         if self.tolerances:
@@ -84,6 +87,8 @@ class VerifyReport:
         if self.values:
             lines.append("values:")
             lines += [f"  {name} = {value}" for name, value in self.values.items()]
+        if len(lines) > 1:
+            lines.append(status)
         return "\n".join(lines) + "\n"
 
 
@@ -148,9 +153,12 @@ def verify_exam(exam_dir: Path, course: Course) -> VerifyReport:
                 expected = None
             else:
                 # First, before any reference code or expr can touch v.
-                expected = _expected_values(_labelled(spec), v, libs)
-                errors += [err for _, err in evaluate_answers(spec, v, libs).values() if err]
+                expected = _expected_values(_check_groups(spec), v, libs)
+                keys = evaluate_answers(spec, v, libs)
+                errors += [err for item in keys.values() for _, err in item.values() if err]
+                warnings += _percent_warnings(spec, keys)
                 errors += _run_checks(spec, v, libs, expected)
+            errors += _check_values(spec, v)
             # Last, and on a copy: Jinja is not sandboxed (``<< v.x.sort() or '' >>``).
             errors += _check_texts(spec, _copy_or_self(v))
 
@@ -387,6 +395,35 @@ def _labelled(spec: ExamSpec) -> list[tuple[str, Question | Code]]:
     return [(f"{item.kind.capitalize()} {n}", item) for n, item in item_numbers(spec)]
 
 
+def _check_groups(spec: ExamSpec) -> list[tuple[str, list[Check], str | None]]:
+    """(label, checks, code) of every group of checks: each item's ``checks``, run after its
+    code (a Code item's), then a Code item's ``data_checks``, run without it."""
+    groups: list[tuple[str, list[Check], str | None]] = []
+    for label, item in _labelled(spec):
+        groups.append((label, item.checks, item.code if isinstance(item, Code) else None))
+        if isinstance(item, Code) and item.data_checks:
+            groups.append((f"{label} data checks", item.data_checks, None))
+    return groups
+
+
+def _check_values(spec: ExamSpec, v: dict[str, Any]) -> list[str]:
+    """A Code item's ``values`` are build values (selfcheck saw that a check targets each)."""
+    return [
+        f"{label}: values lists {name}, which build() does not return"
+        for label, item in _labelled(spec)
+        if isinstance(item, Code)
+        for name in item.values
+        if name not in v
+    ]
+
+
+def _percent_warnings(spec: ExamSpec, keys: dict[str, dict[str | None, tuple[float | None, str | None]]]) -> list[str]:
+    from forge.exam.selfcheck import percent_warnings
+
+    values = {n: {label: value for label, (value, _) in item.items()} for n, item in keys.items()}
+    return [f"selfcheck: {w}" for w in percent_warnings(spec, values)]
+
+
 def _figures(spec: ExamSpec) -> Iterator[tuple[str, str]]:
     for i, ex in enumerate(spec.exercises, start=1):
         for item in ex.body:
@@ -419,9 +456,9 @@ def _selfcheck(exam_dir: Path, spec: ExamSpec, course: Course) -> list[str]:
     are one warning (``_selfcheck_warnings``), so that it still verifies and renders.
     The out-of-scope rule needs the blueprint; without one ``_check_patterns`` reports it.
     """
-    from forge.exam.selfcheck import check_exam_py, check_spec, predates_marking
+    from forge.exam.selfcheck import check_exam_py, check_spec, code_functions, predates_marking
 
-    problems = check_exam_py(exam_dir, spec.seed)
+    problems = check_exam_py(exam_dir, spec.seed, code_functions(spec))
     problems += check_spec(spec, course.blueprint, presence=not predates_marking(spec))
     return [f"selfcheck: {p}" for p in problems]
 
@@ -480,8 +517,8 @@ def _tolerances(spec: ExamSpec) -> list[str]:
     """Every check whose ``rel`` or ``abs`` is not the default: a wider one checks less."""
     return [
         f"{label} check {k} `{check.expr}`: rel={check.rel:g}, abs={check.abs:g}"
-        for label, item in _labelled(spec)
-        for k, check in enumerate(item.checks, start=1)
+        for label, checks, _ in _check_groups(spec)
+        for k, check in enumerate(checks, start=1)
         if (check.rel, check.abs) != (_DEFAULT_REL, _DEFAULT_ABS)
     ]
 
@@ -570,9 +607,10 @@ def _undo_patches(modules: dict[str, ModuleType], before: dict[str, dict[str, An
 
 
 def _expected_values(
-    items: list[tuple[str, Question | Code]], v: dict[str, Any], libs: dict[str, Any]
+    groups: list[tuple[str, list[Check], str | None]], v: dict[str, Any], libs: dict[str, Any]
 ) -> dict[tuple[str, int], tuple[Any, str | None]]:
-    """The ``expect`` of every check of ``items`` (labelled), each in its own fresh namespace.
+    """The ``expect`` of every check of the labelled ``groups`` (``_check_groups``), each in its
+    own fresh namespace.
 
     Called before any reference ``code`` or ``expr`` runs (and before any text
     is rendered). Each value is snapshotted at once by a pickle round trip: a
@@ -583,8 +621,8 @@ def _expected_values(
     """
     modules = _watched(libs)
     expected: dict[tuple[str, int], tuple[Any, str | None]] = {}
-    for label, item in items:
-        for k, check in enumerate(item.checks, start=1):
+    for label, checks, _ in groups:
+        for k, check in enumerate(checks, start=1):
             before = _snapshot(modules)
             what = f"check {k} expect `{check.expect}`"
             try:
@@ -626,7 +664,8 @@ def _run_checks(
     libs: dict[str, Any],
     expected: dict[tuple[str, int], tuple[Any, str | None]],
 ) -> list[str]:
-    """Run each check's ``code`` (Code items) and ``expr`` against its expected value.
+    """Run each check's ``code`` (Code items) and ``expr`` against its expected value; a
+    Code item's ``data_checks`` without its code.
 
     The expected values were computed and snapshotted beforehand, so nothing
     run here can reach them. Each check gets a fresh deep copy of ``v`` and a
@@ -654,46 +693,49 @@ def _run_checks(
       crafted ``__reduce__``.
     """
     errors: list[str] = []
-    for label, item in _labelled(spec):
-        code = item.code if isinstance(item, Code) else None
-        errors += _item_checks(label, item, code, v, libs, expected)
+    for label, checks, code in _check_groups(spec):
+        errors += _item_checks(label, checks, code, v, libs, expected)
     return errors
 
 
 def _item_checks(
     label: str,
-    item: Question | Code,
+    checks: list[Check],
     code: str | None,
     v: dict[str, Any],
     libs: dict[str, Any],
     expected: dict[tuple[str, int], tuple[Any, str | None]],
-    own: Set[str] = frozenset(),
     functions: Set[str] = frozenset(),
+    names: Set[str] = frozenset(),
 ) -> list[str]:
-    """Run ``item``'s checks, each after ``code`` (a Code item's) in the same fresh namespace.
+    """Run ``checks`` (labelled ``label``), each after ``code`` in the same fresh namespace.
 
     ``code`` is the item's reference code at verify and a solver's code in ``forge exam
-    sit``: both run under the same limits. For a solver's code, ``own`` names what the
-    reference code defines, taken out of each namespace before ``code`` runs (``build()``
-    may export the same names), and ``functions`` are those of them ``code`` must define.
-    The errors, in check order.
+    sit``: both run under the same limits. For a solver's code, ``functions`` and
+    ``names`` are what the reference code defines and the checks' ``expr`` read (its
+    functions, its other names): taken out of each namespace before ``code`` runs
+    (``build()`` may return the same names), ``code`` must define them. The errors, in
+    check order.
     """
     modules = _watched(libs)
     errors: list[str] = []
     patched: list[str] = []
-    for k, check in enumerate(item.checks, start=1):
+    for k, check in enumerate(checks, start=1):
         before = _snapshot(modules)
         code_err = err = None
         try:
             ns = _fresh(v, libs)
-            for name in own:
+            for name in (*functions, *names):
                 ns.pop(name, None)
             if code is not None:
-                timeout = max(c.timeout for c in item.checks)
+                timeout = max(c.timeout for c in checks)
                 _, code_err = _run(code, "exec", ns, timeout, label, "code")
             missing = sorted(f for f in functions if f not in ns)
             if code_err is None and missing:
                 code_err = f"{label}: function{'s' if len(missing) > 1 else ''} {', '.join(missing)} not defined"
+            unset = sorted(n for n in names if n not in ns)
+            if code_err is None and unset:
+                code_err = f"{label}: {', '.join(unset)} not defined"
             if code_err is None:
                 got, err = _run(check.expr, "eval", ns, check.timeout, label, f"check {k} `{check.expr}`")
             if code_err is None and err is None:  # watched: pickling runs exam code
@@ -716,13 +758,17 @@ def _item_checks(
 
 
 def run_solver_code(spec: ExamSpec, v: dict[str, Any], codes: dict[str, str]) -> dict[str, list[str]]:
-    """Each Code item's checks, run with ``codes[<n.m>]`` in place of its reference code.
+    """Each Code item's checks, run with ``codes[<n.m>]`` in place of its reference code
+    (its ``data_checks`` are verify's alone: they never see a solver's code).
 
     ``forge exam sit`` scores a solver's code this way: the runner and the limits of
     ``_run_checks``, and every expected value computed and frozen before any of this
-    code runs. What an item's reference code defines is out of its namespace, so that a
-    function the solver did not write (or misnamed) is not found in the values of
-    ``build()``; a later item still sees the reference one there. Everything runs in a
+    code runs. What the item's reference code defines and its checks read is out of its
+    namespace, so that a function or a name the solver did not write (or misnamed) is not
+    found in the values of ``build()``; a later item still sees the reference one there.
+    Any other name the reference code binds stays: a build value of that name is the
+    solver's to use too.
+    Everything runs in a
     new temporary working directory, removed after: a relative path (``plt.savefig("x.png")``)
     writes nothing into the workspace. Code items missing from ``codes`` are skipped.
     The errors per item number; an empty list means every check passed.
@@ -732,45 +778,63 @@ def run_solver_code(spec: ExamSpec, v: dict[str, Any], codes: dict[str, str]) ->
     libs = _libs()
     items = [(n, f"Code {n}", item) for n, item in item_numbers(spec) if isinstance(item, Code) and n in codes]
     with tempfile.TemporaryDirectory(prefix="forge-sit-code-") as tmp, chdir(tmp):
-        expected = _expected_values([(label, item) for _, label, item in items], v, libs)
+        expected = _expected_values([(label, item.checks, None) for _, label, item in items], v, libs)
         failures: dict[str, list[str]] = {}
         for n, label, item in items:
-            functions, own, _ = defined(item.code)
-            failures[n] = _item_checks(label, item, codes[n], v, libs, expected, own, functions)
+            functions, bound, _ = defined(item.code)
+            read = _names_used([c.expr for c in item.checks])
+            failures[n] = _item_checks(
+                label, item.checks, codes[n], v, libs, expected, functions & read, (bound - functions) & read
+            )
     return failures
+
+
+def _names_used(exprs: list[str]) -> set[str]:
+    """The names the expressions read (call, pass on or use); none for one that does not parse."""
+    names: set[str] = set()
+    for expr in exprs:
+        try:
+            tree = ast.parse(expr, mode="eval")
+        except SyntaxError:
+            continue
+        names.update(node.id for node in ast.walk(tree) if isinstance(node, ast.Name))
+    return names
 
 
 def evaluate_answers(
     spec: ExamSpec, v: dict[str, Any], libs: dict[str, Any] | None = None
-) -> dict[str, tuple[float | None, str | None]]:
-    """Each Question's ``answer``, evaluated like an ``expect``: (value, error) per item number.
+) -> dict[str, dict[str | None, tuple[float | None, str | None]]]:
+    """Each Question's answer keys, evaluated like an ``expect``: per item number, per label
+    (``None`` for a one-value ``answer``), (value, error).
 
     Each runs in its own fresh check namespace, under the default check time limit. The
     value must be a finite real number (a bool is not one); it is returned as a float.
     """
     libs = _libs() if libs is None else libs
     modules = _watched(libs)
-    out: dict[str, tuple[float | None, str | None]] = {}
+    out: dict[str, dict[str | None, tuple[float | None, str | None]]] = {}
     for n, item in item_numbers(spec):
-        if not isinstance(item, Question) or item.answer is None:
+        if not isinstance(item, Question) or not item.keys():
             continue
-        label, what = f"Question {n}", f"answer `{item.answer}`"
-        before = _snapshot(modules)
-        try:
-            value, err = _run(item.answer, "eval", _fresh(v, libs), _DEFAULT_TIMEOUT, label, what)
-        finally:
-            libs["plt"].close("all")
-        changed = _undo_patches(modules, before)
-        if changed:
-            out[n] = None, f"{label}: {what} changed {', '.join(changed)} ({_PATCHED})"
-        elif err is not None:
-            out[n] = None, err
-        elif isinstance(value, bool) or not isinstance(value, numbers.Real):
-            out[n] = None, f"{label}: {what} gives {_short(value)} ({type(value).__name__}), not a number"
-        elif not math.isfinite(number := _as_float(value)):
-            out[n] = None, f"{label}: {what} gives {_short(value)}, not a finite number"
-        else:
-            out[n] = number, None
+        out[n] = {}
+        for name, expr in item.keys():
+            label, what = f"Question {n}", f"answer `{expr}`" if name is None else f"answer {name} `{expr}`"
+            before = _snapshot(modules)
+            try:
+                value, err = _run(expr, "eval", _fresh(v, libs), _DEFAULT_TIMEOUT, label, what)
+            finally:
+                libs["plt"].close("all")
+            changed = _undo_patches(modules, before)
+            if changed:
+                out[n][name] = None, f"{label}: {what} changed {', '.join(changed)} ({_PATCHED})"
+            elif err is not None:
+                out[n][name] = None, err
+            elif isinstance(value, bool) or not isinstance(value, numbers.Real):
+                out[n][name] = None, f"{label}: {what} gives {_short(value)} ({type(value).__name__}), not a number"
+            elif not math.isfinite(number := _as_float(value)):
+                out[n][name] = None, f"{label}: {what} gives {_short(value)}, not a finite number"
+            else:
+                out[n][name] = number, None
     return out
 
 

@@ -11,10 +11,11 @@ def _cmd_stats(args: argparse.Namespace) -> int:
     import yaml
 
     from forge.course import load_course
-    from forge.exam.stats import report
+    from forge.exam.history import recent
+    from forge.exam.stats import RECENT, report
 
     try:
-        text = report(load_course(Path(args.course)), args.kind)
+        text = report(load_course(Path(args.course)), args.kind, recent(Path(args.history), RECENT))
     except (OSError, ValueError, yaml.YAMLError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -25,8 +26,9 @@ def _cmd_stats(args: argparse.Namespace) -> int:
 def _cmd_selfcheck(args: argparse.Namespace) -> int:
     from forge.exam.selfcheck import selfcheck, selfcheck_warnings
 
-    problems = selfcheck(Path(args.exam_dir), Path(args.course) if args.course else None)
-    warnings = selfcheck_warnings(Path(args.exam_dir))
+    course = Path(args.course) if args.course else None
+    problems = selfcheck(Path(args.exam_dir), course)
+    warnings = selfcheck_warnings(Path(args.exam_dir), course)
     for p in problems:
         print(p)
     for w in warnings:
@@ -53,6 +55,12 @@ def register(sub: argparse._SubParsersAction) -> None:
     )
     stats.add_argument("kind", help="exam kind, a key of formats in course.yaml (e.g. final)")
     stats.add_argument("--course", default="course", help="course directory (default: ./course)")
+    stats.add_argument(
+        "--history",
+        default=str(Path("exams") / "history.json"),
+        help="history file whose last 3 exams, planned ones included, mark patterns as used "
+        "(default: exams/history.json; none: no marks)",
+    )
     stats.set_defaults(func=_cmd_stats)
 
     check = esub.add_parser(
@@ -62,7 +70,8 @@ def register(sub: argparse._SubParsersAction) -> None:
     check.add_argument(
         "--course",
         help="course directory: also refuse the patterns its blueprint marks out of scope "
-        "(default: not checked here; forge verify always checks them)",
+        "(forge verify always checks them) and warn about wording or function names of its past "
+        "papers and library functions its docs never name (default: none of these)",
     )
     check.set_defaults(func=_cmd_selfcheck)
 

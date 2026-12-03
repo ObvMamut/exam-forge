@@ -4,8 +4,11 @@ The exam skill runs it before ``forge verify``, and ``forge verify`` runs it aga
 reporting each problem as an error (so ``forge render``'s gate covers these rules).
 It reads ``spec.yaml`` and ``exam.py`` and runs nothing; it reports:
 
-- ``SEED`` in exam.py differs from ``seed`` in spec.yaml, or randomness that does
-  not come from ``np.random.default_rng(SEED)``;
+- ``SEED`` in exam.py differs from ``seed`` in spec.yaml, or ``np.random`` draws that
+  could change ``build()``'s values: in ``build()`` and at module level all randomness
+  comes from ``np.random.default_rng(SEED)``; another function may draw when it seeds
+  itself, and a Code item's reference function (same name) may draw freely, unless
+  ``build()`` calls it (see ``_random_calls``);
 - a source of values that change between runs of ``build()``: the clock (the
   ``time`` module, ``.now()``, ``.today()``), ``os.urandom``, ``uuid``, ``secrets``,
   or iterating a set (``for x in set(...)``, ``list({...})``), whose order follows
@@ -44,7 +47,7 @@ from __future__ import annotations
 import ast
 import builtins
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Set
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -57,7 +60,7 @@ if TYPE_CHECKING:
     from forge.blueprint import Blueprint
 
 LIBS = frozenset({"np", "pd", "plt", "v"})
-MARKING_KEYS = frozenset({"marking", "hint", "answer"})
+MARKING_KEYS = frozenset({"marking", "hint", "answer", "answers", "answer_unit"})
 PREDATES_MARKING = (
     "exam written before marking schemes and hints: no marking, hint or answer; "
     "`forge exam sit` unavailable"
@@ -68,7 +71,7 @@ _TEMPLATE = re.compile(r"<<(.*?)>>|<%(.*?)%>", re.DOTALL)
 _FILTERED = re.compile(r"\|\s*(num\s*(\(\s*\d+\s*\))?|int|tex)\s*$")
 _V_NAME = re.compile(r"\bv\.([A-Za-z_]\w*)")
 _SEED_LINE = re.compile(r"^SEED\s*=\s*(-?\d+)\s*(#.*)?$", re.MULTILINE)
-_NP_RANDOM = re.compile(r"np\.random\.(\w+)\s*\(([^)]*)\)")
+_SEEDING = frozenset({"seed", "default_rng", "RandomState"})  # np.random calls that seed
 _PY_RANDOM = re.compile(r"^\s*(import\s+random\b|from\s+random\s+import\b)")
 _SKIPPED = re.compile(r"<<.*?>>|<%.*?%>|<#.*?#>", re.DOTALL)
 _SCRIPT = re.compile(r"[_^](?:\{[^{}]*\}|\d+)")  # x_{12}, 10^3: indices and exponents
@@ -281,7 +284,9 @@ def _fmt(names: set[str], prefix: str = "v.") -> str:
     return ", ".join(prefix + n for n in sorted(names))
 
 
-def check_exam_py(exam_dir: Path, seed: int) -> list[str]:
+def check_exam_py(exam_dir: Path, seed: int, references: Set[str] = frozenset()) -> list[str]:
+    """The rules on ``exam.py``; ``references`` are the functions the Code items define
+    (``build()`` may define its own versions of them, see ``_random_calls``)."""
     path = Path(exam_dir) / "exam.py"
     if not path.is_file():
         return ["exam.py: not found"]
@@ -301,13 +306,99 @@ def check_exam_py(exam_dir: Path, seed: int) -> list[str]:
         code = line.split("#", 1)[0]
         if _PY_RANDOM.search(code):
             problems.append(f"exam.py line {lineno}: the random module: use np.random.default_rng(SEED)")
-        for call in _NP_RANDOM.finditer(code):
-            if not (call.group(1) == "default_rng" and call.group(2).strip() == "SEED"):
-                problems.append(
-                    f"exam.py line {lineno}: {call.group(0)}: draw all randomness from "
-                    "np.random.default_rng(SEED)"
-                )
+    problems += [f"exam.py line {lineno}: {what}" for lineno, what in _random_calls(text, references)]
     return problems
+
+
+def _np_random(node: ast.AST) -> str | None:
+    """``f`` for a call ``np.random.f(...)`` (or ``numpy.random.f``), else None."""
+    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+        return None
+    owner = node.func.value
+    if isinstance(owner, ast.Attribute) and owner.attr == "random" and isinstance(owner.value, ast.Name):
+        return node.func.attr if owner.value.id in ("np", "numpy") else None
+    return None
+
+
+def _seeds(node: ast.AST) -> bool:
+    """``np.random.seed(x)``, ``default_rng(x)`` or ``RandomState(x)``: a seed or generator given."""
+    return _np_random(node) in _SEEDING and bool(node.args or node.keywords)  # type: ignore[attr-defined]
+
+
+def _random_calls(text: str, references: Set[str]) -> list[tuple[int, str]]:
+    """(line, problem) for every ``np.random`` call that could change ``build()``'s values.
+
+    Allowed: ``np.random.default_rng(SEED)`` anywhere; any call inside a function (other
+    than ``build``) that seeds itself (``np.random.seed(x)``, ``default_rng(x)`` with ``x``
+    a parameter, say) or inside a function named like one a Code item defines: a
+    reference solution, which the checks call and seed (``build()`` may define it at
+    module level or inside itself, and return it). Refused: any other call, at module
+    level, in ``build()`` or in another function, and ``build()`` (or module-level code)
+    calling such an unseeded reference function.
+    """
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []  # forge verify reports it when it imports exam.py
+    found: list[tuple[int, str]] = []
+    unseeded: set[str] = set()  # reference functions drawing without a seed
+    calls: list[tuple[ast.Call, list[ast.AST]]] = []
+
+    def scope_seeds(fn: ast.AST) -> bool:
+        return any(_seeds(n) for n in _own_nodes(fn))
+
+    def visit(node: ast.AST, chain: list[ast.AST]) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            chain = [node, *chain]
+        elif isinstance(node, ast.Call):
+            calls.append((node, chain))
+        for child in ast.iter_child_nodes(node):
+            visit(child, chain)
+
+    visit(tree, [])
+    for call, chain in calls:
+        name = _np_random(call)
+        if name is None:
+            continue
+        if name == "default_rng" and len(call.args) == 1 and not call.keywords:
+            arg = call.args[0]
+            if isinstance(arg, ast.Name) and arg.id == "SEED":
+                continue
+        functions = [fn for fn in chain if not _is_build(fn, tree)]
+        if any(scope_seeds(fn) for fn in functions):
+            continue
+        refs = [fn.name for fn in functions if fn.name in references]  # type: ignore[attr-defined]
+        if refs:
+            unseeded.add(refs[-1])
+            continue
+        src = " ".join((ast.get_source_segment(text, call) or f"np.random.{name}(...)").split())
+        found.append((
+            call.lineno,
+            f"{src}: draw build()'s randomness from np.random.default_rng(SEED); in another "
+            "function, seed it inside or pass it a seed or a generator",
+        ))
+    for call, chain in calls:
+        if isinstance(call.func, ast.Name) and call.func.id in unseeded and all(_is_build(fn, tree) for fn in chain):
+            found.append((
+                call.lineno,
+                f"build() calls {call.func.id}(), whose np.random calls are not seeded: its values would "
+                "change between runs (seed it inside, or pass it a generator from default_rng(SEED))",
+            ))
+    return sorted(set(found))
+
+
+def _is_build(fn: ast.AST, tree: ast.Module) -> bool:
+    return fn in tree.body and getattr(fn, "name", None) == "build"
+
+
+def _own_nodes(fn: ast.AST) -> Iterator[ast.AST]:
+    """The nodes of ``fn``'s own body: nested functions excluded (lambdas included)."""
+    stack = list(ast.iter_child_nodes(fn))
+    while stack:
+        node = stack.pop()
+        yield node
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            stack.extend(ast.iter_child_nodes(node))
 
 
 def _is_set(node: ast.AST) -> bool:
@@ -350,6 +441,43 @@ def _varying(text: str) -> list[tuple[int, str]]:
     return sorted(set(found))
 
 
+def code_functions(spec: ExamSpec) -> set[str]:
+    """The functions the Code items' reference code defines (code that does not parse: none)."""
+    names: set[str] = set()
+    for _, it in item_numbers(spec):
+        if isinstance(it, Code):
+            try:
+                names |= defined(it.code)[0]
+            except SyntaxError:
+                pass  # reported by check_spec
+    return names
+
+
+def mentions_percent(text: str | None) -> bool:
+    """Whether ``text`` (templates aside) speaks of a percentage: « % », « pourcentage », "percent"."""
+    plain = _SKIPPED.sub(" ", text or "").casefold()
+    return "%" in plain or "pourcentage" in plain or "percent" in plain
+
+
+def percent_warnings(spec: ExamSpec, keys: dict[str, dict[str | None, float | None]]) -> list[str]:
+    """Questions whose prompt speaks of a percentage, with a key in [0, 1] and no ``answer_unit``.
+
+    ``keys`` are the verified values of the answer keys (``verify.evaluate_answers``): only
+    ``forge verify`` knows them, so it is the one that reports this.
+    """
+    warnings = []
+    for n, it in item_numbers(spec):
+        if not isinstance(it, Question) or "answer_unit" in it.model_fields_set or not mentions_percent(it.prompt):
+            continue
+        if any(value is not None and 0 <= value <= 1 for value in keys.get(n, {}).values()):
+            warnings.append(
+                f"Question {n}: its prompt speaks of a percentage and its answer is in [0, 1]: say in the "
+                "prompt which form is expected (0.125 or 12.5 %) and set answer_unit (fraction, percent "
+                "or either)"
+            )
+    return warnings
+
+
 def predates_marking(spec: ExamSpec) -> bool:
     """True when no item of ``spec`` sets ``marking``, ``hint`` or ``answer``: an exam
     written before they existed. As soon as one item sets one, every item needs them."""
@@ -383,6 +511,15 @@ def check_spec(spec: ExamSpec, blueprint: Blueprint | None = None, *, presence: 
     covered: dict[int, set[str]] = {i: set() for i in range(1, len(spec.exercises) + 1)}
     for label, i, it in labelled:
         problems += _check_item(label, it, code_funcs, covered[i], presence)
+    checked = set().union(*covered.values())  # every value some check of the exam targets
+    for label, _, it in labelled:
+        if isinstance(it, Code):
+            shown = set().union(*(printed(text) for text in _item_texts(it).values()))
+            for name in it.values:
+                if name not in shown:
+                    problems.append(f"{label}: values lists v.{name}, which it does not print")
+                elif name not in checked:
+                    problems.append(f"{label}: values lists v.{name}, which no check of the exam targets")
 
     for i, ex in enumerate(spec.exercises, start=1):
         fields = [(f"Exercise {i} title", ex.title), (f"Exercise {i} intro", ex.intro)]
@@ -400,12 +537,17 @@ def check_spec(spec: ExamSpec, blueprint: Blueprint | None = None, *, presence: 
     return problems
 
 
+def _item_texts(it: Question | Code) -> dict[str, str | None]:
+    """The templated texts of an item, by name: prompt, solution, ref, trap, hint, marking lines."""
+    texts = {"prompt": it.prompt, "solution": it.solution, "ref": it.ref, "trap": it.trap, "hint": it.hint}
+    return texts | {f"marking {k}": m.for_ for k, m in enumerate(it.marking, start=1)}
+
+
 def _check_item(
     label: str, it: Question | Code, code_funcs: dict[str, str], covered: set[str], presence: bool = True
 ) -> list[str]:
     problems: list[str] = []
-    texts = {"prompt": it.prompt, "solution": it.solution, "ref": it.ref, "trap": it.trap, "hint": it.hint}
-    texts |= {f"marking {k}": m.for_ for k, m in enumerate(it.marking, start=1)}
+    texts = _item_texts(it)
     for name, text in texts.items():
         problems += [f"{label} {name}: << {s} >> has no | num(d), | int or | tex filter" for s in unfiltered(text)]
         problems += _typed_problems(f"{label} {name}", text)
@@ -415,8 +557,11 @@ def _check_item(
         problems.append(f"{label}: no marking (one line per point a marker awards)")
     if presence and not (it.hint or "").strip():
         problems.append(f"{label}: no hint")
-    if presence and isinstance(it, Question) and it.numeric and not (it.answer or "").strip():
-        problems.append(f"{label}: numeric but no answer (the final number, an expression over the build values)")
+    if presence and isinstance(it, Question) and it.numeric and not ((it.answer or "").strip() or it.answers):
+        problems.append(
+            f"{label}: numeric but no answer (the last value it asks for) "
+            "nor answers (one per value, when it asks for several)"
+        )
 
     funcs: set[str] = set()
     names: set[str] = set()
@@ -433,8 +578,10 @@ def _check_item(
 
     targets: set[str] = set()
     on_data = hand_made = False
-    for k, check in enumerate(it.checks, start=1):
-        where = f"{label} check {k}"
+    checks = [(f"{label} check {k}", check, True) for k, check in enumerate(it.checks, start=1)]
+    if isinstance(it, Code):  # run by verify alone, without the code
+        checks += [(f"{label} data check {k}", check, False) for k, check in enumerate(it.data_checks, start=1)]
+    for where, check, with_code in checks:
         try:
             expr, expect = Side(check.expr), Side(check.expect)
         except SyntaxError as exc:
@@ -454,7 +601,10 @@ def _check_item(
             problems.append(f"{where}: expect uses {_fmt(own, '')}, which the code defines")
         for f in sorted((expect.free & set(code_funcs)) - own):
             problems.append(f"{where}: expect uses {f}, defined by {code_funcs[f]}")
-        if isinstance(it, Code):
+        if isinstance(it, Code) and not with_code:
+            for f in sorted(expr.free & names):
+                problems.append(f"{where}: expr uses {f}, which the code defines: data checks run without it")
+        elif isinstance(it, Code):
             calls = expr.free & names
             if not calls:
                 what = _fmt(names, "") or "the code defines nothing: write it as a function"
@@ -466,7 +616,7 @@ def _check_item(
                 hand_made = True
     covered |= targets
 
-    missing = shown - targets
+    missing = shown - targets - set(it.values if isinstance(it, Code) else ())
     if missing:
         problems.append(f"{label}: printed {_fmt(missing)} not covered by its checks")
     if isinstance(it, Code) and funcs:
@@ -502,15 +652,33 @@ def selfcheck(exam_dir: Path, course_dir: Path | None = None) -> list[str]:
             return [f"course {course_dir}: {exc}"]
         if blueprint is None:
             return [f"{Path(course_dir) / 'blueprint.json'} not found: cannot check out-of-scope patterns"]
-    return check_exam_py(exam_dir, spec.seed) + check_spec(spec, blueprint)
+    return check_exam_py(exam_dir, spec.seed, code_functions(spec)) + check_spec(spec, blueprint)
 
 
-def selfcheck_warnings(exam_dir: Path) -> list[str]:
-    """What selfcheck lists for confirmation without failing (see ``integer_warnings``)."""
+def selfcheck_warnings(exam_dir: Path, course_dir: Path | None = None) -> list[str]:
+    """What selfcheck lists for confirmation without failing: typed integers
+    (``integer_warnings``), Code function names of other exams of the history next to
+    ``exam_dir``, and with ``course_dir`` what ``forge.exam.material`` finds against the
+    course's docs (reused wording, past function names, untaught library functions)."""
     import yaml
 
+    from forge.exam.material import history_function_warnings, material_warnings
+
+    exam_dir = Path(exam_dir)
     try:
-        spec = load_spec(Path(exam_dir) / "spec.yaml")
+        spec = load_spec(exam_dir / "spec.yaml")
     except (OSError, ValueError, yaml.YAMLError):
         return []  # selfcheck reports it
-    return integer_warnings(spec)
+    warnings = integer_warnings(spec)
+    try:
+        warnings += history_function_warnings(spec, exam_dir, exam_dir.resolve().parent / "history.json")
+    except (OSError, ValueError) as exc:  # a broken history: say so, the rest still runs
+        warnings.append(f"history: {exc}")
+    if course_dir is not None:
+        from forge.course import load_course
+
+        try:
+            warnings += material_warnings(spec, load_course(Path(course_dir)))
+        except (OSError, ValueError, yaml.YAMLError):
+            pass  # selfcheck reports a course that does not load
+    return warnings

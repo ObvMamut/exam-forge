@@ -252,3 +252,103 @@ def test_code_item_has_no_answer():
     """``answer`` is a Question's final number; a Code item is scored by its checks."""
     with pytest.raises(pydantic.ValidationError, match="Extra inputs are not permitted"):
         ExamSpec.model_validate(_spec([_exercise([_code(answer="1")])]))
+
+
+# --- YAML traps -------------------------------------------------------------------------
+
+SPEC_HEAD = """course: TEST101
+kind: final
+difficulty: 3
+seed: 1
+context_summary: c
+exercises:
+  - title: T
+    points: 1
+    intro: i
+    body:
+      - kind: question
+        points: 1
+        pattern: p
+        prompt: Calculer.
+        solution: s
+"""
+
+
+def test_colon_in_an_unquoted_value_names_the_key_and_line(tmp_path):
+    path = tmp_path / "spec.yaml"
+    path.write_text(SPEC_HEAD + "        ref: Interlude : la moyenne\n", encoding="utf-8")
+    with pytest.raises(ValueError) as exc:
+        load_spec(path)
+    message = str(exc.value)
+    assert "line 16" in message and "`ref`" in message and "quote this value" in message
+
+
+def test_colon_on_a_continuation_line_names_the_key_it_belongs_to(tmp_path):
+    path = tmp_path / "spec.yaml"
+    text = SPEC_HEAD + "        ref: r\n        hint: Partir de\n          la définition : x\n"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError) as exc:
+        load_spec(path)
+    message = str(exc.value)
+    assert "line 17 (continued on line 18)" in message and "`hint`" in message and "quote this value" in message
+
+
+def test_quoted_or_folded_colons_load(tmp_path):
+    path = tmp_path / "spec.yaml"
+    text = SPEC_HEAD + "        ref: 'Interlude : la moyenne'\n        hint: >-\n          Partir de la définition : x\n"
+    path.write_text(text, encoding="utf-8")
+    item = load_spec(path).exercises[0].body[0]
+    assert (item.ref, item.hint) == ("Interlude : la moyenne", "Partir de la définition : x")
+
+
+# --- answers, answer_unit, data checks, values, keep_with_next ---------------------------
+
+
+def _numeric(**kw):
+    return _question(numeric=True, checks=[CHECK], **kw)
+
+
+def test_answers_name_each_value_of_a_question():
+    two = [{"label": "moyenne", "expr": "m"}, {"label": "écart-type", "expr": "s"}]
+    q = ExamSpec.model_validate(_spec([_exercise([_numeric(answers=two)])])).exercises[0].body[0]
+    assert q.keys() == [("moyenne", "m"), ("écart-type", "s")]
+    one = ExamSpec.model_validate(_spec([_exercise([_numeric(answer="s")])])).exercises[0].body[0]
+    assert one.keys() == [(None, "s")] and one.answer_unit == "fraction"
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"answer": "s", "answers": [{"label": "a", "expr": "m"}, {"label": "b", "expr": "s"}]},
+         "answer or answers, not both"),
+        ({"answers": [{"label": "a", "expr": "m"}]}, "one value: use answer"),
+        ({"answers": [{"label": "Moyenne", "expr": "m"}, {"label": " moyenne", "expr": "s"}]},
+         "labels must differ"),
+        ({"answers": [{"label": " ", "expr": "m"}, {"label": "b", "expr": "s"}]}, "label"),
+        ({"answer": "s", "answer_unit": "percentage"}, "answer_unit"),
+    ],
+    ids=["both", "one", "same-label", "blank-label", "bad-unit"],
+)
+def test_bad_answers_rejected(change, message):
+    with pytest.raises(pydantic.ValidationError, match=message):
+        ExamSpec.model_validate(_spec([_exercise([_numeric(**change)])]))
+
+
+def test_code_items_carry_data_checks_and_values():
+    code = _code(data_checks=[CHECK], values=["late_a"])
+    item = ExamSpec.model_validate(_spec([_exercise([code])])).exercises[0].body[0]
+    assert item.data_checks[0].expr == "1 + 1" and item.values == ["late_a"]
+    with pytest.raises(pydantic.ValidationError):
+        ExamSpec.model_validate(_spec([_exercise([_question(data_checks=[CHECK])])]))
+
+
+def test_text_and_figures_may_keep_with_the_next_item():
+    body = [
+        {"kind": "text", "body": "Le tableau :", "keep_with_next": True},
+        {"kind": "figure", "path": "f.pdf", "caption": "c", "keep_with_next": True},
+        _question(),
+    ]
+    spec = ExamSpec.model_validate(_spec([_exercise(body)]))
+    assert [getattr(b, "keep_with_next", None) for b in spec.exercises[0].body] == [True, True, None]
+    with pytest.raises(pydantic.ValidationError):
+        ExamSpec.model_validate(_spec([_exercise([_question(keep_with_next=True)])]))

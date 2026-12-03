@@ -3,26 +3,35 @@
 The solver must never see the correction. ``prepare_paper`` fills a new temporary
 folder, outside the exam directory, the other exams and the course workspace, with
 ``paper.md`` (from the same templated text as ``sujet.pdf``: per exercise its title,
-intro, text items, figure captions, then each item's head and prompt), the figures as
-PNG (``pdftoppm``), ``refcard.txt`` (the text of the reference card ``forge render``
-appends to the paper, when the course has one) and ``ANSWER_FORMAT.md``. ``claude -p``
-runs there on the subscription login (``forge.run.child_env``) with the Read and Glob
-tools only, confined to that folder (``--restricted``), with no MCP server, no skill and
-no settings file, and replies with one JSON object
-``{"<n.m>": {"value": number|null, "text": str, "code": str|null}}``.
+intro, text items, figure captions, then each item's head and prompt; page-layout
+commands left out), the figures as PNG (``pdftoppm``), ``refcard.txt`` (the text of the
+reference card ``forge render`` appends to the paper, when the course has one) and
+``ANSWER_FORMAT.md``. ``claude -p`` runs there on the subscription login
+(``forge.run.child_env``) with the Read and Glob tools only, confined to that folder
+(``--restricted``), with no MCP server, no skill and no settings file, and replies with
+one JSON object ``{"<n.m>": {"value": number|null, "text": str, "code": str|null}}``
+(plus ``"values": {"<label>": number}`` for a Question with several ``answers``).
 
-``score`` compares the answers with the verified exam: a Question with an ``answer``
-matches when ``value`` is within ``REL`` or ``ABS`` of it; a Code item matches when every
-one of its checks passes with the solver's ``code`` in place of the reference code
-(``verify.run_solver_code``: verify's runner, under verify's limits); anything else is
-left for review. ``sit.json`` and ``sit.log`` carry the hashes of the verify state they
-were scored against, and ``sit.json`` who answered (``claude``, or ``reply`` for a file
-given with ``--reply``), so ``forge history add`` knows whether the exam as verified was
-sat by the solver. An exam that ``selfcheck.predates_marking`` cannot be sat.
+``score`` compares the answers with the verified exam: a Question's value (or each named
+value) matches when it is within ``REL`` or ``ABS`` of its key, or of the key ×100 or ÷100
+when the question speaks of a percentage or its ``answer_unit`` is ``either``; a Code item
+matches when every one of its checks passes with the solver's ``code`` in place of the
+reference code (``verify.run_solver_code``: verify's runner, under verify's limits);
+anything else is left for review.
+
+Each run is kept: ``sit-<k>.reply.txt``, ``sit-<k>.json``, ``sit-<k>.log``; ``sit.json``,
+``sit.log`` and ``sit.reply.txt`` are the last run's. ``sit.json`` records who answered
+(``claude``, or ``reply`` for a file given with ``--reply``) and, for a ``claude`` run,
+its ``fingerprint``: the files the solver read plus the answer keys and checks it was
+scored on. ``forge history add`` counts the exam as sat when the
+verified exam still has that fingerprint, so an edit the solver could not see (a
+solution, a marking line, a hint, a ref, a trap, a page break) keeps the sit. An exam
+that ``selfcheck.predates_marking`` cannot be sat.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -34,8 +43,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from forge.exam.selfcheck import predates_marking
-from forge.exam.spec import Code, ExamSpec, Question, item_numbers, load_spec
+from forge.exam.selfcheck import mentions_percent, predates_marking
+from forge.exam.spec import Code, ExamSpec, Question, item_numbers, load_spec, same_label
 from forge.exam.textfmt import render_text
 from forge.exam.verify import BuildError, evaluate_answers, run_solver_code
 from forge.run import child_env
@@ -57,7 +66,14 @@ PROMPT = (
     "card you may use. Read paper.md, every figure and ANSWER_FORMAT.md, then answer every item "
     "as a well-prepared student would, from the paper and the reference card only. Reply with "
     'only one JSON object, {"<n.m>": {"value": number|null, "text": string, "code": string|null}}, '
+    'with "values": {"<name>": number} for the items ANSWER_FORMAT.md lists with named values, '
     "as ANSWER_FORMAT.md describes, and no other text."
+)
+# Page layout: no meaning for the solver, and no reason to sit the paper again.
+_LAYOUT = re.compile(
+    r"\\(?:newpage|clearpage|cleardoublepage|pagebreak|nopagebreak|linebreak|nolinebreak|goodbreak|"
+    r"filbreak|smallskip|medskip|bigskip|vfill|noindent)(?![A-Za-z])(?:\[[^\]]*\])?"
+    r"|\\(?:vspace|enlargethispage|needspace|Needspace)\*?\{[^{}]*\}"
 )
 _TAIL = 20  # lines of claude's output quoted when it fails
 
@@ -85,18 +101,32 @@ def paper_markdown(spec: ExamSpec, course: Course, values: dict[str, Any]) -> tu
     out = [f"# {header['title']}", "", duration, "", header["rules"], ""]
     figures: list[str] = []
     for ex in printed_exercises(spec, course, values, "sujet"):
-        out += [f"## {words['exercise']} {ex['number']}{colon} {ex['title']} ({ex['points']} {words['points']})", ""]
-        if ex["intro"]:
-            out += [ex["intro"].strip(), ""]
+        title = strip_layout(ex["title"]).strip()
+        out += [f"## {words['exercise']} {ex['number']}{colon} {title} ({ex['points']} {words['points']})", ""]
+        if intro := strip_layout(ex["intro"]).strip():
+            out += [intro, ""]
         for block in ex["blocks"]:
             if block["kind"] == "text":
-                out += [block["body"].strip(), ""]
+                if body := strip_layout(block["body"]).strip():
+                    out += [body, ""]
             elif block["kind"] == "figure":
                 figures.append(block["path"])
-                out += [f"![{block['caption'].strip()}]({_figure_name(len(figures), block['path'])})", ""]
+                caption = strip_layout(block["caption"]).strip()
+                out += [f"![{caption}]({_figure_name(len(figures), block['path'])})", ""]
             else:
-                out += [f"**{block['head']}** {block['prompt'].strip()}", ""]
+                out += [f"**{block['head']}** {strip_layout(block['prompt']).strip()}", ""]
     return "\n".join(out), figures
+
+
+def strip_layout(text: str) -> str:
+    """``text`` without page-layout commands (``\\newpage``, ``\\vspace{..}``, ``\\medskip``...):
+    a line holding nothing else goes, every line loses its trailing spaces."""
+    lines = []
+    for line in text.splitlines():
+        kept = _LAYOUT.sub("", line)
+        if kept.strip() or not _LAYOUT.search(line):
+            lines.append(re.sub(r"(?<=\S)[ \t]{2,}", " ", kept).rstrip() if kept != line else line.rstrip())
+    return "\n".join(lines)
 
 
 def _figure_name(k: int, path: str) -> str:
@@ -106,9 +136,14 @@ def _figure_name(k: int, path: str) -> str:
 
 def answer_format(spec: ExamSpec) -> str:
     """``ANSWER_FORMAT.md``: the JSON object to reply with, and the items to answer."""
-    items = [
-        f"- `{n}`: {'code to write' if isinstance(item, Code) else 'question'}" for n, item in item_numbers(spec)
-    ]
+    items = []
+    for n, item in item_numbers(spec):
+        if isinstance(item, Code):
+            items.append(f"- `{n}`: code to write")
+        elif item.answers:
+            items.append(f"- `{n}`: question; give `values`: {', '.join(f'`{a.label}`' for a in item.answers)}")
+        else:
+            items.append(f"- `{n}`: question")
     return "\n".join([
         "# Answer format",
         "",
@@ -117,14 +152,18 @@ def answer_format(spec: ExamSpec) -> str:
         "",
         "```json",
         '{"1.1": {"value": 12.75, "text": "...", "code": null},',
-        ' "1.2": {"value": null, "text": "...", "code": "def f(x):\\n    return x + 1\\n"}}',
+        ' "1.2": {"value": null, "values": {"mean": 4.5, "variance": 2.25}, "text": "...", "code": null},',
+        ' "1.3": {"value": null, "text": "...", "code": "def f(x):\\n    return x + 1\\n"}}',
         "```",
         "",
         "- `text`: your full answer, as you would write it on the paper: the method, the",
         "  computation with the values put in, the result with its unit, the justification.",
-        "- `value`: the final number of your answer, as a JSON number (decimal point, no unit):",
-        "  the last result the item asks for when it asks for several, the number a conclusion",
-        "  rests on when it asks for a conclusion; `null` when the item involves no number.",
+        "- `value`: the last value the item asks you to give, as a JSON number (decimal point,",
+        "  no unit): a yes/no as 1 (yes) or 0 (no), a class by its number, a proportion in the",
+        "  form the item asks for (12.5 for 12.5 %, 0.125 as a fraction); `null` when the item",
+        "  asks for no number, or names several values.",
+        "- `values`: for an item listed below with named values, an object giving each of them,",
+        "  under the name listed, as a JSON number. Leave it out for the other items.",
         "- `code`: for an item that asks for code, the complete Python code you would write,",
         "  with the names the item gives; `null` otherwise. It runs with the paper's data",
         "  already defined under the names the paper gives, and with `np` (NumPy), `pd`",
@@ -160,13 +199,13 @@ def refcard_text(course: Course) -> str | None:
     from pypdf.errors import PyPdfError
 
     from forge.exam.render import refcard_pdf
-    from forge.sources.pdfsplit import _page_texts
+    from forge.sources.pdfsplit import page_texts
 
     pdf = refcard_pdf(course)
     if pdf is None:
         return None
     try:
-        pages = _page_texts(pdf)
+        pages = page_texts(pdf)
     except (RuntimeError, subprocess.CalledProcessError, PyPdfError) as exc:
         raise SitError(f"{pdf}: cannot extract the reference card's text ({exc})") from exc
     return "\n\n".join(page.strip("\n") for page in pages) + "\n"
@@ -214,12 +253,51 @@ def _outside(folder: Path, exam_dir: Path, course: Course) -> None:
             )
 
 
-def ask_solver(exam_dir: Path, course: Course, spec: ExamSpec, values: dict[str, Any]) -> str:
-    """Run the solver in a fresh temporary folder (removed after) and return its reply."""
+def folder_digest(folder: Path) -> str:
+    """sha256 of every file of ``folder``: its path and its bytes, in path order."""
+    digest = hashlib.sha256()
+    for path in sorted(p for p in Path(folder).rglob("*") if p.is_file()):
+        name = path.relative_to(folder).as_posix().encode("utf-8")
+        data = path.read_bytes()
+        digest.update(len(name).to_bytes(8, "big") + name + len(data).to_bytes(8, "big") + data)
+    return digest.hexdigest()
+
+
+def fingerprint(digest: str, spec: ExamSpec, values: dict[str, Any]) -> str:
+    """What a sit was scored on: the solver's files (``folder_digest``), then per item the
+    answer keys (expressions, verified values, ``answer_unit``), the checks, the data checks
+    and the reference code. Nothing else of the spec: a solution, a marking line, a hint,
+    a ref, a trap or a pattern can change without making the sit stale."""
+    keys = evaluate_answers(spec, values)
+    scored = []
+    for n, item in item_numbers(spec):
+        entry: dict[str, Any] = {"item": n, "kind": item.kind, "checks": [c.model_dump() for c in item.checks]}
+        if isinstance(item, Code):
+            entry |= {"code": item.code, "data_checks": [c.model_dump() for c in item.data_checks]}
+        else:
+            entry |= {
+                "keys": [[label, expr, keys.get(n, {}).get(label, (None, None))[0]] for label, expr in item.keys()],
+                "answer_unit": item.answer_unit,
+            }
+        scored.append(entry)
+    text = json.dumps({"paper": digest, "scored": scored}, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def paper_fingerprint(exam_dir: Path, course: Course, spec: ExamSpec, values: dict[str, Any]) -> str:
+    """The ``fingerprint`` a sit of the exam would have now (the solver's folder rebuilt)."""
+    with tempfile.TemporaryDirectory(prefix="forge-sit-") as tmp:
+        prepare_paper(exam_dir, course, spec, values, Path(tmp))
+        return fingerprint(folder_digest(Path(tmp)), spec, values)
+
+
+def ask_solver(exam_dir: Path, course: Course, spec: ExamSpec, values: dict[str, Any]) -> tuple[str, str]:
+    """Run the solver in a fresh temporary folder (removed after): its reply and the folder's digest."""
     with tempfile.TemporaryDirectory(prefix="forge-sit-") as tmp:
         folder = Path(tmp).resolve()
         _outside(folder, exam_dir, course)
         prepare_paper(exam_dir, course, spec, values, folder)
+        digest = folder_digest(folder)
         env = child_env()
         env["PWD"] = str(folder)
         env.pop("OLDPWD", None)
@@ -235,7 +313,7 @@ def ask_solver(exam_dir: Path, course: Course, spec: ExamSpec, values: dict[str,
     if proc.returncode != 0:
         tail = "\n".join((proc.stdout + proc.stderr).splitlines()[-_TAIL:])
         raise SitError(f"claude exited with code {proc.returncode}\n{tail}")
-    return proc.stdout
+    return proc.stdout, digest
 
 
 # --- the reply -------------------------------------------------------------------------
@@ -275,7 +353,7 @@ class ItemScore:
     points: float
     status: str  # match | mismatch | review
     answer: dict[str, Any]  # the solver's, as replied
-    expected: float | None  # a Question's verified answer
+    expected: float | dict[str, float] | None  # a Question's verified key, or its named keys
     detail: str
 
 
@@ -296,7 +374,8 @@ def _shown(value: Any) -> str:
     return text if len(text) <= 24 else text[:23] + "…"
 
 
-def _match_value(value: Any, want: float) -> tuple[str, str]:
+def _match_value(value: Any, want: float, percent: bool = False) -> tuple[str, str]:
+    """A solver's value against a key; with ``percent``, the key ×100 or ÷100 matches too."""
     if value is None:
         return "mismatch", f"no value given, expected {want:.6g}"
     got = _as_number(value)
@@ -306,15 +385,55 @@ def _match_value(value: Any, want: float) -> tuple[str, str]:
         return "mismatch", f"value {_shown(value)} is not finite, expected {want:.6g}"
     if math.isclose(got, want, rel_tol=REL, abs_tol=ABS):
         return "match", f"{got:.6g} against {want:.6g}"
+    if percent:  # compared on the key's scale
+        if math.isclose(got / 100, want, rel_tol=REL, abs_tol=ABS):
+            return "match", f"{got:.6g} against {want:.6g}: same value as a percentage"
+        if math.isclose(got * 100, want, rel_tol=REL, abs_tol=ABS):
+            return "match", f"{got:.6g} against {want:.6g}: same value as a fraction"
     return "mismatch", f"{got:.6g}, expected {want:.6g} (rel {REL:g}, abs {ABS:g})"
+
+
+def _given_values(answer: dict[str, Any]) -> dict[str, Any]:
+    """The solver's named values, by label as compared (``spec.same_label``)."""
+    given = answer.get("values")
+    if not isinstance(given, dict):
+        return {}
+    return {same_label(str(label)): value for label, value in given.items()}
+
+
+def _score_question(
+    item: Question, answer: dict[str, Any], keys: dict[str | None, tuple[float | None, str | None]]
+) -> tuple[str, float | dict[str, float] | None, str]:
+    """(status, expected, detail) of a Question with answer keys."""
+    failed = [err for _, err in keys.values() if err]
+    if failed:
+        return "review", None, f"the answer could not be evaluated: {failed[0]}"
+    percent = item.answer_unit == "either" or mentions_percent(item.prompt)
+    if item.answer is not None:
+        want = keys[None][0]
+        assert want is not None
+        status, detail = _match_value(answer.get("value"), want, percent)
+        return status, want, detail
+    given = _given_values(answer)
+    expected: dict[str, float] = {}
+    statuses, details = [], []
+    for label, _ in item.keys():
+        assert label is not None
+        want = keys[label][0]
+        assert want is not None
+        expected[label] = want
+        status, detail = _match_value(given.get(same_label(label)), want, percent)
+        statuses.append(status)
+        details.append(f"{label}: {detail}")
+    return ("match" if all(s == "match" for s in statuses) else "mismatch"), expected, "; ".join(details)
 
 
 def score(spec: ExamSpec, values: dict[str, Any], answers: dict[str, dict[str, Any]]) -> list[ItemScore]:
     """Each gradable item's status against the verified exam (see the module docstring).
 
-    The Questions' answers are evaluated first, before any of the solver's code runs.
+    The Questions' answer keys are evaluated first, before any of the solver's code runs.
     """
-    expected = evaluate_answers(spec, values)
+    keys = evaluate_answers(spec, values)
     codes = {
         n: answers[n]["code"]
         for n, item in item_numbers(spec)
@@ -324,7 +443,7 @@ def score(spec: ExamSpec, values: dict[str, Any], answers: dict[str, dict[str, A
     scores = []
     for n, item in item_numbers(spec):
         answer = answers.get(n, {})
-        want: float | None = None
+        want: float | dict[str, float] | None = None
         if isinstance(item, Code):
             if n not in failures:
                 status, detail = "mismatch", "no code given"
@@ -332,12 +451,8 @@ def score(spec: ExamSpec, values: dict[str, Any], answers: dict[str, dict[str, A
                 status, detail = "mismatch", failures[n][0]
             else:
                 status, detail = "match", f"all {len(item.checks)} checks pass"
-        elif item.answer is not None:
-            want, err = expected[n]
-            if want is None:
-                status, detail = "review", f"the answer could not be evaluated: {err}"
-            else:
-                status, detail = _match_value(answer.get("value"), want)
+        elif item.keys():
+            status, want, detail = _score_question(item, answer, keys[n])
         else:
             status, detail = "review", "no answer to compare with: read the text against the solution"
         scores.append(ItemScore(n, item.kind, item.points, status, answer, want, detail))
@@ -351,31 +466,49 @@ def _indent(text: str) -> list[str]:
     return [f"    {line}".rstrip() for line in text.strip("\n").splitlines()] or ["    (empty)"]
 
 
-def _value_cell(s: ItemScore) -> str:
-    if s.kind == "code":
+def _value_cell(s: ItemScore, item: Question | Code) -> str:
+    if isinstance(item, Code):
         code = s.answer.get("code")
         return "code" if isinstance(code, str) and code.strip() else "-"
+    if item.answers:
+        given = _given_values(s.answer)
+        labels = [same_label(a.label) for a in item.answers]
+        return "; ".join(_shown(given[label]) if label in given else "-" for label in labels)
     value = s.answer.get("value")
     return "-" if value is None else _shown(value)
 
 
-def sit_log(exam_dir: Path, spec: ExamSpec, values: dict[str, Any], hashes: dict[str, str | None], scores: list[ItemScore]) -> str:
+def _expected_cell(s: ItemScore) -> str:
+    if s.expected is None:
+        return "-"
+    if isinstance(s.expected, dict):
+        return "; ".join(f"{x:.6g}" for x in s.expected.values())
+    return f"{s.expected:.6g}"
+
+
+def sit_log(
+    exam_dir: Path,
+    spec: ExamSpec,
+    values: dict[str, Any],
+    hashes: dict[str, str | None],
+    scores: list[ItemScore],
+    run: int = 1,
+) -> str:
     """The readable report: a table, then each mismatch and review item's answer next to its solution."""
     counts = {k: sum(1 for s in scores if s.status == k) for k in ("match", "mismatch", "review")}
+    items = dict(item_numbers(spec))
     rows = [("item", "kind", "points", "status", "value", "expected", "detail")]
     for s in scores:
-        expected = "-" if s.expected is None else f"{s.expected:.6g}"
         first = s.detail.splitlines()[0] if s.detail else ""
-        rows.append((s.item, s.kind, f"{s.points:g}", s.status, _value_cell(s), expected, first))
+        rows.append((s.item, s.kind, f"{s.points:g}", s.status, _value_cell(s, items[s.item]), _expected_cell(s), first))
     widths = [max(len(row[i]) for row in rows) for i in range(len(rows[0]) - 1)]
     lines = [
-        f"forge exam sit {exam_dir}",
+        f"forge exam sit {exam_dir} (run {run})",
         f"spec.yaml sha256 {hashes.get('spec.yaml')} (the spec verify checked)",
         f"{len(scores)} items: {counts['match']} match, {counts['mismatch']} mismatch, {counts['review']} review",
         "",
     ]
     lines += ["  ".join(cell.ljust(w) for cell, w in zip(row, widths)) + "  " + row[-1] for row in rows]
-    items = dict(item_numbers(spec))
     for s in scores:
         if s.status == "match":
             continue
@@ -383,13 +516,16 @@ def sit_log(exam_dir: Path, spec: ExamSpec, values: dict[str, Any], hashes: dict
         lines += ["", f"=== {s.kind.capitalize()} {s.item} ({s.points:g} pts): {s.status}", *_indent(s.detail)]
         lines += ["--- solver's text", *_indent(str(s.answer.get("text") or ""))]
         if isinstance(item, Question):
-            lines.append(f"--- solver's value: {_value_cell(s)}")
+            lines.append(f"--- solver's value{'s' if item.answers else ''}: {_value_cell(s, item)}")
         else:
             lines += ["--- solver's code", *_indent(str(s.answer.get("code") or ""))]
         lines += ["--- solution", *_indent(render_text(item.solution, values))]
         if isinstance(item, Code):
             lines += ["--- reference code", *_indent(item.code)]
-        if s.expected is not None:
+        if isinstance(s.expected, dict) and isinstance(item, Question):
+            lines.append("--- answers: " + "; ".join(
+                f"{a.label}: {a.expr} = {s.expected[a.label]:.6g}" for a in item.answers))
+        elif s.expected is not None and isinstance(item, Question):
             lines.append(f"--- answer: {item.answer} = {s.expected:.6g}")
     return "\n".join(lines) + "\n"
 
@@ -401,32 +537,52 @@ def write_results(
     hashes: dict[str, str | None],
     scores: list[ItemScore],
     source: Source,
+    run: int = 1,
+    print_: str | None = None,
 ) -> str:
-    """Write ``sit.json`` and ``sit.log``, both bound to the verified sources by ``hashes``; the log.
+    """Write ``sit.json`` and ``sit.log``, and their copies ``sit-<run>.json`` and ``sit-<run>.log``; the log.
 
     ``source`` says who answered: ``claude`` (the solver) or ``reply`` (a file given with
-    ``--reply``). Only a ``claude`` sit counts as sat in the history.
+    ``--reply``); ``print_`` is the ``fingerprint`` of a ``claude`` run. Only a ``claude``
+    sit with the verified exam's fingerprint counts as sat in the history.
     """
     data = {
         "source": source,
+        "run": run,
+        "fingerprint": print_,
         "hashes": hashes,
         "counts": {k: sum(1 for s in scores if s.status == k) for k in ("match", "mismatch", "review")},
         "items": [asdict(s) for s in scores],
     }
-    (exam_dir / SIT_JSON).write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    log = sit_log(exam_dir, spec, values, hashes, scores)
-    (exam_dir / SIT_LOG).write_text(log, encoding="utf-8")
+    text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    log = sit_log(exam_dir, spec, values, hashes, scores, run)
+    for json_name, log_name in ((SIT_JSON, SIT_LOG), (f"sit-{run}.json", f"sit-{run}.log")):
+        (exam_dir / json_name).write_text(text, encoding="utf-8")
+        (exam_dir / log_name).write_text(log, encoding="utf-8")
     return log
 
 
-def sit_matches(exam_dir: Path, hashes: dict[str, str | None]) -> bool:
-    """True when ``exam_dir`` holds the ``sit.json`` of a ``claude`` sit scored against
-    these verify ``hashes``; false when it is missing or unreadable."""
+def next_run(exam_dir: Path) -> int:
+    """The number of the next sit of ``exam_dir``: one more than any ``sit-<k>.*`` kept."""
+    runs = [int(m.group(1)) for p in Path(exam_dir).glob("sit-*.*") if (m := re.fullmatch(r"sit-(\d+)\..+", p.name))]
+    return max(runs, default=0) + 1
+
+
+def sit_matches(exam_dir: Path, course_dir: Path) -> bool:
+    """True when ``exam_dir`` holds the ``sit.json`` of a ``claude`` sit whose fingerprint is
+    the verified exam's now (``verified_build``, then the solver's folder rebuilt); false
+    when it is missing, unreadable, from ``--reply`` or of other content."""
+    from forge.exam.render import verified_build
+
     try:
         data = json.loads((Path(exam_dir) / SIT_JSON).read_text(encoding="utf-8"))
     except (OSError, ValueError):  # missing, unreadable, not UTF-8 or not JSON: not sat
         return False
-    return isinstance(data, dict) and data.get("source") == "claude" and data.get("hashes") == hashes
+    if not (isinstance(data, dict) and data.get("source") == "claude" and data.get("fingerprint")):
+        return False
+    _, course, values = verified_build(exam_dir, course_dir)
+    spec = load_spec(Path(exam_dir) / "spec.yaml")
+    return data["fingerprint"] == paper_fingerprint(Path(exam_dir), course, spec, values)
 
 
 # --- CLI -------------------------------------------------------------------------------
@@ -443,12 +599,19 @@ def run_sit(exam_dir: Path, course_dir: Path, reply: Path | None = None) -> int:
         print(f"error: {exam_dir} is not a directory", file=sys.stderr)
         return 1
     saved = exam_dir / REPLY_NAME
-    for name in (SIT_JSON, SIT_LOG):  # a failed sit must not leave an old result behind
-        (exam_dir / name).unlink(missing_ok=True)
+    unreadable: Exception | None = None
     try:
-        # Read before the last sit's reply goes: --reply may name it, to score it again.
+        # Read before the last sit's files go: --reply may name one of them (sit.reply.txt,
+        # to score it again).
         given = None if reply is None else Path(reply).read_text(encoding="utf-8")
-        saved.unlink(missing_ok=True)
+    except (OSError, ValueError) as exc:
+        given, unreadable = None, exc
+    for name in (SIT_JSON, SIT_LOG, REPLY_NAME):  # a failed sit must not leave an old result behind
+        (exam_dir / name).unlink(missing_ok=True)
+    if unreadable is not None:
+        print(f"error: {unreadable}", file=sys.stderr)
+        return 1
+    try:
         state, course, values = verified_build(exam_dir, course_dir)
         spec = load_spec(exam_dir / "spec.yaml")
         if predates_marking(spec):
@@ -457,16 +620,22 @@ def run_sit(exam_dir: Path, course_dir: Path, reply: Path | None = None) -> int:
                 "a hint or an answer to score against; add them to every item, run forge verify, "
                 "then sit it"
             )
-        text = ask_solver(exam_dir, course, spec, values) if given is None else given
+        if given is None:
+            text, digest = ask_solver(exam_dir, course, spec, values)
+            print_: str | None = fingerprint(digest, spec, values)
+        else:
+            text, print_ = given, None
     except (OSError, ValueError, yaml.YAMLError, BuildError, RenderError, SitError) as exc:
-        saved.unlink(missing_ok=True)
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    saved.write_text(text, encoding="utf-8")
+    run = next_run(exam_dir)
+    for name in (REPLY_NAME, f"sit-{run}.reply.txt"):
+        (exam_dir / name).write_text(text, encoding="utf-8")
     answers = parse_reply(text, [n for n, _ in item_numbers(spec)])
     if answers is None:
         print(f"error: no JSON object of answers in the solver's reply (saved in {saved})", file=sys.stderr)
         return 1
     source: Source = "claude" if given is None else "reply"
-    print(write_results(exam_dir, spec, values, state["hashes"], score(spec, values, answers), source), end="")
+    log = write_results(exam_dir, spec, values, state["hashes"], score(spec, values, answers), source, run, print_)
+    print(log, end="")
     return 0
