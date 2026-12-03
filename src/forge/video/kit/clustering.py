@@ -28,15 +28,34 @@ def _means(points: np.ndarray, labels: np.ndarray, centres: np.ndarray) -> np.nd
     ])
 
 
-def _trail(start: np.ndarray, end: np.ndarray) -> Animation:
+def _seen(marker: VGroup) -> float:
+    """How much of a centre's cross shows, 0 (hidden) to 1, in the frame drawn."""
+    return min(1.0, max(float(m.get_stroke_opacity()) for m in marker.family_members_with_points()))
+
+
+class _Flash(ShowPassingFlash):
+    """A line flashing out of a centre, as much as the centre shows in that frame: none
+    out of a hidden centre, coming in with one that fades in during the same beat."""
+
+    def __init__(self, line: Line, marker: VGroup, **kwargs):
+        self._marker = marker
+        super().__init__(line, **kwargs)
+
+    def interpolate_mobject(self, alpha: float) -> None:
+        super().interpolate_mobject(alpha)
+        self.mobject.set_stroke(opacity=_seen(self._marker))
+
+
+def _trail(start: np.ndarray, end: np.ndarray, marker: VGroup) -> Animation:
     """A muted line drawn behind a centre moving from ``start`` to ``end`` (at the
-    same pace), fading as the centre arrives and gone after the step."""
+    same pace), fading as the centre arrives and gone after the step; as much as the
+    centre shows."""
     line = VMobject(stroke_color=ROLES["muted"], stroke_width=2)
     line.set_points_as_corners([start, start])
 
     def follow(m: VMobject, a: float) -> None:
         m.set_points_as_corners([start, start + a * (end - start)])
-        m.set_stroke(opacity=min(1.0, (1 - a) / 0.35))
+        m.set_stroke(opacity=min(1.0, (1 - a) / 0.35) * _seen(marker))
 
     return UpdateFromAlphaFunc(line, follow, remover=True)
 
@@ -57,7 +76,10 @@ class KMeans(VGroup):
     starting centres; by default k distinct points drawn with ``seed``),
     ``seed=0``, ``width=9``, ``height=6.2``, ``show_centres=True`` (False:
     start without the centres, which still move with the steps, unseen: no
-    line flashes from a hidden centre and no trail follows one).
+    line flashes from a hidden centre and no trail follows one; the flashes
+    and trails show as much as their centre does, frame by frame, so in the
+    beat that plays ``reveal_centres()`` they come in with the centres, in
+    whichever order the beat lists them).
 
     Attributes: ``data`` (the points, n x 2), ``axes`` (invisible, for
     ``c2p``), ``dots``, ``markers`` (the centres), ``colours`` (of the
@@ -112,8 +134,6 @@ class KMeans(VGroup):
             self._marker(c, colour) for c, colour in zip(self.centers, self.colours)
         ))
         self._centre_opacity = _opacities(self.markers)
-        # Set when the animation that shows them is made, as the steps' animations are.
-        self._centres_shown = show_centres
         if not show_centres:
             self.markers.set_opacity(0)
         self.add(self.axes, self.dots, self.markers)
@@ -149,10 +169,9 @@ class KMeans(VGroup):
         flashes, recolour = [], []
         for dot, j in zip(self.dots, labels):
             colour = self.colours[j]
-            if self._centres_shown:
-                line = Line(self.markers[j].get_center(), dot.get_center(), color=colour,
-                            stroke_width=2.5)
-                flashes.append(ShowPassingFlash(line, time_width=0.6))
+            line = Line(self.markers[j].get_center(), dot.get_center(), color=colour,
+                        stroke_width=2.5)
+            flashes.append(_Flash(line, self.markers[j], time_width=0.6))
             recolour.append(dot.animate.set_color(colour))
         return AnimationGroup(*flashes, *recolour, UpdateFromAlphaFunc(self.markers, show))
 
@@ -163,15 +182,16 @@ class KMeans(VGroup):
         trails, moves = [], []
         for marker, c in zip(self.markers, new):
             start, target = marker.get_center(), self.axes.c2p(*c)
-            if self._centres_shown and np.linalg.norm(target - start) > 1e-6:
-                trails.append(_trail(start, target))
-            moves.append(marker.animate.move_to(target))
+            if np.linalg.norm(target - start) > 1e-6:
+                trails.append(_trail(start, target, marker))
+            # Its place only, not its colour: the beat that reveals it fades it in.
+            moves.append(UpdateFromAlphaFunc(
+                marker, lambda m, a, s=start, t=target: m.move_to(s + a * (t - s))))
         self.centers = new
         return AnimationGroup(*trails, *moves)
 
     def reveal_centres(self) -> Animation:
         """Fade the centres in where they are (nothing changes if they show)."""
-        self._centres_shown = True
         return _Appear(self.markers, self._centre_opacity)
 
     def _wss(self) -> float:
