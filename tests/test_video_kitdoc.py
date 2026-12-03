@@ -48,6 +48,14 @@ def test_lists_every_public_block_of_every_module(capsys):
 
 
 @needs_manim
+@pytest.mark.parametrize("args", [[], ["regression"]])
+def test_the_listing_starts_with_how_to_continue_a_picture(capsys, args):
+    assert main(["video", "kit", *args]) == 0
+    head = capsys.readouterr().out.split("\n\n")[0]
+    assert "self.settle(" in head and "first frame" in head
+
+
+@needs_manim
 def test_one_module_shows_signature_summary_trackers_and_methods(capsys):
     assert main(["video", "kit", "regression"]) == 0
     out = capsys.readouterr().out

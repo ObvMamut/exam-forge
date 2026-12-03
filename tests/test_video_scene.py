@@ -456,6 +456,70 @@ def test_text_is_latex(styled):
     assert t.font_size == pytest.approx(styled.SMALL)
 
 
+def test_settle_applies_animations_at_once(styled, monkeypatch):
+    """No frame and no time: FadeIn adds, FadeOut removes, a Succession runs to its
+    end, and the updaters see the end state."""
+    sb = _scene_base()
+    from manim import RIGHT, Circle, DecimalNumber, FadeIn, FadeOut, Square, Succession, ValueTracker, config
+
+    monkeypatch.delenv("FORGE_SCENE_ID", raising=False)
+    config.dry_run = True
+    scene = sb.Lesson()
+    square, gone, tracker = Square(), Circle(), ValueTracker(0)
+    readout = DecimalNumber(0).add_updater(lambda d: d.set_value(tracker.get_value()))
+    scene.add(gone, readout)
+    scene.settle(FadeIn(square), Succession(square.animate.shift(RIGHT), FadeOut(gone)),
+                 tracker.animate.set_value(5))
+    assert scene.time == 0 and scene.renderer.num_plays == 0
+    assert square in scene.mobjects and gone not in scene.mobjects
+    assert square.get_center()[0] == pytest.approx(1.0)
+    assert square.get_stroke_opacity() == pytest.approx(1.0)
+    assert readout.get_value() == pytest.approx(5.0)
+
+
+def _kit_states(build, steps):
+    """The family state (points, colours, opacities) of a kit block after ``steps``
+    (a function of the block returning its animations) settled, and after they played."""
+    import numpy as np
+    from manim import VMobject, config
+
+    sb = _scene_base()
+    config.dry_run = True
+    states = []
+    for how in ("settle", "play"):
+        scene = sb.Lesson()
+        block = build()
+        scene.add(block)
+        for animation in steps(block):
+            scene.settle(animation) if how == "settle" else scene.play(animation, run_time=0.5)
+        states.append([(np.round(m.points, 5).tobytes(), m.get_fill_color().to_hex(),
+                        round(float(m.get_fill_opacity()), 4), round(float(m.get_stroke_opacity()), 4))
+                       for m in scene.get_mobject_family_members()
+                       if isinstance(m, VMobject) and m.has_points()])
+    return states
+
+
+@pytest.mark.parametrize("name", ["knn", "bars", "shuffle"])
+def test_settle_leaves_a_kit_block_as_playing_it_does(styled, monkeypatch, name):
+    import numpy as np
+
+    from forge.video.kit.classif import KnnPlot, SplitShuffle
+    from forge.video.kit.data import ContingencyBars
+
+    monkeypatch.delenv("FORGE_SCENE_ID", raising=False)
+    points = np.random.default_rng(0).normal(size=(12, 2)).round(2)
+    cases = {
+        "knn": (lambda: KnnPlot(points, [0, 1] * 6, (0.1, 0.2)),
+                lambda b: [b.grow(1), b.grow(4), b.reveal_readout()]),
+        "bars": (lambda: ContingencyBars([[3, 5], [6, 2], [4, 4]], ["a", "b", "c"], ["0", "1"]),
+                 lambda b: [b.to_proportions()]),
+        "shuffle": (lambda: SplitShuffle(20, 5, errors=[0.2, 0.4]),
+                    lambda b: [b.reshuffle(np.random.default_rng(1)), b.reshuffle(np.random.default_rng(2))]),
+    }
+    settled, played = _kit_states(*cases[name])
+    assert settled == played
+
+
 def test_lesson_reads_its_cues(restore_style, timed_project, monkeypatch):
     sb = _scene_base()
     from manim import config
@@ -1069,6 +1133,74 @@ def test_scenes_in_two_files_render_and_get_their_sheets(tmp_path, capsys):
     assert render(tmp_path, jobs=2) == 0
     out = capsys.readouterr().out
     assert "render: good" in out and "render: other" in out
+
+
+_CONTINUED = textwrap.dedent(
+    """
+    import numpy as np
+    from manim import *
+    from forge.video.kit.data import ContingencyBars
+    from forge.video.kit.classif import KnnPlot
+    from forge.video.scene_base import Lesson
+
+    POINTS = np.random.default_rng(0).normal(size=(12, 2)).round(2)
+
+
+    def blocks():
+        bars = ContingencyBars([[3, 5], [6, 2], [4, 4]], ["a", "b", "c"], ["0", "1"], width=6, height=3)
+        knn = KnnPlot(POINTS, [0, 1] * 6, (0.1, 0.2), width=6, height=3)
+        VGroup(bars, knn).arrange(DOWN, buff=0.3)
+        return bars, knn
+
+
+    class Played(Lesson):
+        def construct(self):
+            bars, knn = blocks()
+            self.add(bars, knn)
+            self.play(bars.to_proportions(), Succession(knn.grow(1), knn.grow(4)), run_time=1)
+            self.wait(0.5)
+
+
+    class Settled(Lesson):
+        def construct(self):
+            bars, knn = blocks()
+            self.add(bars, knn)
+            self.settle(bars.to_proportions(), knn.grow(1), knn.grow(4))
+            self.wait(0.5)
+    """
+)
+
+
+def _frame(video: Path, out: Path, last: bool):
+    import numpy as np
+    from PIL import Image
+
+    where = ["-sseof", "-0.1"] if last else []
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *where, "-i", str(video), "-update", "1",
+                    "-frames:v", "1" if not last else "100", str(out)], check=True)
+    return np.asarray(Image.open(out).convert("L"), dtype=float)
+
+
+@pytest.mark.slow
+@needs_manim_stack
+def test_a_settled_scene_starts_where_the_played_one_ends(tmp_path):
+    """The first frame of a scene that settles kit animations is the last frame of a
+    scene that played them: no earlier state flashes at the cut."""
+    import sys
+
+    from forge.video.util import _run
+
+    (tmp_path / "scenes.py").write_text(_CONTINUED, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k != "FORGE_SCENE_ID"}
+    videos = {}
+    for cls in ("Played", "Settled"):
+        _run([sys.executable, "-m", "manim", "-ql", "--disable_caching", "--progress_bar", "none",
+              "--media_dir", str(tmp_path / f"m_{cls}"), "scenes.py", cls],
+             cwd=tmp_path, env=env, capture_output=True)
+        videos[cls] = next((tmp_path / f"m_{cls}").glob(f"videos/scenes/*/{cls}.mp4"))
+    end = _frame(videos["Played"], tmp_path / "played_last.png", last=True)
+    start = _frame(videos["Settled"], tmp_path / "settled_first.png", last=False)
+    assert abs(end - start).mean() < 0.5 and abs(end - start).max() < 40
 
 
 @pytest.mark.slow

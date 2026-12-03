@@ -13,6 +13,12 @@ placed on the sentences::
             self.play(self.camera.frame.animate.scale(0.6).move_to(eq))
             self.finish()               # hold the last frame until the voice ends
 
+A scene that continues the previous scene's picture rebuilds it: it builds
+the blocks again and ``settle``s the animations that brought them there
+(``bars.to_proportions()``, ``knn.grow(4)``, ``reveal_*()``), which applies
+them before the first frame, with no frame written and no time spent, so the
+cut shows no earlier state.
+
 Rendered alone with ``manim`` (no ``FORGE_SCENE_ID``) a scene has one cue at 0
 and no budget: ``at`` does not wait, every beat (``beat(0, ...)`` too) lasts
 ``DEFAULT_BEAT``.
@@ -35,6 +41,7 @@ from manim import (
     DL, UR, Animation, DecimalNumber, MarkupText, MathTex, Mobject, MovingCameraScene,
     SingleStringMathTex, Text, config,
 )
+from manim.animation.animation import prepare_animation
 
 from forge.video.spec import SceneTiming, read_timings
 from forge.video.style import apply_style
@@ -262,6 +269,29 @@ class Lesson(MovingCameraScene):
             )
         self.play(*animations, run_time=self.until(k), **kwargs)
         self.check_layout()
+
+    def settle(self, *animations: Animation) -> None:
+        """Apply ``animations`` at once, one after another: each runs to its end state
+        with no frame written and no time spent, updaters included.
+
+        For a scene that continues the previous picture: rebuild its blocks, then
+        settle the animations that brought them to where the last scene left them,
+        before the first ``beat``, even methods that exist only as animations
+        (``to_proportions()``, ``grow(k)``, ``reveal_*()``, ``reshuffle(rng)``). Any
+        animation works, ``.animate`` and a kit method's ``AnimationGroup`` or
+        ``Succession`` too. Like any animation, each one is built when called, from
+        the state at that time: ``self.settle(km.assign())`` then
+        ``self.settle(km.move())``, not ``self.settle(km.assign(), km.move())``,
+        when one must see the other's end.
+        """
+        for animation in animations:
+            animation = prepare_animation(animation)
+            self.add_mobjects_from_animations([animation])  # what play() would add
+            animation._setup_scene(self)
+            animation.begin()
+            animation.finish()
+            animation.clean_up_from_scene(self)
+            self.update_mobjects(0)
 
     def finish(self) -> None:
         """Hold the last frame until the narration ends; note a scene that runs over."""
