@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from forge.video import kitdoc
 from forge.video.assemble import assemble, srt_cues
 from forge.video.check import check
 from forge.video.frames import frames
@@ -72,3 +73,4 @@ def register(sub: argparse._SubParsersAction) -> None:
     add("check", "list static scenes, play counts and the total duration",
         lambda a: check(a.dir))
     add("build", "run tts, render, assemble and frames", lambda a: build(a.dir))
+    kitdoc.register(steps)
