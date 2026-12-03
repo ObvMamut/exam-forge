@@ -1,354 +1,518 @@
 ---
 name: video
-description: Use when the user wants a narrated video lecture (voice-over, animated maths, subtitles) on a topic or chapter of a course pack, or wants an existing video's narration, timing, scenes or frames fixed and re-rendered.
+description: Use when the user wants a narrated video lecture (voice-over, animated maths, subtitles) on a chapter or topic of an exam-forge course pack, a recap video of the whole course, or wants an existing video's narration, timing, scenes or frames fixed and re-rendered.
 ---
 
 # Narrated video lecture
 
 ## Overview
 
-`/video <topic>` makes an 8–12 minute narrated lecture: a voice reads your script, manim
-animations follow the voice sentence by sentence, and subtitles come from the script.
-`forge` does the exact parts (speech synthesis, rendering timed to the audio, assembly,
-subtitles, keyframes). You do the judgment: what to teach, how to say it, what to show,
-and checking every frame.
+`/video <chapter>` makes one chapter into a 15–20 minute narrated video in the style of
+3Blue1Brown: maths coloured by meaning, pictures that move while the voice explains them,
+almost no text. `forge` does the exact parts (voice checked against its transcript,
+timings, rendering, subtitles, chapters, contact sheets); you teach and draw.
 
-A video is only as good as its worst frame. Overlapping text, a formula cut at the edge
-or a LaTeX glyph error is visible to every viewer for the whole scene: you view every
-keyframe and fix what you see before you report.
+**Arguments:** `<chapter number | topic | recap> [--course <dir>]`. The course pack is
+`course/` unless `--course` names another directory. A topic is matched against the
+blueprint's chapter titles; ask if it matches none or several.
 
-**Arguments:** `<topic>`: a chapter number, a lecture folder name (`NN-slug`) or a topic
-in words. The course pack is `course/` in the current directory unless `--course` names
-another directory. Output: `videos/NN-slug/` in the current directory.
+```
+videos/                 # in the current directory
+  voice.yaml            # engine, voice, speed, lang: settled on the course's first video
+  pronunciation.yaml    # word -> how the voice must say it
+  video_style.yaml      # the course's role table and decimal separator
+  NN-slug/              # a chapter video (NN: chapter number, two digits); recap/ for the recap
+    video.yaml  scenes.py                                                     # you write these
+    audio/  timings.json  render/  build/  frames/  lecture.mp4  lecture.srt  # forge writes these
+```
+
+**Words used below.** The *slides doc* and the *chapter doc* are the chapter's `doc_ids`
+of kind `slides` (this year's deck) and `chapter` (the course's revision sheet).
+*Sentence n* counts from 1 within its scene, as `tts`, the contact sheets and the
+reviewer count. `<scratch>` is your scratchpad. A chapter video has 170–250 sentences;
+`tts` makes and checks one every 5–10 s on the CPU: run it in the background.
 
 ## Hard rules
 
-- **Everything you write goes in `videos/NN-slug/`** (scratch files in your scratchpad).
-  It holds private course material: never copy any of it into a git repository.
-- **Never quote personal data** from lab docs: names, student numbers, e-mails.
-- **Notation is the course's**: the symbols, names and conventions of its sheets and
-  corrections, never a textbook's. Narration language = `course.yaml` `language`.
-- **Lab docs:** a `statement` variant gives exercise text only; code style comes from
-  `student` and `solution` variants.
-- **Every number on screen is recomputed** (Python), never copied blind. When a
-  correction is itself wrong (its pattern's `pitfalls` flag it), teach the right version.
-- **No report before every keyframe has been viewed** (step 6).
+- **Everything you write goes in `videos/`** (scratch files in `<scratch>`): a video is
+  private course material, never copied into any git repository.
+- **Never name a person connected with the course** (teachers, authors, students) nor
+  copy a slide's title page or footer. Names of mathematics are fine (Bayes' rule).
+- **One language** (`course.yaml` `language`) and **one notation**: the chapter's
+  `notation` in the blueprint, then the slides doc's, then the chapter doc's.
+- **Every number is recomputed in Python, every proof line re-derived** before it is said
+  or drawn: extracted PDF text loses signs, bars, hats and exponents.
+- **Sources can be wrong.** A `% slide error:` line, a pitfall that flags an official
+  solution, a line that does not re-derive: teach the correct form and say in one
+  sentence what the slide or the correction prints.
+- **`forge video tts` always runs with its transcript check.** `--no-qc` is for hearing a
+  sentence in scratch, never for a video someone will watch.
+- **No report before every contact sheet is read** (step 7) and the review run (step 9).
 
-## 0. Toolchain and voice
+## The look
 
-The narrator speaks the course's language. Pick the voice from `course.yaml` `language`:
+Each rule has its reason and what it looks like on a contact sheet (step 7).
 
-| `language` | voice |
-|---|---|
-| `fr` | `fr_FR-siwis-medium` |
-| `en` | `en_US-lessac-medium` |
-| any other | a `medium` voice of that language from the piper voice list (`voices.json` of `rhasspy/piper-voices` on Hugging Face), named `<locale>-<name>-medium`, e.g. `de_DE-thorsten-medium` |
+**1. One moving picture carries each scene.** Decide what the viewer *sees change*
+before writing a word; the narration describes it while it happens. Bad: "three bullets:
+the error, the threshold, the Bayes rule" (a slide read aloud). Good: "the threshold
+slides right: one error area shrinks, the other grows, their sum on a readout falls".
 
-```bash
-forge setup-video --voice <voice>   # must exit 0; it downloads the voice once
-```
+**2. A formula never sits alone on black.** During a derivation or a computation the
+picture it is about stays on screen, smaller, beside or below the formula, and each step
+changes it where it can (« t* ≈ 1,42 » appears, the threshold slides to 1,42): a symbol
+is tied to a shape only while both are in sight. Bad: a lone « t* ≈ 1,42 » in the void.
 
-If a tool is missing, stop and tell the user the command it prints (some need root).
+**3. Sizes.** The frame is 14.2 × 8 units; keep 0.5 unit from its edges. The formula
+being derived spans 50–80 % of the width; a picture, or a group taken as one, 50–90 % of
+the width or 60–90 % of the height. Text is `BODY` or `SMALL`, never smaller on screen
+(it blurs at 720p). Every picture of a scene is placed before its first sentence ends.
 
-## 1. Outline
+**4. Show only what the narration has named.** Build pictures with later elements
+hidden; reveal each in the sentence that names it. A kit block takes a flag that starts
+it without them and a method that reveals them
+(`TwoDensities(..., show_errors=False)`, then `two.reveal_errors()`; `forge video kit
+<Block>` lists them). Bad: error areas shaded two scenes before "error" is said.
 
-Pick `NN-slug`: `NN` = the blueprint chapter number of the topic (`chapters[].n`, two
-digits), `slug` = the topic in kebab-case in the course's language.
+**5. The picture never changes without the sentence saying so, and changes in every
+sentence.** Write each sentence for the change it accompanies (« le seuil recule : la
+zone rose s'étend »). Nothing stays still more than 6 s. Prefer changes that last (a
+term turns `highlight`; the camera moves in) over flashes, invisible on the sheets.
 
-- **If `lectures/NN-*/lecture.json` exists, it is the outline**: follow its steps in
-  order, with the same examples, exam steps and traps.
-- **Otherwise build the outline from the course pack:**
-  1. the chapter doc(s) of the topic (`sources/docs/chNN.txt`), for definitions,
-     notation and the running example;
-  2. the lab docs in the chapter's `doc_ids`, for the practical side;
-  3. the blueprint patterns with this `chapter`, most frequent first, with their
-     `pitfalls`;
-  4. the correction items in those patterns' `occurrences`: open
-     `sources/docs/<doc>.txt` and read each item and its solution.
+**6. At most two short lines of text**, a formula counting as one; no titles, headers or
+bullets (reading competes with listening); words are labels on what they name.
 
-  A topic the chapter docs do not cover (a chapter added for it in the blueprint) is
-  built from its lab and correction docs plus standard material, written in the
-  course's notation.
+**7. Proofs: one move per transform, every named line on screen.** A result appears by
+`TransformMatchingTex` from the line before it, never by `Write` of the finished line.
+Write the proof one line per algebraic move, re-derived; for each pair of lines mark what
+stays (same TeX: it flies to its new place), what goes and what comes; play one transform
+per move, during the sentence that names it. Every line a sentence names is on screen in
+that sentence, the graded move included. Bad: « les exponentielles disparaissent » over a
+line with no exponential. State each hypothesis on screen and in words before using it
+(« les deux classes ont la même variance »): unstated, the result is a false claim.
 
-The outline, in this order:
+**8. Parameters move.** When the narration says "as θ grows", θ grows on screen (a
+`ValueTracker`, or a block's tracker or method), and a readout shows it.
 
-| Part | Content | Share |
-|---|---|---|
-| Title | what the video covers, in one breath | 20–30 s |
-| Intuition | the problem on one running example, before any formula | ~15 % |
-| Formulas | definitions and results built up one line at a time; the derivation of each result an exam asks to show | ~35 % |
-| Worked examples | 1–3 real correction items, numbers and wording from the papers, solved step by step | ~25 % |
-| Traps | the blueprint pitfalls of the topic, one line each | ~10 % |
-| Summary | the 3–4 things to remember | 20–30 s |
+**9. The camera points, sized from its target.** Zoom so that what the sentence talks
+about is whole on screen with a margin: frame width = max(1.25 × target width, 16/9 ×
+1.25 × target height), centred on it (`zoom_to`, worked example), never a fixed
+`scale(0.5)`, which cuts what is bigger than half the frame. On a formula, zoom only when
+the frame's edges fall between parts and the named part stays on screen all sentence long;
+otherwise light the part (`highlight`) and scale it up. A cut formula is a defect.
 
-Every pattern with two or more occurrences gets screen time. Write the outline as a
-list of scenes (one idea each) before writing any narration.
+**10. One colour per object, in formulas and pictures, for the whole course.** A formula
+term takes the role the kit block gives the same object: `forge video kit <Block>` lists
+each part's roles (`curves (VGroup; class0, class1)`, `marker (...; param)`). Write the
+role table once in `videos/video_style.yaml` (step 0): the threshold's marker is `param`,
+so `t`, `t^\star`, `1{,}42` are `param` in every formula; π0, f0, μ0 are `class0`
+everywhere; a value keeps its colour through a transform (`0{,}7` → the 7 of `7/3`). No
+colour constants. When two blocks give one object two roles, use one block.
 
-## 2. Script: `video.yaml`
+**11. Numbers follow the narration's language.** `decimal: ","` in `video_style.yaml`
+makes the kit print `1,42`; your numbers: `forge.video.style.number(value, places)`, or
+`1{,}42` in `tex`. **12. The recap is a picture:** the key pictures as one group, each
+with its formula.
+
+## 0. Once per course: voice, pronunciation, role table
+
+Shared by every video of the course, so that all sound and look the same; skip what
+exists. **`videos/voice.yaml`:** the only engine today is `piper`, with the voice of
+`course.yaml` `language`: `fr_FR-siwis-medium` (fr), `en_US-lessac-medium` (en), else a
+`medium` voice of the language from `voices.json` of `rhasspy/piper-voices` on Hugging
+Face. Run `forge setup-video --engine <engine> --voice <voice>` (must exit 0); if a tool
+is missing, stop and tell the user the command it prints.
 
 ```yaml
-title: <topic title>
-voice: <voice>         # the voice of step 0, from course.yaml language
-quality: m             # 720p; h = 1080p
-length_scale: 1.25     # speaking pace: > 1 is slower (1.0 = the voice's default)
-scenes:
-  - id: s01-intro      # sNN-<slug>: scenes play in file order
-    cls: Intro         # the scene class in scenes.py
-    narration: >-
-      First sentence.
-      Second sentence.
+engine: piper
+voice: fr_FR-siwis-medium
+speed: 0.8      # 1 is the voice's own pace
+lang: fr        # the language the transcript check listens for
 ```
 
-**Narration is written as it is spoken**, in the course's language:
+**Speed is settled once, on the course's first video, and never changed afterwards**: it
+is in every clip's cache key, so a change re-synthesises and re-renders every finished
+video. After `tts` on 3–4 scenes, aim for **145–165 words per minute overall**; above, lower
+`speed` by 0.05 (`fr_FR-siwis-medium`: 178 at 0.95, 167 at 0.85, 155–161 at 0.8).
 
-- Numbers, symbols and formulas in words: "x indice i", "pi de x", "un demi",
-  "zéro virgule quarante-cinq", "trente pour cent" in French; "x sub i", "pi of x",
-  "one half", "zero point four five", "thirty percent" in English. No digits, symbols,
-  Greek letters, code or abbreviations: the voice misreads them and they end up in the
-  subtitles.
-- One idea per sentence. A sentence ends with `.` `?` or `!` and a space: each sentence
-  is one subtitle cue **and** one animation cue (step 3). No abbreviation with a period
-  ("e.g.", "c.-à-d."): it splits a cue in two.
-- Use `>-` blocks (a `:` in plain YAML text breaks the file).
-- Budget: about 140 words per minute, 8–12 min in total, every scene 20–60 s.
+**`videos/pronunciation.yaml`**: words the voice says wrong, mapped to a spelling it says
+right (whole words, case-sensitive); `{}` at first, copied into each new `video.yaml`. A
+later entry re-synthesises only the sentences containing the word; finished videos keep
+their copy and are not rebuilt (their clips passed the check).
 
-**Measure before writing any scene.** Durations come from the real voice, not from
-word counts:
+**`videos/video_style.yaml`**: the role table, the decimal separator, extra roles. Roles:
+`data`, `param` (parameters, thresholds, values), `model` (fitted curves, decision rules),
+`error`, `class0`, `class1`, `highlight` (pointed at now), `muted` (axes, earlier steps).
+Write which object takes which role, as the kit blocks you use colour it:
+
+```yaml
+# class0 / class1: everything of one class: pi_c, f_c, mu_c, sigma_c, its density, its points
+# param: the threshold t, t* and their values; sigma, shared by both classes
+# error: the error areas and probabilities · model: the posterior and its logistic curve
+decimal: ","
+roles: {}         # extra roles, e.g. class2: "#CD853F" (or a manim name: BLUE_D)
+```
+
+## 1. Read the sources
+
+Read everything before writing a sentence, in this order: the video teaches what the
+course teaches, in its order, with its examples and its symbols.
+
+1. `course.yaml` (`language`); `blueprint.json`: the chapter (`n`, `title`, `doc_ids`,
+   `notation`, `out_of_scope`) and every pattern with `chapter == n` (`description`,
+   `examples`, `occurrences`, `pitfalls`, `refs`, `source`, `in_slides`, `out_of_scope`).
+2. **The slides doc** (`sources/docs/<id>.txt`), in full: the primary source. Pages start
+   `--- page N ---`; a picture page carries its transcript after `[transcribed from the
+   image on this page]`. Note the order of ideas, the running examples with their data,
+   every definition, property and proof with its page, every `% slide error:` line and
+   out-of-syllabus marker.
+3. **The chapter doc**: the proofs the slides skip, its equation numbers and warnings.
+   Where it differs from the slides on order or examples, the slides win.
+4. **Every occurrence of the chapter's patterns**: the correction doc at that item (the
+   question, its data, the full solution). A `source: slides` pattern has no occurrence:
+   read the slide pages of its `refs`.
+5. `lectures/NN-*/lecture.json`, if it exists: reuse its derivations, exam steps and
+   traps; still recompute what you show.
+
+A formula that matters and has no transcript: render its page (`pdftoppm -r 130 -png -f
+N -l N <pdf> <scratch>/<doc-id>`, `<pdf>` from `sources/manifest.yaml`) and read it.
+**No chapter doc:** the slides alone; derive the proofs they skip yourself. **No slides
+doc:** the chapter doc is the primary source, and the slide-only rules (slide order,
+`in_slides`, slide errors) do not apply. **Neither:** build from the labs and correction
+items, and say in the first scene that this part is not in the course notes.
+
+## 2. Outline
+
+**Know the pictures you can have before planning them:**
 
 ```bash
-forge video tts videos/NN-slug
-python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); [print(f"{k:28s}{v:6.1f}") for k,v in d.items()]; print("total", round(sum(d.values())/60, 2), "min")' videos/NN-slug/durations.json
+forge video kit             # every block: constructor, summary, trackers, parts, methods
+forge video kit <module>    # one module, e.g. regression
+forge video kit <Block>     # one block: its whole docstring, with a usage example
 ```
 
-Every scene 20–60 s and the total 8–12 min (aim for 9–11.5: rendering never shortens
-a scene). Fix the words, then re-run. **Settle the narration now**: any later edit of
-`video.yaml` re-synthesises every scene and makes every render stale.
+A block's `parts` line names its coordinate system (`two.plane.c2p(x, y)` is the point
+at (x, y)) and its parts' roles. Read the whole docstring of each block you consider:
+what it shows, what each method animates, the maths it draws (when a single threshold is
+the Bayes rule). Never guess a block's API or maths from its name.
 
-## 3. Scenes: `scenes.py`
+`<scratch>/outline.md`, per scene: id, the picture that moves, the block or primitives,
+the source (slide page, equation, correction item, pitfall), the part. Check it:
 
-Start from this header. It sets the LaTeX template, the palette, and a `Lesson` base
-class with sentence cues and an automatic layout check.
+**A chapter video: 15–20 minutes, 2,400–3,000 words, 30–45 scenes of 15–45 s.**
+
+| Part | What the scenes do | Share |
+|---|---|---|
+| Question | the slides' running example and its question, as a picture; no formula | ~5 % |
+| The idea | the answer's idea on that example: the picture moves until the answer is visible, before any symbol | ~15 % |
+| Definitions | each definition: the picture, then its formula assembled from parts sitting on the picture's pieces | ~20 % |
+| Proofs | each derivation the exams ask ("show that", "derive"), rule 7 | ~20 % |
+| Exam items | 2–3 real exam items, most frequent patterns first: the data drawn, the solution worked on screen, the answer in the correction's form; then one exam-style item per `source: slides` pattern on the slides' example, announced as taught this year and not asked yet | ~20 % |
+| Past papers | the `in_slides: false` patterns (asked by past papers, taught by no slide this year), in a part whose first sentence says so and names the papers; none: the share goes to the proofs | ~5 % |
+| Traps | the chapter's pitfalls: the wrong move as students make it, then the right one | ~10 % |
+| Recap | the key pictures as one group, each with its formula (rule 12) | ~5 % |
+
+Follow the slides' order and running examples, same data (recomputed). Every pattern
+with two or more occurrences gets screen time. An `out_of_scope` topic (the chapter's
+list, or a pattern with `out_of_scope: true`): one sentence at most, saying so.
+`chapter:` on each part's first scene lets the viewer jump to the exam items.
+
+**A recap video** (`videos/recap/`; sources: the `slides` doc with `meta.recap: "true"`,
+in no chapter's `doc_ids`, and each chapter's blueprint): 10–15 minutes, 1,600–2,400
+words, one part per chapter in course order (sized by its exam occurrences), each one
+picture with the 2–3 results to remember and the formulas the exams use; no proofs.
+
+## 3. Narration: `video.yaml`
+
+`video.yaml`: `title`, the four lines of `voice.yaml`, `quality: l` (`m` for the final
+build), the copy of `pronunciation.yaml`, and `scenes` (`id` `sNN-<slug>` in play order,
+`cls`, `chapter` on a part's first scene, `narration` as a `>-` block; worked example).
+
+**Write it as it is spoken.** The transcript check must hear every number, minus sign and
+power of a sentence, in order.
+
+| On screen | French | English |
+|---|---|---|
+| n − 1 | n moins un | n minus one |
+| σ² | sigma au carré | sigma squared |
+| 10⁻³ | dix puissance moins trois | ten to the power minus three |
+| 0,45 | zéro virgule quarante-cinq | zero point four five |
+| P(Y = 1 ∣ x) | la probabilité que Y vaille un sachant x | the probability that Y equals one given x |
+
+- **No digits, symbols, Greek letters or abbreviations** (misread, and shown in the
+  subtitles). Outside French and English the check compares digits as digits: write such
+  a number in digits, with its spoken form in `pronunciation`.
+- **What the check counts.** « un » and « une » are always the number one: an article the
+  transcriber drops or changes fails the clip. Powers are « au carré », « au cube »,
+  « puissance n ». « moins » is always a minus sign (« au minimum », not « au moins »).
+- **One idea per sentence, 8–20 words**: one subtitle, one move. No filler of 4–5 words
+  (« Écrivons la règle de Bayes. »): say the rule's content while it is written.
+- **Say what a formula means, never its glyphs.** Bad: « On classe en un quand pi un fois
+  f un dépasse pi zéro fois f zéro ». Good: « On prédit la classe un où sa densité
+  pondérée dépasse celle de la classe zéro ».
+- **One reading only.** « un plus un demi logarithme de sept tiers » reads two ways,
+  « un plus la moitié du logarithme de sept tiers » one. No word in two senses side by
+  side (« droite », the line, near « à droite »). « classé un, à tort » is heard « hein »:
+  « passe à tort en classe un ». « cette aire » is heard « ces terres »: « cette zone ».
+- **Talk about the picture** (« la zone rose rétrécit », while it shrinks); never read a
+  header (« À retenir : »); spell compounds as the dictionary does (« écart-type »).
+
+**Budget the words from the measured voice** (step 4 on the first 3–4 scenes): a scene of
+n sentences lasting s seconds holds about `(s − 1 − 0.4 (n − 1)) × words per second`
+words. Settle the narration before writing scenes: an edited sentence moves later cues.
+
+## 4. Voice: `forge video tts`
+
+`forge video tts videos/NN-slug` synthesises and checks one clip per sentence (three
+seeds; only a sentence failing all three is reported), cached by spoken text and voice
+settings. It writes `audio/`, `timings.json`, each scene's duration and words and the
+words per minute, and exits 0 when all passed. Check: scenes 15–45 s, total 15–20 min.
+
+**A failure** prints `scene <id>, sentence <n>: expected "…" heard "…" (<reason>)` and
+the take's file. You cannot listen: decide from the heard text, one action per case.
+
+| Reason, and what the heard text shows | Action |
+|---|---|
+| `numbers differ`; it says another value, sign or power, or leaves one out | Reword: say the number another way, or split the sentence; a misread term gets a `pronunciation` entry |
+| `numbers differ`; it is the same reading in a notation the check does not read (« 10-3 » for « dix puissance moins trois », « N(0,1) » for « N de zéro, un ») | Paste the printed `qc_accept` entry into `video.yaml` |
+| `numbers differ: expected 1, heard none` (or one 1 short); an « un »/« une » of the sentence is missing or changed | Reword with another determiner (« la », « cette », « chaque »); never `qc_accept` |
+| `word error rate … > 0.2` | Reword the misheard words; a misread term gets a `pronunciation` entry |
+| `a sentence of at most 3 words must be heard exactly` | Make the sentence 8–20 words long |
+| `speaking rate …x the median` | The take stretched or rushed, often on a long number or abbreviation: reword (`qc_accept` cannot clear it) |
+
+Never `qc_accept` a different word or number: an accepted mistake is a wrong statement
+said with confidence. A new `pronunciation` entry goes into `videos/pronunciation.yaml`
+too.
+
+## 5. Scenes: `scenes.py`
+
+One class per scene, named as its `cls`, subclassing `Lesson` (background, LaTeX, the
+course's colours, sentence starts, layout check). Its timing calls, sentences from 1:
+
+| Call | What it does |
+|---|---|
+| `self.beat(k, *anims)` | plays `anims` from now until sentence k + 1 starts: called as sentence k starts, they fill it |
+| `self.at(k)` | waits until sentence k + 1 starts (nothing if it has) |
+| `self.play(*anims, run_time=s)` | a move of fixed length, before the `beat` that ends the sentence |
+| `self.finish()` | holds the last frame to the end of the narration; always last |
+
+Two moves in sentence k: `self.play(first, run_time=1.5)`, then `self.beat(k, second)`.
+The last sentence has no `beat`: `play` moves that end before the voice does, then
+`finish()`.
+
+- `tex(*parts, roles={substring: role})` builds a formula; each occurrence of a role
+  substring becomes its own part in its role's colour. It raises when a role substring
+  does not occur; one right after `_` or `^` stays inside its neighbour, uncoloured.
+  `text(s, size=BODY)` builds words. Never `Text`, `MathTex` or colour constants.
+- **A derivation is a list of `tex` lines chained by `TransformMatchingTex`**, which
+  matches parts by TeX string: write each piece that survives as its own part with the
+  same TeX in both lines, with the same `roles` on every line. Print
+  `[p.tex_string for p in formula]` to find a part.
+- **Kit blocks: build at the final size, place, then animate.** `width`/`height` keep
+  labels at their font size; measure `block.width`/`.height` after building (labels can
+  stick out); never scale a block down (its labels fall under `SMALL`).
+- **Drive a block only through its methods and trackers** (`block.<tracker>.animate.
+  set_value(...)`, `FadeIn(block)`, `block.animate.move_to(...)`): animating a part pulls
+  it out of the block and stops its updates. Reading a part's position is fine.
+- **When no block fits**, manim primitives (`Axes` with `axis_config={"color":
+  ROLES["muted"]}`, `ValueTracker`, `always_redraw`) coloured from `ROLES` read inside
+  `construct`. A mobject subclass of yours never stores data under a manim name
+  (`points`, `color`, `width`, `height`, `name`, `target`).
+- Two `.animate` calls on one mobject, built before either plays, share the last target:
+  build the second after the first has played.
+
+**Worked example**: one scene of a rendered video. Its entry in `video.yaml`:
+
+```yaml
+  - id: s03-bayes
+    cls: Bayes
+    chapter: La règle de Bayes
+    narration: >-
+      On prédit la classe un où sa densité pondérée dépasse celle de la classe zéro.
+      Supposons que les deux classes aient la même variance, sigma au carré.
+      Écrites en entier, les densités sont des exponentielles de même constante.
+      La constante se simplifie, et le logarithme efface les exponentielles.
+      Les termes en x au carré s'annulent, grâce à la variance commune.
+      Il reste le seuil : le milieu des moyennes, décalé vers la classe rare.
+```
 
 ```python
-from pathlib import Path
+import math
 
 import numpy as np
 from manim import *
 
-from forge.video.pipeline import load_spec, split_sentences
-from forge.video.scene_base import NarratedScene
+from forge.video.kit.classif import TwoDensities
+from forge.video.scene_base import Lesson
+from forge.video.style import ROLES, tex
 
-# T1 + lmodern: accents, and text-mode < > print as < > (the default prints ¡ ¿).
-TEMPLATE = TexTemplate()
-TEMPLATE.add_to_preamble(r"\usepackage[T1]{fontenc}\usepackage{lmodern}")
-config.tex_template = TEMPLATE
+MU0, MU1, SIGMA, PI0 = 0.0, 2.0, 1.0, 0.7          # X | Y=c ~ N(mu_c, sigma²), P(Y=0) = pi0
+T_STAR = (MU0 + MU1) / 2 + SIGMA**2 / (MU1 - MU0) * math.log(PI0 / (1 - PI0))  # 1.4236
+rng = np.random.default_rng(7)
+Y = (rng.random(200) < 1 - PI0).astype(int)                   # class 1 with probability 0.3
+X = rng.normal(np.where(Y == 1, MU1, MU0), SIGMA)             # each point drawn from its class
 
-ACC, GOOD, BAD, MUTED = YELLOW, GREEN_C, RED_C, GREY_B   # + one colour per topic object
-BODY, SMALL = 34, 28                                      # font sizes; never below 24
-SPEC = load_spec(Path.cwd())                              # manim runs in the video dir
-TEXTLIKE = (Text, MarkupText, SingleStringMathTex, DecimalNumber)
-
-
-class Lesson(NarratedScene):
-    """NarratedScene + sentence cues + a layout check after every play()."""
-
-    def setup(self):
-        scene = next(s for s in SPEC.scenes if s.cls == type(self).__name__)
-        sentences = split_sentences(scene.narration)
-        total, done, self.cues = sum(map(len, sentences)), 0, []
-        for s in sentences:  # same timing model as the subtitles
-            self.cues.append(self.budget * done / total)
-            done += len(s)
-        self._seen = set()
-
-    def at(self, k):
-        """Wait until sentence k (0-based) of this scene's narration starts."""
-        dt = self.cues[k] - self.renderer.time
-        if dt >= 1 / self.camera.frame_rate:
-            self.wait(dt)
-
-    def play(self, *args, **kwargs):
-        super().play(*args, **kwargs)
-        self.check_layout()
-
-    def check_layout(self):
-        """Print LAYOUT warnings: text off-frame, or text overlapping text."""
-        found = {}
-
-        def walk(m):
-            if isinstance(m, TEXTLIKE):
-                found[id(m)] = m
-            else:
-                for sub in m.submobjects:
-                    walk(sub)
-
-        for m in self.mobjects:
-            walk(m)
-        # A Tex parent has no fill of its own: look at its glyphs.
-        texts = [t for t in found.values() if max(
-            (g.get_fill_opacity() for g in t.family_members_with_points()), default=0) > 0.05]
-        label = lambda t: getattr(t, "text", None) or getattr(t, "tex_string", None) or type(t).__name__
-        w, h = config.frame_width / 2 - 0.1, config.frame_height / 2 - 0.1
-        boxes = [(t, t.get_corner(DL), t.get_corner(UR)) for t in texts]
-        for t, lo, hi in boxes:
-            if (lo[0] < -w or hi[0] > w or lo[1] < -h or hi[1] > h) and id(t) not in self._seen:
-                self._seen.add(id(t))
-                print(f"LAYOUT {type(self).__name__} t={self.renderer.time:.1f}: off-frame {label(t)!r}")
-        for i, (a, alo, ahi) in enumerate(boxes):
-            for b, blo, bhi in boxes[i + 1:]:
-                ix = min(ahi[0], bhi[0]) - max(alo[0], blo[0])
-                iy = min(ahi[1], bhi[1]) - max(alo[1], blo[1])
-                if ix > 0.05 and iy > 0.05 and (id(a), id(b)) not in self._seen:
-                    self._seen.add((id(a), id(b)))
-                    print(f"LAYOUT {type(self).__name__} t={self.renderer.time:.1f}: "
-                          f"overlap {label(a)!r} / {label(b)!r}")
+# The role table of videos/video_style.yaml, as TeX: the colours TwoDensities gives the
+# same objects (curves class0/class1, threshold param).
+ROLE_OF = {r"\pi_0": "class0", r"f_0": "class0", r"\mu_0": "class0", r"\sigma_0": "class0",
+           r"\pi_1": "class1", r"f_1": "class1", r"\mu_1": "class1", r"\sigma_1": "class1",
+           r"\sigma": "param", r"t^\star": "param", r"1{,}42": "param",
+           r"0{,}7": "class0", r"0{,}3": "class1"}
 
 
-def header(text):
-    # Pango prints ' as a straight typewriter quote: use the typographic one.
-    t = Text(text.replace("'", "\u2019"), font_size=38, weight=BOLD).to_edge(UP, buff=0.35)
-    rule = Line(LEFT, RIGHT, color=ACC, stroke_width=3).set_width(t.width + 0.4)
-    return VGroup(t, rule.next_to(t, DOWN, buff=0.12))
-```
+def eq(*parts, roles=None):
+    """A formula in the course's colours, 50-80 % of the frame's width (rule 3)."""
+    joined = "".join(parts)
+    line = tex(*parts, roles=roles or {k: v for k, v in ROLE_OF.items() if k in joined})
+    return line.scale_to_fit_width(min(max(line.width, 7.4), 10.6))
 
-One scene per `video.yaml` entry, named as its `cls`:
 
-```python
-class Threshold(Lesson):
+def densities(threshold=1.0, **kwargs):
+    return TwoDensities(MU0, SIGMA, MU1, SIGMA, pi0=PI0, threshold=threshold, **kwargs)
+
+
+def zoom_to(scene, target, margin=1.25):
+    """The camera move that shows ``target`` whole, centred, with a margin (rule 9)."""
+    width = max(margin * target.width, margin * target.height * config.frame_width / config.frame_height)
+    return scene.camera.frame.animate.scale_to_fit_width(width).move_to(target)
+
+
+class Bayes(Lesson):
     def construct(self):
-        self.add(header("Decision threshold"))
-        self.at(0)                       # sentence 0 starts
-        self.play(Create(axes), Create(curve), run_time=2)
-        self.at(1)                       # sentence 1: the animation that illustrates it
-        self.play(Write(rule))
-        ...
-        self.finish()                    # always last: holds the frame to the end of the voice
+        two = densities(width=12, height=3.6).to_edge(DOWN, buff=0.5)
+        gauss = r"\frac{1}{\sqrt{2\pi}\,\sigma}"
+        lines = [
+            eq(r"\pi_1", r"f_1(x)", ">", r"\pi_0", r"f_0(x)"),
+            eq(r"\pi_1", gauss, r"\exp(-", r"\frac{(x-\mu_1)^2}{2\sigma^2}", ")", ">",
+               r"\pi_0", gauss, r"\exp(-", r"\frac{(x-\mu_0)^2}{2\sigma^2}", ")"),
+            eq(r"\pi_1", r"\exp(-", r"\frac{(x-\mu_1)^2}{2\sigma^2}", ")", ">",
+               r"\pi_0", r"\exp(-", r"\frac{(x-\mu_0)^2}{2\sigma^2}", ")"),
+            eq(r"\ln", r"\pi_1", "-", r"\frac{(x-\mu_1)^2}{2\sigma^2}", ">",
+               r"\ln", r"\pi_0", "-", r"\frac{(x-\mu_0)^2}{2\sigma^2}"),
+            eq(r"\frac{(\mu_1-\mu_0)(2x-\mu_0-\mu_1)}{2\sigma^2}", ">", r"\ln", r"\frac{\pi_0}{\pi_1}"),
+            eq("x", ">", r"\frac{\mu_0+\mu_1}{2}", "+", r"\frac{\sigma^2}{\mu_1-\mu_0}",
+               r"\ln", r"\frac{\pi_0}{\pi_1}"),
+        ]
+        for line in lines:
+            line.to_edge(UP, buff=0.6)
+        hyp = tex(r"\sigma_0 = \sigma_1 = \sigma",
+                  roles={r"\sigma_0": "class0", r"\sigma_1": "class1", r"\sigma": "param"})
+        hyp.next_to(two, UP, buff=0.3)
+        p = two.plane
+        widths = VGroup(*(                    # mu ± sigma at the curve's height: equal widths
+            DoubleArrow(p.c2p(mu - SIGMA, f(mu + SIGMA)), p.c2p(mu + SIGMA, f(mu + SIGMA)), buff=0,
+                        color=ROLES[role], stroke_width=3, tip_length=0.15)
+            for mu, f, role in ((MU0, two.f0, "class0"), (MU1, two.f1, "class1"))))
+        middle = DashedLine(p.c2p(1.0, 0), p.c2p(1.0, 0.33), color=ROLES["muted"])
+        shift = Arrow(p.c2p(1.0, 0.3), p.c2p(T_STAR, 0.3), buff=0, color=ROLES["param"],
+                      stroke_width=4, max_tip_length_to_length_ratio=0.4)
+        exps = [part for part in lines[2] if part.tex_string == r"\exp(-"]
+        self.camera.frame.save_state()
+        self.add(two)
+        self.play(Write(lines[0]), run_time=1.5)                     # 1: the rule; the threshold
+        self.beat(1, two.to_best_threshold())                        #    goes where it holds
+        self.play(Write(hyp), GrowFromCenter(widths), run_time=1.5)  # 2: the hypothesis, seen:
+        self.beat(2, zoom_to(self, VGroup(hyp, widths)))             #    equal widths, close up
+        self.play(Restore(self.camera.frame), run_time=1)            # 3: written out, the
+        self.beat(3, TransformMatchingTex(lines[0], lines[1]), FadeOut(widths))  # same constant
+        self.play(TransformMatchingTex(lines[1], lines[2]), run_time=1.5)  # 4: it goes; the log
+        self.play(*(e.animate.set_color(ROLES["highlight"]) for e in exps), run_time=0.8)
+        self.beat(4, TransformMatchingTex(lines[2], lines[3]))       #    takes the exponentials
+        self.beat(5, TransformMatchingTex(lines[3], lines[4]), hyp.animate.scale(1.25))  # 5: x² cancels
+        self.play(TransformMatchingTex(lines[4], lines[5]), run_time=2)   # 6: the threshold:
+        self.play(Create(middle), GrowArrow(shift), run_time=1.5)    # the middle, then the shift
+        self.finish()
 ```
 
-- **Sync:** call `self.at(k)` before the animation that shows sentence `k`. Keep each
-  beat's animations shorter than its sentence (`run_time` 1–2 s); otherwise later beats
-  drift and the scene outlasts its narration. The last beat ends at least 1 s before the
-  voice does (a short `FadeIn`, not a `Write`): the end keyframe is the last frame.
-- **Layout:** header at the top; content in y ∈ [−3.7, 2.8], x ∈ [−6.8, 6.8]. Position
-  with `next_to`, `arrange`, `to_edge`, `align_to`. At most ~6 text lines on screen:
-  fade a block out before the next one takes its place.
-- **Text:** `Tex` for any line that mixes words and maths (one font, one baseline),
-  `MathTex` for formulas, `Text` only for headers. Two-line `Tex`: `\\` with
-  `tex_environment="flushleft"`. LaTeX wraps a line that is too long on its own, so
-  keep lines short (about 60 characters at `BODY`) or break them yourself. No « » in
-  `Tex` (they print as ≪ ≫).
-- **Lists:** one `Tex(*parts, tex_environment="flushleft")` with a `\\[6pt]` after
-  each item, then reveal `tex[i]` part by part. Separate rows put together with
-  `arrange()` are spaced by their glyphs' bounding boxes, so the gaps come out uneven.
-- **Colours:** one palette at the top of the file, one meaning per colour for the whole
-  video (e.g. each class or group, highlight, correct, error). A colour that stands for
-  a group never marks anything else (a sign, a parameter value). Shaded zones and bars
-  behind points get `set_z_index(-1)`, or they cover the points.
-- **Show, don't list:** `Axes` + `plot` for curves, `DashedLine` for thresholds,
-  `MathTable`/`Table` for tables (highlight a cell with `get_highlighted_cell`, then
-  `self.add_foreground_mobject(table.get_entries())` so the numbers stay on top),
-  `Code` for code (reveal `code.code_lines[i:j]`), `ValueTracker` + `always_redraw`
-  for a parameter that changes, `Brace` for groups, animated moves for procedures.
-- **Don't index MathTex glyphs** (`eq[0][4]`): split the formula into several
-  `MathTex` and position those.
+`X`, `Y`: the sample the first scene scatters and the confusion table counts. The
+hypothesis and ±σ arrows appear when sentence 2 names them, the shift in sentence 6.
 
-**Preview before the full build** (last frame and LAYOUT warnings, ~1 min for all
-scenes). Run manim with the Python of the `forge` that passed `setup-video`, one media
-dir per process (parallel runs sharing a dir corrupt each other's LaTeX):
+## 6. Check and render
 
 ```bash
-# forge run through `uv run forge` in its repo: PY="uv run --project <repo> python"
-PY="$(dirname "$(readlink -f "$(command -v forge)")")/python"   # an installed forge
-$PY -c 'import manim' || echo "wrong Python: no manim"
-cd videos/NN-slug
-FORGE_SCENE_DURATION=<seconds from durations.json> $PY -m manim -ql -s --disable_caching \
-    --media_dir <scratch>/pv/<Cls> scenes.py <Cls> 2>&1 | grep -E "LAYOUT|Error"
+forge video check videos/NN-slug                              # needs scenes.py
+forge video render videos/NN-slug                             # every stale scene, in parallel
+forge video render videos/NN-slug --scene s03-bayes [--force] # one scene if stale; --force: anyway
 ```
 
-View each `<scratch>/pv/<Cls>/images/scenes/*.png`. Fix every LAYOUT warning and
-every error before step 4.
+`check` prints, per scene, its plays, seconds and what moves (`transform`, `tracker`,
+`redraw`, `animate`, `camera`, `kit`, `updater`) or `static`. **Zero static scenes**; a
+scene of more than 30 s with one or two plays is static in all but name.
 
-## 4. Build
+A render is stale when `scenes.py`, `video_style.yaml`, its timing or `quality` changed
+since, so any `scenes.py` edit makes every scene stale: iterate with `--scene` at
+`quality: l`. Renders print `LAYOUT` (text off the frame, cut or overlapping; formulas
+part by part after a camera move) and `LATE` lines (a cue missed, a scene past its
+narration): **fix every one.** Running manim yourself, give each process its own
+`--media_dir` (shared, they corrupt each other's LaTeX files).
+
+## 7. Look at every frame: `forge video frames`
 
 ```bash
-forge video build videos/NN-slug
+forge video frames videos/NN-slug                            # every scene's contact sheet
+forge video frames videos/NN-slug --scene s03-bayes --full   # and each tile at full size
 ```
 
-It writes `audio/`, `render/`, `build/`, `lecture.mp4`, `lecture.srt` and
-`frames/<id>_{mid,end}.png`. Keep the build log: grep it for `LAYOUT`.
+`frames/<id>.png`: one tile per sentence, one frame before the next starts (its move
+landed), then the last frame; `--full` also writes `frames/<id>/NN.png` at full size.
+**Open every sheet with the Read tool**; check each tile against its sentence:
 
-## 5. Check timing
+- **Text:** nothing clipped, overlapping, under a curve or within 0.5 unit of the edge;
+  every formula typeset (no `¡`, no missing glyph, no raw LaTeX).
+- **Change:** each tile differs from the one before, by the change its sentence
+  describes, and shows nothing not yet named (rules 4, 5).
+- **Size, colour, meaning:** formulas 50–80 % wide, pictures filling their share, no
+  formula alone, each object in its role colour (rules 2, 3, 10); the tile shows what its
+  sentence says, every line it names visible.
+
+Fix in `scenes.py`, re-render the scenes you changed, rerun `frames`, look again.
+
+## 8. Final build and assembly
+
+Set `quality: m`, run `render` (every scene) and `frames`, read every sheet once more,
+then `forge video assemble videos/NN-slug` (`lecture.mp4` with loudness normalised and
+chapter markers, `lecture.srt`). Check the duration and that the chapters are the parts:
 
 ```bash
-cd videos/NN-slug
-ffprobe -v error -show_entries format=duration -of csv=p=0 lecture.mp4   # 480–720 s
-grep -c -- '-->' lecture.srt                                             # > 0
-for f in render/s*.mp4; do id=$(basename "$f" .mp4)
-  echo "$id $(ffprobe -v error -show_entries format=duration -of csv=p=0 "$f")"
-done                                     # each <= its durations.json value + 0.1
+ffprobe -v error -show_entries format=duration:chapter=start_time:chapter_tags=title -of compact videos/NN-slug/lecture.mp4
 ```
 
-A render longer than its audio leaves silence at the end of the scene: shorten that
-scene's animations.
+`forge video build videos/NN-slug` runs `tts`, `render`, `assemble`, `frames`: a first build.
 
-## 6. View every keyframe
+## 9. Independent review
 
-Open **every** `frames/<id>_mid.png` and `frames/<id>_end.png` with the Read tool. For
-each, check: no text overlaps text or a curve label, nothing cut at an edge, every
-formula renders (no `¡`, no missing glyph, no raw LaTeX), colours keep their meaning,
-the frame illustrates its narration.
+You looked at your frames knowing what you meant; a fresh reader sees what is there.
+**If you can dispatch an agent**, dispatch one with a fresh context (no summary of your
+reasoning) and this contract:
 
-Then check sync on one 30 s stretch: take 4–6 consecutive cue start times from
-`lecture.srt`, grab a frame one second after each, and check each shows what its
-sentence says:
+- **Inputs:** the video folder, `video.yaml`, `timings.json`, every `frames/<id>.png`
+  (tiles: each sentence's move landed) and `forge video frames <dir> --scene <id> --full`,
+  the chapter's blueprint entry and patterns, the source docs used.
+- **Task:** per scene, per sentence (counted from 1, as the tiles): (1) is each claim
+  right, its hypotheses stated? re-derive each formula, recompute each number in Python
+  from the sources; (2) does the tile show what the sentence says, every named line
+  visible? (3) does anything change unannounced, or stay still? (4) is text clipped,
+  overlapping, too small, or a formula alone? (5) does an object change colour between
+  formulas and pictures or between scenes? (6) does the video name a person, or
+  contradict the slides without saying so?
+- **Output:** one line per finding, `<scene id> <sentence n> <claim|picture|static|
+  layout|colour|source> <what is wrong> <the fix>`, or `no findings`. Read-only.
 
-```bash
-ffmpeg -loglevel error -ss <cue start + 1 s> -i lecture.mp4 -frames:v 1 <scratch>/cue_<n>.png
-```
+Re-derive each finding before fixing it, then reassemble. **If you cannot dispatch an
+agent**, finish everything else and report `review: pending` with the reviewer's inputs:
+the orchestrator runs it with this contract.
 
-A mid frame often lands in the middle of a transition, and a scene's busiest state can
-fall between mid and end. Grab extra frames with the same command at the cues of those
-sentences, and view them like the keyframes.
+## 10. Report
 
-**Fix loop.** Edit `scenes.py`, then re-render **only** the changed scenes and
-reassemble:
+`lecture.mp4`'s path, duration, scenes and chapters; the outline; the sources; the kit
+blocks; the `check` result; `pronunciation` and `qc_accept` entries added; fixes after
+reading the frames; the review's findings and fixes (or `review: pending` with its
+inputs); any source error corrected; anything you could not do.
 
-```bash
-forge video render videos/NN-slug --scene <id>     # once per changed scene
-forge video assemble videos/NN-slug
-forge video frames videos/NN-slug
-```
+## Fix loop
 
-Do not run `build` after editing `scenes.py`: every render depends on `scenes.py`, so
-`build` re-renders all scenes. View the new frames of every scene you touched.
-
-A narration fix is `forge video tts`, then the same three commands for the scenes whose
-narration changed. `tts` re-synthesises every scene and the voice is not deterministic
-(durations move by 1–2 %); `assemble` pads each scene to the longer of video and audio,
-so the untouched scenes stay in sync.
-
-## 7. Report
-
-Tell the user: the path of `lecture.mp4`, its duration, the number of scenes and
-subtitle cues, the outline (scene titles), the sources used (doc ids), what you fixed
-after viewing the frames, and anything you could not fix.
-
-## Common mistakes
-
-| Mistake | Fix |
+| Change | Then run |
 |---|---|
-| Scenes written before measuring the voice | `forge video tts` and fix durations first |
-| Digits, symbols, Greek letters in the narration | Write them as spoken |
-| "e.g." or "c.-à-d." in the narration | Its period splits the cue: rephrase |
-| Default LaTeX template | The T1 header: otherwise `<` prints as `¡` |
-| French guillemets in `Tex` | They print as ≪ ≫: use plain quotes or none |
-| Parallel manim runs sharing a media dir | "latex failed" / "does not support converting .dvi": one media dir each |
-| Text placed with absolute y for every line | `next_to` / `arrange`; let LAYOUT warnings catch the rest |
-| Animations longer than their sentence | Scene outlasts the voice: shorter `run_time` |
-| `build` after a one-scene fix | Re-renders everything: `render --scene`, `assemble`, `frames` |
-| Narration edited after the first build | Every scene re-synthesised: settle the script in step 2 |
-| Only some frames viewed | All mid and end frames, plus one sync stretch |
-| End frame caught mid-animation | The last beat finishes 1 s before the voice: short `FadeIn` |
-| A `Tex` line wraps to a third line | Shorter line, or your own `\\` |
-| List rows unevenly spaced | One multi-part `Tex` with `\\[6pt]`, not `arrange()` |
-| A correction's number copied with its typo | Recompute; the pitfalls flag known errors |
+| a sentence of the narration | `tts` (that clip only), `render` (the scenes whose timing moved), `frames`, `assemble` |
+| one scene in `scenes.py` | `render --scene <id>`, `frames`, `assemble` |
+| `video_style.yaml` or `quality` | `render` (every scene), `frames`, `assemble` |
