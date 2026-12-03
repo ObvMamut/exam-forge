@@ -60,7 +60,11 @@ class TwoDensities(VGroup):
     (before it), and ``error()`` brings in the readout of their total, in the
     same colour; the threshold, a parameter, keeps the parameter colour.
     ``to_best_threshold()`` slides it to the best single threshold: the
-    crossing of the weighted densities where that error is lowest.
+    crossing of the weighted densities where that error is lowest, unless
+    predicting one class everywhere errs less (π1 for class 0, π0 for class
+    1), as when one weighted density is above the other almost everywhere:
+    then ``constant_rule`` is that class and the threshold goes to the edge
+    of the plot where it calls every point of the plot that class.
 
     A single threshold is the Bayes rule only when the variances are equal.
     With unequal variances the weighted densities can cross twice, and the
@@ -89,7 +93,9 @@ class TwoDensities(VGroup):
     ``posterior_plane`` below.
     Tracker: ``threshold``. Attributes: ``crossings`` (the points of the plot
     where π0·f0 = π1·f1, in closed form from a quadratic: none, one or two),
-    ``bayes_risk`` (the integral of min(π0·f0, π1·f1), from normal tails).
+    ``bayes_risk`` (the integral of min(π0·f0, π1·f1), from normal tails),
+    ``constant_rule`` (None, or the class to predict everywhere when that
+    beats every crossing).
     Methods: ``error()`` (``reveal_readout()`` is the same), ``reveal_errors()``
     (the areas and the readout), ``reveal_threshold()``, ``to_best_threshold()``
     (``to_bayes()`` is an alias), ``show_bayes_rule()``, ``best_threshold()``,
@@ -120,6 +126,7 @@ class TwoDensities(VGroup):
             x_range = (min(self.mu0 - 3.5 * self.s0, self.mu1 - 3.5 * self.s1),
                        max(self.mu0 + 3.5 * self.s0, self.mu1 + 3.5 * self.s1))
         x0, x1 = (float(v) for v in x_range)
+        self._ends = (x0, x1)
         roots = self._roots()
         self.crossings = [r for r in roots if x0 <= r <= x1]
         self.bayes_risk = self._risk(roots)
@@ -292,12 +299,24 @@ class TwoDensities(VGroup):
         r = self._rule.get_value()
         return (1 - r) * self.error_probability() + r * self.bayes_risk
 
+    @property
+    def constant_rule(self) -> int | None:
+        """The class to predict everywhere when that errs less than the best crossing
+        (always 0 errs with probability π1, always 1 with π0); None otherwise."""
+        crossing = min((self.error_probability(r) for r in self._roots()), default=math.inf)
+        cls, error = min(((0, self.pi1), (1, self.pi0)), key=lambda c: c[1])
+        return cls if error < crossing else None
+
     def best_threshold(self) -> float:
-        """The best single threshold: the crossing of π0·f0 and π1·f1 with the lowest error."""
-        roots = self._roots()
-        if not roots:
-            raise ValueError("the weighted densities never cross: no threshold separates the classes")
-        return min(roots, key=self.error_probability)
+        """The best single threshold: the crossing of π0·f0 and π1·f1 with the lowest
+        error; with a ``constant_rule``, the edge of the plot that calls every point of
+        the plot that class (a threshold at ±∞, parked where it shows)."""
+        cls = self.constant_rule
+        if cls is None:
+            return min(self._roots(), key=self.error_probability)
+        # Class 1 lies on μ1's side of the threshold: all 1 puts it at the far end on μ0's.
+        x0, x1 = self._ends
+        return x0 if (cls == 1) == (self._side > 0) else x1
 
     def bayes_threshold(self) -> float:
         """Alias of ``best_threshold()``; with unequal variances it is not the Bayes rule."""

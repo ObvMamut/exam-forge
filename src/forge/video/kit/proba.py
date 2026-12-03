@@ -26,8 +26,8 @@ import numpy as np
 from manim import (
     DOWN, LEFT, ORIGIN, RIGHT, UP, Animation, AnimationGroup, Axes, DashedLine, DecimalNumber,
     Dot, FadeIn, FadeOut, LaggedStart, Line, ManimColor, Polygon, Rectangle, Succession,
-    ValueTracker, VectorizedPoint, VGroup, VMobject, always_redraw, interpolate_color,
-    rate_functions,
+    UpdateFromAlphaFunc, ValueTracker, VectorizedPoint, VGroup, VMobject, always_redraw,
+    interpolate_color, rate_functions,
 )
 
 from forge.video.style import BODY, ROLES, SMALL, _digit_bottom, number, tex
@@ -254,8 +254,9 @@ class _Readout(VGroup):
     point at that number's right end makes the readout as wide from the start,
     so the readouts laid out after it keep their distance as it grows.
 
-    A value that is not finite hides the number; with ``infinite=True`` a
-    value of −∞ shows as ``-\\infty`` instead (a likelihood of 0).
+    A value that is not finite shows as an em dash in place of the number;
+    with ``infinite=True`` a value of −∞ shows as ``-\\infty`` instead (a
+    likelihood of 0).
     """
 
     def __init__(self, label: str | None, value: Callable[[], float], color,
@@ -276,12 +277,17 @@ class _Readout(VGroup):
             self.label = ref
             self.add(ref)
         self.add(self.number)
+        # On the "=" sign's axis (the maths axis), as LaTeX centres a dash or a minus.
+        axis = self.label[1].get_y() if self.label is not None else self.number.get_y()
         self._minus_infinity = None
         if infinite:
             sign = tex(r"-\infty", font_size=size, color=color).align_to(self.number, LEFT)
-            sign.set_y(self.label[1].get_y() if self.label is not None else self.number.get_y())
-            self._minus_infinity = sign
+            self._minus_infinity = sign.set_y(axis)
             self.add(sign)
+        # Any other value that is not finite (NaN, +∞) shows as an em dash, never as an
+        # empty readout; made when first needed, so the readout keeps its size.
+        self._dash_style = (axis, size, color)
+        self._dash = None
         if widest is not None:
             room = _decimal(widest, decimals, size).align_to(self.number, LEFT)
             self.add(VectorizedPoint(room.get_right()))
@@ -290,18 +296,28 @@ class _Readout(VGroup):
 
     def _refresh(self) -> None:
         value = self._value()
-        finite = math.isfinite(value)
-        if finite:
+        if math.isfinite(value):
             # set_value restyles the digits from the number's own fill opacity.
             self.number.set_value(value)
+            kind = "number"
+        elif value == -math.inf and self._minus_infinity is not None:
+            kind = "minus infinity"
+        else:
+            kind = "dash"
         shown = self.opacity.get_value()
-        state = (shown, finite, value == -math.inf)
+        state = (shown, kind)
         if state != self._applied:
             if self.label is not None:
                 self.label.set_opacity(shown)
-            self.number.set_opacity(shown if finite else 0.0)
+            self.number.set_opacity(shown if kind == "number" else 0.0)
             if self._minus_infinity is not None:
-                self._minus_infinity.set_opacity(shown if state[2] else 0.0)
+                self._minus_infinity.set_opacity(shown if kind == "minus infinity" else 0.0)
+            if kind == "dash" and self._dash is None:
+                axis, size, color = self._dash_style
+                self._dash = tex(r"\text{---}", font_size=size, color=color)
+                self.add(self._dash.align_to(self.number, LEFT).set_y(axis))
+            if self._dash is not None:
+                self._dash.set_opacity(shown if kind == "dash" else 0.0)
             self._applied = state
 
     def reveal(self) -> Animation:
@@ -515,7 +531,9 @@ class DensityArea(VGroup):
 
     def _place_labels(self, labels: VGroup) -> None:
         """The values of ``lo`` and ``hi`` under their markers; when the two would touch,
-        the left one moves to the left of its marker and the right one to the right."""
+        the left one moves to the left of its marker and the right one to the right.
+        Both stay within the plot's width: at an edge, the label that would stick out
+        comes back in and pushes the other one along."""
         plane = self.plane
         ends = sorted((self.lo.get_value(), self.hi.get_value()))
         feet = [plane.c2p(plane.clip_x(x), plane.y0) for x in ends]
@@ -526,6 +544,13 @@ class DensityArea(VGroup):
         if left.get_right()[0] + 0.12 > right.get_left()[0]:
             left.shift((feet[0][0] - 0.05 - left.get_right()[0]) * RIGHT)
             right.shift((feet[1][0] + 0.05 - right.get_left()[0]) * RIGHT)
+        lo, hi = plane.c2p(plane.x0, plane.y0)[0], plane.c2p(plane.x1, plane.y0)[0]
+        if left.get_left()[0] < lo:
+            left.shift((lo - left.get_left()[0]) * RIGHT)
+            right.shift(max(0.0, left.get_right()[0] + 0.1 - right.get_left()[0]) * RIGHT)
+        if right.get_right()[0] > hi:
+            right.shift((hi - right.get_right()[0]) * RIGHT)
+            left.shift(max(0.0, left.get_right()[0] + 0.1 - right.get_left()[0]) * LEFT)
 
     def probability(self) -> float:
         """The shaded area: the integral of the density from ``lo`` to ``hi``."""
@@ -884,12 +909,42 @@ class _Cell(VGroup):
             self._applied = style
 
 
+def _fly(number: DecimalNumber, target: np.ndarray, aside: np.ndarray,
+         window: tuple[float, float]) -> Animation:
+    """A copy of ``number``, at full opacity whatever the cell's, flies to ``target``
+    during ``window`` (start and end, as fractions of the animation): it steps
+    ``aside`` off its line first, crosses, and comes back down onto ``target``, so that
+    it passes between the numbers of its row (or column) and not over them. It fades
+    in as it steps off its cell, shrinks to 0.6 on the way and fades out as it lands;
+    it does not show outside its window.
+    """
+    smooth = rate_functions.smooth
+    copy = number.copy().clear_updaters().set_opacity(0.0)
+    start, height = copy.get_center(), copy.height
+    begin, end = window
+
+    def go(m: VMobject, alpha: float) -> None:
+        a = (alpha - begin) / (end - begin)
+        if not 0 <= a <= 1:
+            m.set_opacity(0.0)
+            return
+        off = smooth(min(1.0, a / 0.2)) * smooth(min(1.0, (1 - a) / 0.2))
+        across = smooth(float(np.clip((a - 0.15) / 0.7, 0.0, 1.0)))
+        m.scale_to_fit_height(height * (1 - 0.4 * a))
+        m.move_to(start + (target - start) * across + aside * off)
+        # Fades in as it leaves its cell and out as it lands.
+        m.set_opacity(min(1.0, a / 0.2, (1 - a) / 0.25))
+
+    return UpdateFromAlphaFunc(copy, go, rate_func=rate_functions.linear, remover=True)
+
+
 class JointTable(VGroup):
     """The table of a joint law P(X = x_i, Y = y_j), with its margins and conditionals.
 
-    ``marginal(axis)`` slides the cells' numbers into the margin, where they
-    merge into the sums (the law of one variable); the table's own numbers dim
-    while the copies fly over them. ``condition(axis, index)`` picks one row or
+    ``marginal(axis)`` slides copies of the cells' numbers into the margin one
+    after another, between the rows (or columns) rather than over the numbers,
+    while the table's own numbers dim; then the sums appear there (the law of
+    one variable). ``condition(axis, index)`` picks one row or
     column, dims the rest and renormalises the picked line into a conditional
     law, rounded at ``decimals`` by largest remainder so that the numbers shown
     add up to 1 as shown; ``reset()`` goes back to the joint law.
@@ -954,16 +1009,23 @@ class JointTable(VGroup):
             raise ValueError("axis is 0 (column sums, below) or 1 (row sums, on the right)")
         k, m = self.table.shape
         cells = [c for row in self.cells for c in row]
+        box = self.cells[0][0].box
+        # Half a cell off the line: on the border between two rows (or two columns).
+        aside = box.height / 2 * UP if axis == 1 else box.width / 2 * RIGHT
         flights, reveals = [], []
         for idx, target in enumerate(self.margins[axis]):
             sources = [self.cells[i][idx] for i in range(k)] if axis == 0 else self.cells[idx]
-            # Shrinking as they go, so the copies converging on a margin cell do not pile up.
-            flights += [FadeOut(c.number.copy(), target_position=target.box.get_center(), scale=0.6)
-                        for c in sources]
+            # One after another, the nearest first: a copy lands and fades before the
+            # next one comes close, so that the copies never pile up.
+            n = len(sources)
+            step = 0.5 / (n - 1) if n > 1 else 0.0
+            for order, c in enumerate(reversed(sources)):
+                window = (order * step, order * step + 1 - (n - 1) * step)
+                flights.append(_fly(c.number, target.box.get_center(), aside, window))
             reveals.append(_go(target.shown, 1.0))
         leave = AnimationGroup(*(_go(c.flight, 0.3) for c in cells), *flights)
         land = AnimationGroup(*reveals, *(_go(c.flight, 1.0) for c in cells))
-        return AnimationGroup(leave, land, lag_ratio=0.6)
+        return AnimationGroup(leave, land, lag_ratio=1.0)
 
     def _set(self, cell: _Cell, value: float, emphasis: float, fill: float) -> list[Animation]:
         return [_go(cell.value, value), _go(cell.emphasis, emphasis), _go(cell.fill, fill)]
