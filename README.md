@@ -277,12 +277,12 @@ The skills call these commands. You can also run them yourself.
 | `forge nb2txt <notebook.ipynb>` | a notebook as text, outputs dropped |
 | `forge course check <course>` | validate `course.yaml`, the manifest and `blueprint.json` |
 | `forge blueprint md <course>` | write `blueprint.md`, the readable version of the blueprint |
-| `forge exam stats <kind>` | the real papers of that kind: structure, written/code mix, themes, pattern frequencies |
-| `forge exam selfcheck <exam>` | static checks of an exam's `spec.yaml` and `exam.py`, before verify; with `--course`, also no out-of-scope pattern |
+| `forge exam stats <kind>` | the real papers of that kind: structure, written/code mix, themes, pattern frequencies, and the patterns the last 3 exams use (exams being written included) |
+| `forge exam selfcheck <exam>` | static checks of an exam's `spec.yaml` and `exam.py`, before verify; with `--course`, also no out-of-scope pattern, and warnings about a past paper's wording or function names and library functions the course never shows |
 | `forge verify <exam>` | run every check, write `verify.log`, exit 1 on errors |
-| `forge exam sit <exam>` | a fresh `claude -p` sits the blank paper with only Read and Glob, outside the workspace; its answers are scored into `sit.json` and `sit.log` (`--reply FILE` re-scores a saved reply) |
+| `forge exam sit <exam>` | a fresh `claude -p` sits the blank paper with only Read and Glob, outside the workspace; its answers are scored into `sit.json` and `sit.log`, each run kept as `sit-<k>.json` and `sit-<k>.log` (`--reply FILE` re-scores a saved reply) |
 | `forge render <exam>` | compile `sujet.pdf`, `corrige.pdf` and `indices.pdf`; refuses an exam unless the last `forge verify` passed on the same sources, course and values |
-| `forge history add <exam>`, `forge history recent` | record generated exams, list the recent ones |
+| `forge history reserve <exam>`, `forge history add <exam>`, `forge history recent` | reserve the directory and the plan of an exam being written, record generated exams, list the recent ones |
 | `forge run exam [args]` | run the exam skill headless with `claude -p` |
 | `forge lecture build <dir>` | build `index.html` from `lecture.json` |
 | `forge lecture gallery <outdir> [--lang en\|fr]` | a page showing every widget with its defaults (default: English) |

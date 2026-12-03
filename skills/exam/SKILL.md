@@ -28,7 +28,7 @@ the code computed, a claim about a figure that nothing tested.
 - `--course`: the course pack, default `course/`. Pass it on to `forge exam stats`,
   `forge exam selfcheck`, `forge exam sit` and every `forge verify` and `forge render`
   (`--course <dir>`).
-- `--no-sit`: skip the sit (step 7). The report says it was skipped.
+- `--no-sit`: skip the sit (step 9). The report says it was skipped.
 
 **Headless runs** (`forge run exam final -d 3`) allow only `forge` and `pdftoppm`
 commands plus the Read, Write, Edit, Glob and Grep tools, and deny `forge run`.
@@ -39,11 +39,13 @@ Everything below uses only those: the Write tool creates directories, Glob lists
   course.yaml  blueprint.json  blueprint.md  refcard.pdf
   sources/manifest.yaml  sources/docs/<id>.txt
 exams/                           # in the current directory
-  history.json                   # forge history add
+  history.json                   # forge history reserve, then forge history add
   <YYYY-MM-DD>_<kind>_d<N>[_k]/
     exam.py  spec.yaml  sit.notes                    # you write these
-    figures/  verify.log  verify.state  sit.json  sit.log  sit.reply.txt
-    build/  sujet.pdf  corrige.pdf  indices.pdf      # forge writes these
+    figures/  verify.log  verify.state               # forge writes these
+    sit.json  sit.log  sit.reply.txt                 # the last sit
+    sit-<k>.json  sit-<k>.log  sit-<k>.reply.txt     # every sit, k = 1, 2...
+    build/  sujet.pdf  corrige.pdf  indices.pdf
 ```
 
 ## Hard rules
@@ -59,7 +61,8 @@ exams/                           # in the current directory
    item's own function. `expect` never reuses the solution, never reads the value under
    check, and is never the same expression as `expr`.
 4. **`SEED` in `exam.py` equals `seed` in `spec.yaml`**, and all randomness in `build()`
-   comes from `np.random.default_rng(SEED)`.
+   comes from `np.random.default_rng(SEED)`. Another function of `exam.py` that draws is
+   passed a generator (`rng`) or a seed, or seeds itself (5a).
 5. **No exam leaves unverified.** Render only after `forge verify` prints `OK` with no
    warning left, except one for a constant the statement itself sets (5c). Any edit
    afterwards means verify again: `forge exam sit`, `forge render` and `forge history add`
@@ -69,8 +72,9 @@ exams/                           # in the current directory
 6. **Write only inside the new exam directory**, plus `exams/history.json` through
    `forge history add`. Never modify the course pack.
 7. **Never quote personal data** (names, student numbers, e-mails) from lab docs: student
-   notebooks contain some. Never reuse a past paper's context or dataset, nor its questions
-   word for word: same skills, new material.
+   notebooks contain some. A past paper gives the pattern, never the wording, the names
+   or the data: no context, dataset, question wording or function name of a past paper
+   or of a recent exam (3f). Same skills, new material.
 8. **All exam text is in `course.yaml` `language`**: titles, prompts, solutions, refs,
    traps, captions, figure axis labels, and the Python names the statement introduces.
 
@@ -83,9 +87,12 @@ forge history recent -n 5
 ```
 
 A JSON list, newest first (`[]` on the first run): `dir` (relative to `exams/`), `kind`,
-`difficulty`, `seed`, `context_summary`, `patterns` (one pattern id per item). For the
-**3 most recent** entries, also read `exams/<dir>/spec.yaml`. Their contexts, function names
-and question wordings are off limits (step 3f).
+`difficulty`, `seed`, `context_summary`, `patterns` (one pattern id per item),
+`functions` (the Code items' function names), `sat`, and `planned: true` for an exam
+another run is writing right now (step 4 reserves it). For the **3 most recent**
+entries, also read `exams/<dir>/spec.yaml` when it exists (a planned exam may have none
+yet). Their contexts, patterns, function names and question wordings are off limits
+(step 3f).
 
 ### 2. Read the course pack
 
@@ -100,7 +107,9 @@ and question wordings are off limits (step 3f).
    It prints each real paper's structure
    (items, points, Question/Code split and chapters per exercise), the **code share** to
    match with its accepted range, the items per paper, then the themes and the patterns
-   with their frequency `k/n` (papers containing it / papers of this kind).
+   with their frequency `k/n` (papers containing it / papers of this kind). A pattern
+   that one of the last 3 exams of `exams/history.json` uses ends with `used: <dir>`,
+   `(planned)` for an exam being written.
 3. **`blueprint.md`**, then in `blueprint.json` the entry of every pattern you may use:
    `description` (what a full answer contains), `examples`, `pitfalls`, `refs`, `source`,
    `in_slides`, `out_of_scope`; and of every chapter you will test: `notation` (the symbols
@@ -180,8 +189,9 @@ items, its steps live inside the prompt of the item they belong to.
 - the context: never the same domain or dataset, not just new numbers;
 - function names, variable names, question wordings: never the same;
 - patterns: `n/n` patterns stay, from a new angle (another data shape, another function,
-  another question on the same skill). Any other pattern used in the last 3 exams is
-  replaced by an unused candidate of similar frequency when there is one.
+  another question on the same skill). Any other pattern used in the last 3 exams
+  (`used:` in `forge exam stats`, planned exams included) is replaced by an unused
+  candidate of similar frequency when there is one.
 
 **g. Context.** One fresh, plausible real-world context per exercise: a domain, units,
 realistic magnitudes and sample sizes, synthetic data generated in `build()`. An exercise
@@ -198,7 +208,21 @@ Today's date is in your context (Claude Code states it); use it, never guess. Un
 `forge history recent -n 1000` uses.
 
 The directory is `exams/<YYYY-MM-DD>_<kind>_d<N>/`. If it exists (Glob), append `_2`,
-`_3`... (`exams/2026-12-02_final_d3_2/`). Writing `exam.py` creates it.
+`_3`... (`exams/2026-12-02_final_d3_2/`). Then reserve it, right away:
+
+```bash
+forge history reserve <exam_dir> --kind <kind> -d <N> --seed <seed> \
+  --patterns <id of item 1> <id of item 2> ... --functions <each Code item's function> \
+  --context "<one line: each exercise's context>"
+```
+
+It creates the directory and records a `planned` entry in `exams/history.json`, so that
+exams written at the same time (a batch run in parallel) see each other's choices;
+`forge history add` replaces it at the end. It refuses a directory that exists (another
+run took it): reserve the next suffix. It prints what the plan shares with the last 3
+other entries (`patterns also in ...`, `functions also in ...`, `seed also in ...`):
+replace each such pattern that is not `n/n` by another candidate (3c), rename each such
+function, choose another seed, then reserve again with the new plan.
 
 ### 5. Write exam.py and spec.yaml
 
@@ -213,6 +237,12 @@ Start from the shape of the worked example (see Example at the end).
   iterate a set (`for x in set(...)`, `list({...})`): its order changes from run to run.
   `forge verify` and `forge render` each call `build()`, and render refuses values that
   differ from the ones verify checked.
+- **Other functions that draw.** A helper of `exam.py` takes the generator as a parameter
+  (`def simulate(n, rng)`, called from `build()` with its `rng`) or seeds itself
+  (`np.random.default_rng(7)` inside). A function named like a Code item's function is
+  its reference version (5a, last points): it may draw with `np.random` like the
+  student's code, but `build()` never calls it unseeded. selfcheck refuses any other
+  `np.random` call.
 - Installed: NumPy, pandas, matplotlib and the standard library. No SciPy, no
   scikit-learn: fit with NumPy (`np.polyfit` or the normal equations, a few Newton steps
   for a logistic regression, `np.argmax` on a fine grid for a maximum likelihood).
@@ -230,7 +260,9 @@ Start from the shape of the worked example (see Example at the end).
   Check the chain (5d): `expr: 'round(sd, 2)'`,
   `expect: 'round(round(var, 2) ** 0.5, 2)'`.
 - **Figures** go to `Path(out) / "figures" / "fig<k>.pdf"`, rewritten by every call
-  (verify rejects a figure the build did not write). Sober style that survives
+  (verify rejects a figure the build did not write). PDF, or PNG or JPEG if you must: the
+  sit shows the solver a PDF figure as a PNG and a PNG or JPEG as it is; any other
+  format would reach it unreadable. Sober style that survives
   black-and-white printing: black and grey, one marker shape per class (`"o"`, `"s"`,
   `"^"`), axis labels with units in the exam's language, a legend when there are classes,
   `figsize=(6, 3)` for one panel or `(9, 3)` for a row of small panels,
@@ -254,20 +286,24 @@ Unknown keys are errors (`numeric` and `answer` exist on Questions only).
 | `course`, `kind`, `difficulty`, `seed` | the course code from `course.yaml`, the exam kind, the level, `SEED` |
 | `context_summary` | one line: each exercise's context and figure (the history keeps it) |
 | `exercises[]` | `title`, `points` (= the sum of its items), `intro`, `body` |
-| body `text` | `body` |
-| body `figure` | `path` (`figures/fig<k>.pdf`), `caption`, `width` (fraction of the text width, default 0.9) |
-| body `question` | `points`, `pattern`, `prompt`, `solution`, `numeric`, `checks`, `ref`, `trap`, `space`, `marking`, `hint`, `answer` (when `numeric`) |
-| body `code` | `points`, `pattern`, `prompt`, `solution`, `code`, `checks` (at least one), `ref`, `trap`, `space`, `marking`, `hint` |
+| body `text` | `body`, `keep_with_next` |
+| body `figure` | `path` (`figures/fig<k>.pdf`), `caption`, `width` (fraction of the text width, default 0.9), `keep_with_next` |
+| body `question` | `points`, `pattern`, `prompt`, `solution`, `numeric`, `checks`, `ref`, `trap`, `space`, `marking`, `hint`, and when `numeric`: `answer`, or `answers` for several values, and `answer_unit` for a proportion (5e) |
+| body `code` | `points`, `pattern`, `prompt`, `solution`, `code`, `checks` (at least one), `ref`, `trap`, `space`, `marking`, `hint`, `data_checks`, `values` (5d) |
 
 Where each part prints (the paper and the correction unless stated):
 
 - **Header**: course line, year, title, duration, page count and rules come from
-  `course.yaml`. Nothing to write.
+  `course.yaml`. Nothing to write. The page count is the sujet's, the reference card's
+  pages included.
 - **Exercise heading**: "*Exercise n*: *title* ... *points*", numbered automatically.
 - **`intro`, `text` bodies**: in place, as written.
-- **Figure**: centred, `width` times the text width, caption in italics below. Figures are
-  not numbered: start the caption with "Figure *k* -- " (in the exam language) so that
-  prompts can refer to it.
+- **Figure**: centred, `width` times the text width, caption in italics below, never
+  split from it by a page break. Figures are not numbered: start the caption with
+  "Figure *k* -- " (in the exam language) so that prompts can refer to it.
+- **`keep_with_next: true`** on a text or a figure: no page break between it and the next
+  item (the whole run is kept on one page when it fits). Set it on a table or a figure
+  that the next question reads, and on a run-in sub-heading.
 - **Item head**: `Question n.m (k pt.) :` or `Code n.m (k pt.) :`, numbered from the order
   of the body, words from `course.yaml` `labels`. Never write the label yourself.
 - **`prompt`**: right after the head.
@@ -280,8 +316,9 @@ Where each part prints (the paper and the correction unless stated):
   `hint`, under the exercise headings.
 - `code` is printed **verbatim, never templated** (no `<< >>` inside) and is also the
   reference solution that verify executes.
-- `pattern`, `numeric`, `checks`, `answer` are never printed. The reference card is
-  appended to the paper and the correction.
+- `pattern`, `numeric`, `checks`, `data_checks`, `values`, `answer`, `answers`,
+  `answer_unit` and `keep_with_next` are never printed. The reference card is appended to
+  the paper and the correction.
 
 #### 5c. Text: LaTeX, YAML and templates
 
@@ -293,6 +330,11 @@ Where each part prints (the paper and the correction unless stated):
   its line break). `|-` for text with line structure (a table), `|` for `code`. Write
   `expr` and `expect` as single-quoted strings (`'...'`) with double quotes inside the
   Python. Never put LaTeX in a double-quoted YAML string: `"\t"` and `"\b"` are escapes.
+- **Colons.** A one-line value holding " : " (French puts a space before the colon:
+  `ref: Fiche 2 : éq. (4)`, `for: la valeur : 21`, `hint: Indice : ...`) is read by YAML as
+  a new key. Quote every `ref`, `hint`, `for`, `trap`, `caption` and other one-line text
+  that holds a colon (`'Fiche 2 : éq. (4)'`, each `'` inside doubled), or write it as a
+  folded block `>-`. The loader names the key and its line: "quote this value".
 - **Templates** (Jinja with `<< >>`, `<% %>`, `<# #>`): `v` holds the build values.
   - `<< v.x | num(2) >>` fixed decimals, `<< v.k | int >>`, `<< v.s | tex >>` for a string.
     A raw string containing `_ % & #` is an error, so every string goes through `tex`.
@@ -352,6 +394,10 @@ The rules:
    or inside a comparison (`x > y`) is not checked by it. Every value printed by an
    exercise's title, intro, text items or captions is the target of some check of that
    exercise. Group them: `expr: '[n, n_pos]'`, `expect: '[len(y), int(y.sum())]'`.
+   On a **Code** item, never pad a check of the function with printed values
+   (`[f(x), late, limit]`): check them in its `data_checks` (plain checks of the build
+   values, run by verify only, never with the solver's code: they cannot use what the
+   code defines), or list in `values` a value whose check is elsewhere in the exam.
 3. **Independence.** `expect` reaches the value by another route than `build()` and the
    solution: the definition against the shortcut formula, a loop against a vectorised
    expression, pandas against NumPy, a count against the mean of a mask, a closed form
@@ -377,9 +423,16 @@ The rules:
    brute force on a grid, an expectation or variance by a seeded simulation. For a
    simulation, set `abs` to about 5 standard errors and make sure the trap's wrong answer
    falls outside it.
-7. **Random code** (a simulation the student writes with `np.random`): seed inside the
-   expression and compare with the exact value, plus a structural check (length, range):
-   `expr: '(np.random.seed(3), np.mean([estimate(1000) for _ in range(400)]))[1]'`,
+7. **Random code: control the draw.** The function the student writes takes the
+   generator as a parameter: "write `simulate(n, rng)` ... draw with `rng`". A check
+   passes it a seeded generator, `simulate(1000, np.random.default_rng(3))`, against the
+   exact value (`abs` about 5 standard errors), plus a structural check (length, range);
+   or a small stub whose draws are known, to test the logic exactly:
+   `type("Low", (), {"integers": lambda self, lo, hi, size: np.full(size, lo)})()`.
+   Write the stub in the check (or return it from `build()`), never in the item's `code`.
+   The sit runs the solver's code through the same runner and the same checks, so its
+   `simulate` gets the same generator. Without an `rng` parameter, seed inside the
+   expression: `expr: '(np.random.seed(3), np.mean([estimate(1000) for _ in range(400)]))[1]'`,
    `expect: '2 / 3'`, `abs: 0.01`.
 
 Recipes: a plotting function, `expr: '(draw(x, y), len(plt.gca().collections))[1]'`;
@@ -405,15 +458,26 @@ bar heights, `[p.get_height() for p in plt.gca().patches]`; an axis label,
   $n - 1$", "the value, with its unit", "the conclusion, justified"). The points add up
   to the item's `points` (verify checks). When the real corrections give one point per
   item, one line. Every item has one.
-- **`hint`**: one sentence for a student who is stuck: the first move (the formula to
-  start from, the quantity to compute first, the function to reach for), never a result
-  nor a value the item asks for. It prints on `indices.pdf`, templated like the prompt.
-  Every item has one.
+- **`hint`**: one sentence for a student who is stuck. It points to where to start: a
+  formula of the reference card, a definition, what an object is ("`t > limite` is an
+  array of booleans"). It never states the expression or the step that the marking
+  scheme rewards, nor a result or a value the item asks for. It prints on `indices.pdf`,
+  templated like the prompt. Every item has one.
 - **`answer`**, on every `numeric: true` Question: a Python expression written like a
-  check's, over the build values (`'sd_a'`), giving the final number the question asks
-  for; the last one when it asks for several, the number a conclusion rests on when it
-  asks for a conclusion. verify evaluates it (a finite number, or an error); the sit
-  scores the sitter's value against it (step 7).
+  check's, over the build values (`'sd_a'`), giving the **last value the question asks
+  the student to give**. verify evaluates it (a finite number, or an error); the sit
+  scores the sitter's value against it (step 9).
+  - **Several values asked** ("compute the mean and the standard deviation"): `answers`
+    in place of `answer`, one entry per value, `label` as the prompt names it and `expr`:
+    `answers: [{label: moyenne, expr: 'mean_a'}, {label: écart-type corrigé, expr: 'sd_a'}]`.
+    The sit asks the solver for each value by its label and scores each one.
+  - **A yes/no question**: `answer: 'int(iqr_b > iqr_a)'` (1 for yes, 0 for no); a choice
+    among classes: the class number. A question asking for no value is not `numeric`.
+  - **A proportion**: say in the prompt which form is expected ("as a proportion,
+    e.g. 0.125", "in %"), and set `answer_unit`: `fraction` (the key gives 0.125, the
+    default), `percent` (12.5) or `either`. With `either`, or a prompt that speaks of a
+    percentage, the sit also accepts the key ×100 or ÷100. verify warns when a prompt
+    speaks of a percentage, the key is in [0, 1] and `answer_unit` is not set.
 
 #### 5f. Style
 
@@ -431,6 +495,10 @@ bar heights, `[p.get_height() for p in plt.gca().patches]`; an axis label,
   prefixes, loops where the papers loop, names in the exam's language, no type hints, no
   docstrings, no classes, 4-space indents. pandas is version 3 (copy-on-write): assign with
   `df.loc[mask, "col"] = ...`, since chained assignment silently does nothing.
+- **Taught tools only.** A Code item's solution, checks, hint and marking use the
+  library functions the course material shows (slides, labs, corrections, reference
+  card). Any other one (`np.argsort`, `np.lexsort`) is named in the item's prompt, or
+  replaced by a taught tool: students cannot use what they were never shown.
 
 ### 6. Self-check, then verify until clean
 
@@ -439,14 +507,19 @@ forge exam selfcheck <exam_dir> --course <course>
 ```
 
 It checks the mechanical part of the hard rules and of 5a-5e, without running anything:
-`SEED` against `seed`, randomness outside `default_rng(SEED)`, the clock, `uuid` or set
+`SEED` against `seed`, unseeded randomness (5a), the clock, `uuid` or set
 iteration in `exam.py`, unfiltered `<< >>`, numbers typed inside `<< >>`,
 Questions printing values without `numeric: true`, printed values that no check
 targets, checks whose sides are the same expression or where one side reads the
 other's target, an `expect` using what a Code item defines, an `expr` not calling the
-code, missing exam-data or hand-made checks, missing traps, markings, hints, and answers
-of numeric Questions, out-of-scope patterns. Fix everything it prints
-until it says `selfcheck OK`. `forge verify` runs the same rules and reports each
+code, missing exam-data or hand-made checks, `values` and `data_checks` misused, missing
+traps, markings, hints, and answers of numeric Questions, out-of-scope patterns. Its
+warnings (`warning:` lines) name what it can only suspect: an integer typed by hand
+(5c), a Code function named like one of another exam of the history, and, with
+`--course`, a prompt, intro or text item mostly made of a past paper's wording (runs of
+six words), a Code function named like one a past paper asks for, and a library
+function the course's docs never name (5f). Fix everything it prints, warnings
+included, until it says `selfcheck OK` with no warning. `forge verify` runs the same rules and reports each
 problem as an error starting with `selfcheck:`, so an exam that skips this step cannot
 verify.
 Then go through what it cannot see, item by item:
@@ -468,8 +541,10 @@ It runs `build()`, checks that items add up to their exercise and exercises to t
 format's total, that each marking adds up to its item, that every `pattern` is in
 `blueprint.json`, that every text renders, that the figures were written by this build,
 that every `answer` is a finite number, and runs every check. It writes `verify.log` and
-prints `OK`/`FAIL`, the errors, the warnings, every check whose `rel` or `abs` is not the
-default (the reader sees each widened tolerance), then the values. Loop until it prints
+prints the status line (`OK`/`FAIL` and the counts), the errors, the warnings, every
+check whose `rel` or `abs` is not the default (the reader sees each widened tolerance),
+the values, then the status line again: read the first or the last line for the
+verdict. Loop until it prints
 `OK: 0 errors, 0 warnings`, or `OK` with only warnings about constants the statement
 itself sets (5c).
 
@@ -480,7 +555,48 @@ itself sets (5c).
   `rel`/`abs` to get through (a tolerance belongs to simulations only, sized by their
   standard error), never delete a failing check.
 
-### 7. Sit the paper
+### 7. Render
+
+```bash
+forge render <exam_dir> --course <course>
+```
+
+XeLaTeX compiles the three PDFs (up to a minute). It refuses unless the last `forge verify`
+passed on these very `exam.py` and `spec.yaml` and this course (`course.yaml`,
+`blueprint.json`, the same `--course`): verify again (hard rule 5). It also refuses when
+`build()` gives other values than at verify: remove the source of change (5a), then
+verify again. On a
+LaTeX error it prints the end of the log: fix the text (an unescaped `_ % & #`, an
+unbalanced `$` or brace), then verify, then render.
+
+### 8. Read every page, fix the layout
+
+```bash
+pdftoppm -r 80 -png <exam_dir>/sujet.pdf <exam_dir>/build/sujet
+pdftoppm -r 80 -png <exam_dir>/corrige.pdf <exam_dir>/build/corrige
+pdftoppm -r 80 -png <exam_dir>/indices.pdf <exam_dir>/build/indices
+```
+
+Read **every** page image of the three PDFs with the Read tool, before the sit. The last
+pages of the paper and the correction are the reference card: check that the first of
+them is the card, skip the rest. Also search `<exam_dir>/build/sujet.log`, `corrige.log`
+and `indices.log` for `Overfull \\hbox` with the Grep tool.
+
+| On the page | Fix |
+|---|---|
+| text running into the margin (a long `\texttt`, a long inline formula, a wide table) | move the formula to a display `\[ \]`, shorten the name, split the table |
+| a figure over about a third of the page, or too small to read | change `width` (0.5 to 0.8) or the `figsize` ratio |
+| an answer space too small or too large for the answer | change `space` |
+| a table or a figure on one page, the question that reads it on the next | `keep_with_next: true` on the table's text item or the figure |
+| a sub-heading or a short lead-in alone at the foot of a page | `keep_with_next: true` on it |
+| an exercise better started on a fresh page | a text item `\newpage` before it |
+| a wrong header (title, duration, page count) | comes from `course.yaml`: report it, do not edit the course |
+
+After any fix: verify, render, read the changed pages again. Do this before the sit:
+these fixes come after the last allowed sit otherwise, and a layout edit (a
+`\newpage`, `keep_with_next`, `space`, `width`) leaves the sit valid anyway (step 9).
+
+### 9. Sit the paper
 
 Skip this step when `--no-sit` was given.
 
@@ -492,14 +608,17 @@ A fresh Claude that never sees the correction sits the blank paper. `forge` writ
 paper as a student reads it (prompts with their values, figures as images, the reference
 card) into a temporary folder outside the workspace, and runs `claude -p` there with the
 Read and Glob tools only. Then it scores each answer against the verified exam: a numeric
-Question's value against its `answer` (within 2 % or 0.006), a Code item's code against
-the item's own checks, through verify's runner; anything else is left for review. It
-writes `sit.json` and prints `sit.log`: a table, then for each `mismatch` and `review`
-item the sitter's full answer next to the solution. It takes a few minutes: give the Bash
-call its longest timeout (600000 ms). It refuses a stale verify, as render does. On `no
-JSON object of answers`, the reply is in `sit.reply.txt`: sit once more. `--reply FILE`
-scores a saved reply again without calling claude; such a sit does not count as sat in
-the history. An exam written before marking schemes and hints (no item has `marking`,
+Question's value against its `answer`, or each of its `answers` by label (within 2 % or
+0.006; a proportion as a percentage or a fraction, 5e), a Code item's code against the
+item's own checks, through verify's runner (never its `data_checks`); anything else is
+left for review. It writes `sit.json` and prints `sit.log`: a table, then for each
+`mismatch` and `review` item the sitter's full answer next to the solution. Every run is
+also kept as `sit-<k>.json`, `sit-<k>.log` and `sit-<k>.reply.txt` (k = 1, 2...): a
+reviewer sees how the first sit's mismatches were resolved. It takes a few minutes: give
+the Bash call its longest timeout (600000 ms). It refuses a stale verify, as render does.
+On `no JSON object of answers`, the reply is in `sit.reply.txt`: sit once more.
+`--reply FILE` scores a saved reply again without calling claude; such a sit does not
+count as sat in the history. An exam written before marking schemes and hints (no item has `marking`,
 `hint` or `answer`) verifies with one warning but cannot be sat: give every item all
 three, verify, then sit.
 
@@ -517,41 +636,14 @@ student's answer, not a reference. After any edit to `exam.py` or `spec.yaml`, r
 selfcheck and verify again, then sit once more. Two sits at most: after the second, note
 what remains in `sit.notes` and go on.
 
-### 8. Render
-
-```bash
-forge render <exam_dir> --course <course>
-```
-
-XeLaTeX compiles the three PDFs (up to a minute). It refuses unless the last `forge verify`
-passed on these very `exam.py` and `spec.yaml` and this course (`course.yaml`,
-`blueprint.json`, the same `--course`): verify again (hard rule 5). It also refuses when
-`build()` gives other values than at verify: remove the source of change (5a), then
-verify again. On a
-LaTeX error it prints the end of the log: fix the text (an unescaped `_ % & #`, an
-unbalanced `$` or brace), then verify, then render.
-
-### 9. Read the PDFs back
-
-```bash
-pdftoppm -r 80 -png <exam_dir>/sujet.pdf <exam_dir>/build/sujet
-pdftoppm -r 80 -png <exam_dir>/corrige.pdf <exam_dir>/build/corrige
-pdftoppm -r 80 -png <exam_dir>/indices.pdf <exam_dir>/build/indices
-```
-
-Read every page image with the Read tool. The last pages of the paper and the correction
-are the reference card: check that the first of them is the card, skip the rest. Also
-search `<exam_dir>/build/sujet.log`, `corrige.log` and `indices.log` for
-`Overfull \\hbox` with the Grep tool.
-
-| On the page | Fix |
-|---|---|
-| text running into the margin (a long `\texttt`, a long inline formula, a wide table) | move the formula to a display `\[ \]`, shorten the name, split the table |
-| a figure over about a third of the page, or too small to read | change `width` (0.5 to 0.8) or the `figsize` ratio |
-| an answer space too small or too large for the answer | change `space` |
-| a wrong header (title, duration, page count) | comes from `course.yaml`: report it, do not edit the course |
-
-After any fix: verify, render, read the changed pages again.
+**The sit stays valid through edits the solver could not see.** `sit.json` records a
+fingerprint of what the solver read (the paper as text, its figures, the reference card)
+and of what it was scored on (the answer keys, the checks, a Code item's code). An edit
+to a solution, a marking, a hint, a `ref`, a `trap`, or the layout (`\newpage`,
+`\vspace`, `keep_with_next`, `space`, `width`) keeps it; a changed number, wording, key
+or check does not, and needs a new sit. When the paper changed after the sit (a reworded
+prompt, a given added), verify, render and read the changed pages again; after an edit
+to the correction only, verify and render. Otherwise nothing is re-rendered.
 
 ### 10. Record the exam
 
@@ -561,8 +653,10 @@ forge history add <exam_dir>
 
 It refuses an exam whose `verify.log` is missing or failing, or whose sources changed
 since, so record after the last verify. It appends the exam to `history.json` next
-to the exam directory (re-adding a directory replaces its entry), with `sat`: whether
-the solver sat the exam as verified (a `--reply` sit does not count).
+to the exam directory, in place of the `planned` entry step 4 reserved (re-adding a
+directory replaces its entry), with its Code function names and `sat`: whether the last
+`sit.json` is the solver's (a `--reply` sit does not count) and its fingerprint is the
+exam's now (step 9).
 
 ### 11. Report
 
@@ -576,8 +670,8 @@ Tell the user:
 - the Question/Code mix: the counts and the code share against the real papers' mean and
   accepted range;
 - the verify result (any warning left, and why), the layout fixes made;
-- the sit: the counts of the last one (match, mismatch, review), what you changed after
-  each, and every line of `sit.notes`; or "sit skipped (--no-sit)";
+- the sit: the counts of each one (`sit-<k>.json`: match, mismatch, review), what you
+  changed after each, and every line of `sit.notes`; or "sit skipped (--no-sit)";
 - anything you could not do or that looks off (a header misprint in `course.yaml`, a
   pattern you had to skip).
 
@@ -594,10 +688,12 @@ does not allow. They show:
   the printed s²), with a check on that chain;
 - a data table printed from `v.rows`, and its check;
 - ties planted at the threshold, then a Code item checked on the exam data and on a
-  hand-made input that springs the `>`/`>=` trap;
+  hand-made input that springs the `>`/`>=` trap, with the values its solution and trap
+  print checked in `data_checks`;
 - a conclusion checked as a boolean, refs as `Fiche n, éq. (k)`;
-- a marking scheme, a hint and, for each numeric Question, an `answer`: the last number
-  asked for (`sd_a`), the number a conclusion rests on (`iqr_b`).
+- a marking scheme, a hint and the keys the sit scores: `answers` for a question asking
+  for two values (the mean and `s`, by label), `answer: 'int(iqr_b > iqr_a)'` for a
+  yes/no question.
 
 It passes `forge exam selfcheck`, `forge verify` with no warning and `forge render`. A
 real exam has `formats.<kind>.exercises` exercises and the real papers' item count, and
