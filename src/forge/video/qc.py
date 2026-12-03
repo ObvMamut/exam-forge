@@ -47,10 +47,12 @@ class Token:
     """A word, a number (``value``, exact, and its decimal ``places`` as written or
     said: "1,20" and "un virgule vingt" have 2, "1,2" has 1), a minus sign or a power
     sign (before its exponent). ``unit`` only changes how a number shows in a message:
-    the 100 of "pour cent" shows as "%". ``variable`` marks a word that is one letter
-    said as a letter, a maths variable ("n" in "prenons n observations", "ène") or a
-    Greek letter, which ``check_clip`` must hear in its place. ``optional`` marks a
-    word that may go unheard: the « à » of « égal à x », which sounds as « égale a x »."""
+    the 100 of "pour cent" shows as "%"; on a word, ``unit`` marks a letter that is a
+    unit after a number ("5 m") or the times sign x ("10 x"). ``variable`` marks a word
+    that ``check_clip`` must hear in its place: one letter said as a letter, a maths
+    variable ("n" in "prenons n observations", "ène"), a Greek letter, a unit letter.
+    ``optional`` marks a word that may go unheard: the « à » of « égal à x », which
+    sounds as « égale a x »."""
 
     kind: Literal["word", "num", "minus", "power"]
     word: str = ""
@@ -134,6 +136,7 @@ def check_clip(
     rate: float,
     median_rate: float,
     spelt: Sequence[str] = (),
+    opposites: Sequence[Sequence[str]] = (),
 ) -> tuple[float, str | None]:
     """Check a clip; return its WER and why it fails (None when it passes).
 
@@ -156,22 +159,38 @@ def check_clip(
     "x"). Two letters heard glued ("bx", "xi") are the two letters when the expected
     text has them side by side ("b x", "x indice i"), and the other way round.
 
+    A variable that a pronunciation entry rewrites ("thêta: téta") stays one in the
+    spoken form: the words put in its place carry it, with its marks, and those words
+    heard stand for it there. A unit after a number ("3 m") and the times sign x
+    ("10 x") must be heard too, as the letter or as its word (« mètres », « fois »).
+
     ``spelt`` holds the letters the narration spells out (``spelt_letters``): in every
     text, the words that spell one of them, glued, spaced or dotted ("KNN", "K N N",
-    "k.n.n.", the written "k-nn"), are one word.
+    "k.n.n.", the written "k-nn") or joined by « et », "and" or "&" ("K&N"), are one
+    word.
+
+    A word of the language's table of opposites (``_OPPOSITES``), or of the author's
+    ``opposites`` groups, must not be heard as another word of its group, in its place
+    or anywhere in the clip (« inférieur » heard « supérieur »); each negation (« pas »,
+    « jamais », "not"...) must be heard as many times as it is written.
     """
     heard_tokens = _spelt(tokens(heard, lang), spelt)
+    written = _spelt(tokens(expected[0], lang), spelt) if expected else []
+    aliases: dict[str, set[str]] = {}
+    forms = [written] + [
+        _carried(written, _spelt(tokens(text, lang), spelt), lang, aliases) for text in expected[1:]
+    ]
+    ear = _Ear(lang, {word: frozenset(other) for word, other in aliases.items()})
     candidates = []
-    for text in expected:
-        said = _spelt(tokens(text, lang), spelt)
+    for said in forms:
         said, got = _letter_pairs(said, heard_tokens), _letter_pairs(heard_tokens, said)
-        edits, pairs = _align(said, got, lang)
+        edits, pairs = _align(said, got, ear)
         error = edits / len(said) if said else float(bool(got))
-        slips = _slips(said, got, pairs, lang)
+        slips = _slips(said, got, pairs, ear)
         candidates.append((
-            (_numbers(said) != _numbers(got), bool(slips), error), said, got, edits, slips,
+            (_numbers(said) != _numbers(got), bool(slips), error), said, got, edits, slips, pairs,
         ))
-    (_, _, error), closest, got, edits, slips = min(candidates, key=lambda c: c[0])
+    (_, _, error), closest, got, edits, slips, pairs = min(candidates, key=lambda c: c[0])
     if _numbers(closest) != _numbers(got):
         return error, (
             f"numbers differ: expected {_show(_numbers(closest), lang)}, "
@@ -179,10 +198,17 @@ def check_clip(
         )
     if slips:
         said, heard_as = ([t.word for t in side if t is not None] for side in zip(*slips))
+        units = all(t.unit in _UNITS for pair in slips for t in pair if t is not None and t.variable)
         return error, (
-            f"variables differ: expected {', '.join(said) or 'none'}, "
+            f"{'units' if units else 'variables'} differ: expected {', '.join(said) or 'none'}, "
             f"heard {', '.join(heard_as) or 'none'}"
         )
+    groups = _opposite_groups(lang, tuple(tuple(group) for group in opposites))
+    if (swap := _opposite(closest, got, pairs, lang, groups)) is not None:
+        return error, f"opposite word: expected « {swap[0]} », heard « {swap[1]} »"
+    if (negation := _negation(closest, got, pairs, lang)) is not None:
+        word, said, heard_times = negation
+        return error, f"negation differs: expected {said} « {word} », heard {heard_times}"
     if len(closest) <= 3 and edits:
         return error, "a sentence of at most 3 words must be heard exactly"
     if error > max_wer:
@@ -190,6 +216,234 @@ def check_clip(
     if median_rate > 0 and not 0.5 * median_rate <= rate <= 1.8 * median_rate:
         return error, f"speaking rate {rate / median_rate:.2f}x the median (0.5x-1.8x allowed)"
     return error, None
+
+
+# --- opposites and negations --------------------------------------------------
+
+# Words that turn a sentence round when heard as one another. Each group lists words,
+# each word its forms ("|"), a form may be a phrase. Some swaps fail on the numbers
+# already: « premier » and "first" are the number 1, "negative" a minus sign. A video
+# adds its own groups (``VideoSpec.opposites``).
+_OPPOSITES: dict[str, tuple[tuple[str, ...], ...]] = {
+    "fr": (
+        ("inférieur|inférieure|inférieurs|inférieures",
+         "supérieur|supérieure|supérieurs|supérieures"),
+        ("plus petit|plus petite|plus petits|plus petites",
+         "plus grand|plus grande|plus grands|plus grandes"),
+        ("au moins", "au plus"),
+        ("minimum|minimums|minima", "maximum|maximums|maxima"),
+        ("minimal|minimale|minimaux|minimales", "maximal|maximale|maximaux|maximales"),
+        ("minimise|minimiser|minimisent|minimisé|minimisée|minimisés|minimisées|minimisant"
+         "|minimisation", "maximise|maximiser|maximisent|maximisé|maximisée|maximisés"
+         "|maximisées|maximisant|maximisation"),
+        ("croissant|croissante|croissants|croissantes",
+         "décroissant|décroissante|décroissants|décroissantes"),
+        ("croît|croître|croissent", "décroît|décroître|décroissent"),
+        ("augmente|augmenter|augmentent|augmenté|augmentée|augmentés|augmentées|augmentation"
+         "|augmentations", "diminue|diminuer|diminuent|diminué|diminuée|diminués|diminuées"
+         "|diminution|diminutions"),
+        ("monte|monter|montent|monté|montée|montés|montées",
+         "descend|descendre|descendent|descendu|descendue|descendus|descendues"),
+        ("gauche|gauches", "droite|droites"),
+        ("avant", "après"),
+        ("dessus", "dessous"),
+        ("sur", "fois"),
+        ("divise|diviser|divisent|divisé|divisée|divisés|divisées|division|divisions",
+         "multiplie|multiplier|multiplient|multiplié|multipliée|multipliés|multipliées"
+         "|multiplication|multiplications"),
+        ("positif|positive|positifs|positives", "négatif|négative|négatifs|négatives"),
+        ("pair|paire|pairs|paires", "impair|impaire|impairs|impaires"),
+        ("vrai|vraie|vrais|vraies", "faux|fausse|fausses"),
+        ("ligne|lignes", "colonne|colonnes"),
+    ),
+    "en": (
+        ("less", "greater"),
+        ("smaller|smallest", "larger|largest"),
+        ("at least", "at most"),
+        ("minimum|minimums|minima", "maximum|maximums|maxima"),
+        ("minimal", "maximal"),
+        ("minimize|minimizes|minimized|minimizing|minimization|minimise|minimises|minimised"
+         "|minimising|minimisation", "maximize|maximizes|maximized|maximizing|maximization"
+         "|maximise|maximises|maximised|maximising|maximisation"),
+        ("increasing|increase|increases|increased", "decreasing|decrease|decreases|decreased"),
+        ("left", "right"),
+        ("before", "after"),
+        ("above", "below"),
+        ("over", "times"),
+        ("divided|divide|divides|division", "multiplied|multiply|multiplies|multiplication"),
+        ("even", "odd"),
+        ("true", "false"),
+        ("row|rows", "column|columns"),
+    ),
+}
+# Opposites only between two maths tokens ("n sur 2", "x times y"): elsewhere « sur »
+# and "over" are prepositions, « fois » and "times" a number of times.
+_MATHS_ONLY = {"fr": frozenset({"sur", "fois"}), "en": frozenset({"over", "times"})}
+# Words that open a maths token on the right of « sur »: « sigma sur racine de n ».
+_FUNCTIONS = frozenset({
+    "racine", "log", "ln", "exp", "logarithme", "exponentielle", "sinus", "cosinus",
+    "somme", "root", "sqrt", "square", "sum", "sin", "cos", "tan",
+})
+# The negations, each form counted as its word: they must be heard as often as written.
+_NEGATIONS = {
+    "fr": {
+        "pas": "pas", "jamais": "jamais", "aucun": "aucun", "aucune": "aucun", "aucuns": "aucun",
+        "aucunes": "aucun", "non": "non", "ni": "ni",
+    },
+    "en": {
+        "not": "not", "cannot": "not", "no": "no", "never": "never", "neither": "neither",
+        "nor": "nor",
+    },
+}
+# Words before « pas » that make it the noun (« le pas », « à chaque pas »).
+_STEP_BEFORE = frozenset({
+    "le", "un", "du", "au", "ce", "cet", "chaque", "mon", "ton", "son", "notre", "votre",
+    "leur", "petit", "grand", "gros", "meme", "quel", "premier", "dernier", "nouveau", "tel",
+    "seul", "second", "deuxieme", "prochain",
+})
+
+
+def _surface(found: list[Token], lang: str) -> list[str | None]:
+    """``found`` as the words a table of opposites names: a minus sign is « moins »
+    ("au moins"), a number or a power none."""
+    minus = "moins" if lang == "fr" else "minus"
+    return [token.word if token.kind == "word" else minus if token.kind == "minus" else None
+            for token in found]
+
+
+@functools.lru_cache(maxsize=64)
+def _opposite_groups(
+    lang: str, extra: tuple[tuple[str, ...], ...]
+) -> dict[str, list[tuple[tuple[str, ...], int, int, str]]]:
+    """The table of opposites of ``lang`` and the ``extra`` groups of a video, indexed by
+    a form's first word: (form, group, word, the word as the table writes it). A
+    one-word form of ``extra`` also matches with a plural s."""
+    index: dict[str, list[tuple[tuple[str, ...], int, int, str]]] = {}
+    groups = [[word.split("|") for word in group] for group in _OPPOSITES.get(lang, ())]
+    groups += [[[word] for word in group] for group in extra]
+    for g, group in enumerate(groups):
+        for w, forms in enumerate(group):
+            for form in forms:
+                words = _surface(tokens(form, lang), lang)
+                if not words or None in words:
+                    continue
+                spellings = [tuple(words)]
+                if g >= len(groups) - len(extra) and len(words) == 1 and words[0][-1] not in "sx":
+                    spellings.append((words[0] + "s",))
+                for spelling in spellings:
+                    index.setdefault(spelling[0], []).append((spelling, g, w, forms[0]))
+    return index
+
+
+def _opposite_words(
+    found: list[Token], lang: str, index: dict[str, list[tuple[tuple[str, ...], int, int, str]]]
+) -> list[tuple[int, int, int, int, str]]:
+    """The words of the table of opposites in ``found``: (start, end, group, word,
+    shown), the longest form first; a maths-only word between two maths tokens only."""
+    words = _surface(found, lang)
+
+    def maths(k: int) -> bool:
+        return 0 <= k < len(found) and (
+            found[k].kind != "word" or found[k].variable or found[k].word in _FUNCTIONS
+        )
+
+    out, i = [], 0
+    while i < len(found):
+        best = None
+        for form, g, w, shown in index.get(words[i] or "", ()):
+            if tuple(words[i:i + len(form)]) != form or (best and len(best[0]) >= len(form)):
+                continue
+            if form[0] in _MATHS_ONLY.get(lang, ()) and not (maths(i - 1) and maths(i + 1)):
+                continue
+            best = (form, g, w, shown)
+        if best is None:
+            i += 1
+            continue
+        out.append((i, i + len(best[0]), best[1], best[2], best[3]))
+        i += len(best[0])
+    return out
+
+
+def _opposite(
+    said: list[Token], got: list[Token], pairs: list[Pair], lang: str,
+    index: dict[str, list[tuple[tuple[str, ...], int, int, str]]],
+) -> tuple[str, str] | None:
+    """The expected word of a group of opposites and the other word of its group heard
+    instead: in its place in the alignment, or anywhere (one word heard fewer times than
+    written, another of its group more times); None when there is none."""
+    expected, heard = _opposite_words(said, lang, index), _opposite_words(got, lang, index)
+    at_said = {k: found for found in expected for k in range(found[0], found[1])}
+    at_got = {k: found for found in heard for k in range(found[0], found[1])}
+    for i, j in pairs:
+        one, other = at_said.get(i), at_got.get(j)
+        if one and other and one[2] == other[2] and one[3] != other[3]:
+            return one[4], other[4]
+    counts: dict[tuple[int, int], int] = {}
+    shown: dict[tuple[int, int], str] = {}
+    for found, sign in ((expected, 1), (heard, -1)):
+        for _, _, g, w, word in found:
+            counts[g, w] = counts.get((g, w), 0) + sign
+            shown[g, w] = word
+    for (g, w), count in counts.items():
+        if count > 0:
+            for (h, v), other in counts.items():
+                if h == g and other < 0:
+                    return shown[g, w], shown[h, v]
+    return None
+
+
+def _negation(
+    said: list[Token], got: list[Token], pairs: list[Pair], lang: str
+) -> tuple[str, int, int] | None:
+    """A negation heard a number of times other than written: (it, written, heard);
+    None when each is heard as often. « ne » alone counts for nothing, and « pas » the
+    noun (« le pas », « un pas de gradient ») is no negation: a heard « pas » in the place
+    of a written one is what that one is."""
+    steps = {i for i in range(len(said)) if _is_step(said, i)}
+    heard_steps = {j for j in range(len(got)) if _is_step(got, j)}
+    for i, j in pairs:
+        if i is not None and j is not None and said[i].word == got[j].word == "pas":
+            heard_steps.discard(j)
+            if i in steps:
+                heard_steps.add(j)
+    written, heard = _negations(said, lang, steps), _negations(got, lang, heard_steps)
+    for word in {**written, **heard}:
+        if written.get(word, 0) != heard.get(word, 0):
+            return word, written.get(word, 0), heard.get(word, 0)
+    return None
+
+
+def _negations(found: list[Token], lang: str, steps: set[int]) -> dict[str, int]:
+    table, counts = _NEGATIONS.get(lang, {}), {}
+    for k, token in enumerate(found):
+        if token.kind != "word" or k in steps:
+            continue
+        word = token.word
+        if lang == "en" and word == "t" and not token.variable and k and (
+            found[k - 1].kind == "word" and found[k - 1].word.endswith("n")
+        ):
+            word = "not"  # "don't", "isn't": lexed "don t"
+        if word in table:
+            counts[table[word]] = counts.get(table[word], 0) + 1
+    return counts
+
+
+def _is_step(found: list[Token], k: int) -> bool:
+    """Whether the « pas » at ``k`` is the noun: after a determiner (« le pas », « à
+    chaque pas »), in « pas à pas », or before « de » with no « ne » just before it (« pas
+    de gradient », not « il n'y a pas de »)."""
+    def word(j: int) -> str:
+        return found[j].word if 0 <= j < len(found) and found[j].kind == "word" else ""
+
+    if word(k) != "pas":
+        return False
+    grave = ("a", _GRAVE_A)
+    return (
+        word(k - 1) in _STEP_BEFORE
+        or (word(k + 1) in grave and word(k + 2) == "pas")
+        or (word(k - 1) in grave and word(k - 2) == "pas")
+        or (word(k + 1) in ("de", "d") and not any(word(j) in ("ne", "n") for j in range(k - 3, k)))
+    )
 
 
 def letter_names(spoken: str, lang: str) -> str | None:
@@ -219,24 +473,42 @@ def spelt_letters(pronunciation: dict[str, str], lang: str) -> list[str]:
 
 def _spelt(found: list[Token], spelt: Sequence[str]) -> list[Token]:
     """``found`` with each run of words that spells one of ``spelt`` made one word, a
-    variable: a spelt term must be heard in its place."""
+    variable: a spelt term must be heard in its place. The letters may be glued, spaced
+    or dotted ("KNN", "K N N", "k.n.n."), or joined by « et », "and" or "&", which may
+    then stand for a letter said twice ("K&N" for k-n-n)."""
     if not spelt:
         return found
     out: list[Token] = []
     i = 0
     while i < len(found):
         for letters in spelt:
-            joined, j = "", i
+            joined, joins, j, end = "", 0, i, 0
             while j < len(found) and found[j].kind == "word" and len(joined) < len(letters):
-                joined, j = joined + found[j].word, j + 1
-            if joined == letters:
+                if joined and found[j].word in _SPELT_JOINS:
+                    joins += 1
+                else:
+                    joined += found[j].word
+                j += 1
+                if joined == letters or (joins and joined == _undoubled(letters)):
+                    end = j
+                    if joined == letters:
+                        break
+            if end:
                 out.append(Token("word", letters, variable=True))
-                i = j
+                i = end
                 break
         else:
             out.append(found[i])
             i += 1
     return out
+
+
+_SPELT_JOINS = frozenset({"et", "and"})
+
+
+def _undoubled(letters: str) -> str:
+    """``letters`` with a letter said twice in a row said once: "knn" is "kn"."""
+    return re.sub(r"(.)\1+", r"\1", letters)
 
 
 def _numbers(found: list[Token]) -> list[Token]:
@@ -246,10 +518,10 @@ def _numbers(found: list[Token]) -> list[Token]:
 Pair = tuple[int | None, int | None]
 
 
-def _align(expected: list[Token], heard: list[Token], lang: str) -> tuple[int, list[Pair]]:
+def _align(expected: list[Token], heard: list[Token], ear: _Ear) -> tuple[int, list[Pair]]:
     """The edits from ``expected`` to ``heard`` and the alignment that has that few, as
     ``wer`` counts them, but for two things: a heard word that stands for an expected
-    variable (``_stands_for``) in its place is no edit, and an ``optional`` word may be
+    variable (``_Ear.stands_for``) in its place is no edit, and an ``optional`` word may be
     missing. Among the fewest edits, the alignment with the fewest such stand-ins wins,
     so a word is aligned to the same word when it can be. The pairs are (i, j) for
     ``expected[i]`` aligned to ``heard[j]``, (i, None) for an expected token not heard,
@@ -263,14 +535,14 @@ def _align(expected: list[Token], heard: list[Token], lang: str) -> tuple[int, l
     for i in range(1, n + 1):
         for j in range(1, m + 1):
             cost[i][j] = min(
-                _plus(cost[i - 1][j - 1], _match(expected[i - 1], heard[j - 1], lang)),
+                _plus(cost[i - 1][j - 1], ear.match(expected[i - 1], heard[j - 1])),
                 _plus(cost[i - 1][j], (not expected[i - 1].optional, 0)),
                 _plus(cost[i][j - 1], (not heard[j - 1].optional, 0)),
             )
     pairs: list[Pair] = []
     i, j = n, m
     while i or j:
-        diagonal = i and j and _plus(cost[i - 1][j - 1], _match(expected[i - 1], heard[j - 1], lang))
+        diagonal = i and j and _plus(cost[i - 1][j - 1], ear.match(expected[i - 1], heard[j - 1]))
         if diagonal and cost[i][j] == diagonal:
             i, j = i - 1, j - 1
             pairs.append((i, j))
@@ -287,21 +559,51 @@ def _plus(a: tuple[int, int], b: tuple[int, int]) -> tuple[int, int]:
     return a[0] + b[0], a[1] + b[1]
 
 
-def _match(expected: Token, heard: Token, lang: str) -> tuple[int, int]:
-    """The cost of ``heard`` in the place of ``expected``: (edits, stand-ins)."""
-    if expected == heard:
-        return 0, 0
-    return (0, 1) if _stands_for(expected, heard, lang) else (1, 0)
+@dataclass(frozen=True)
+class _Ear:
+    """How one check hears a word in the place of an expected variable."""
 
+    lang: str
+    # Expected word -> heard words that say it in its place: the spoken form a
+    # pronunciation entry gives a variable ("teta" for "theta") and the other way round.
+    aliases: dict[str, frozenset[str]] = field(default_factory=dict)
 
-def _stands_for(expected: Token, heard: Token, lang: str) -> bool:
-    """Whether ``heard`` may be the expected variable said: a word, no variable, that may
-    be that letter (``_maybe_letter``): "cas" for k, "haine" for n, the "l" of "l'"."""
-    return expected.variable and not heard.variable and _maybe_letter(heard, lang) == expected.word
+    def match(self, expected: Token, heard: Token) -> tuple[int, int]:
+        """The cost of ``heard`` in the place of ``expected``: (edits, stand-ins)."""
+        if expected == heard:
+            return 0, 0
+        said = self.stands_for(expected, heard) or (heard.variable and self.same(expected, heard))
+        return (0, 1) if said else (1, 0)
+
+    def stands_for(self, expected: Token, heard: Token) -> bool:
+        """Whether ``heard`` may be the expected variable said, in its place: a word, no
+        variable, that may be that letter (``_maybe_letter``: "cas" for k, "haine" for n,
+        the "l" of "l'"), a spelling of that Greek letter ("téta", "fi", "psy"), the word
+        of that unit ("mètres" for the m of "5 m"), or an alias."""
+        if not expected.variable or heard.kind != "word":
+            return False
+        if heard.word in self.aliases.get(expected.word, ()):
+            return True
+        if heard.variable:
+            return False
+        if expected.unit:
+            return heard.word in _UNIT_WORDS.get(self.lang, {}).get(expected.word, ())
+        if expected.word in _GREEK_NAMES:
+            return heard.word in _GREEK_SOUNDS.get(self.lang, {}).get(expected.word, ()) or (
+                heard.word == expected.word + "s"
+            )
+        return _maybe_letter(heard, self.lang) == expected.word
+
+    def same(self, expected: Token, heard: Token) -> bool:
+        """Whether a heard variable is the expected one: itself, an alias, or the letter
+        of a unit said in words ("5 m" heard for "5 mètres")."""
+        return heard == expected or heard.word in self.aliases.get(expected.word, ()) or (
+            bool(heard.unit) and expected.word in _UNIT_WORDS.get(self.lang, {}).get(heard.word, ())
+        )
 
 
 def _slips(
-    expected: list[Token], heard: list[Token], pairs: list[Pair], lang: str,
+    expected: list[Token], heard: list[Token], pairs: list[Pair], ear: _Ear,
 ) -> list[tuple[Token | None, Token | None]]:
     """The places of the alignment ``pairs`` where a variable is not heard as said: an
     expected variable not heard there, as itself or as a word that stands for it, or a
@@ -311,11 +613,11 @@ def _slips(
         said = expected[i] if i is not None else None
         got = heard[j] if j is not None else None
         if said is not None and said.variable and (
-            got is None or (got != said and not _stands_for(said, got, lang))
+            got is None or (got != said and not ear.stands_for(said, got))
         ):
             slips.append((said, got))
         elif got is not None and got.variable and not (
-            said is not None and said.variable and got == said
+            said is not None and (said.variable or got.unit) and ear.same(said, got)
         ):
             # a lone letter heard where the narration has the same letter as a word is
             # that word ("l ordre" for "l'ordre"), unless a variable follows it ("l x");
@@ -326,14 +628,59 @@ def _slips(
     return slips
 
 
+def _carried(
+    written: list[Token], spoken: list[Token], lang: str, aliases: dict[str, set[str]],
+) -> list[Token]:
+    """``spoken``, the tokens of a sentence's spoken form, with the variables of the
+    written sentence carried onto the words a pronunciation entry puts in their place
+    ("thêta: téta": the "teta" of the spoken form is the variable theta there, its marks
+    with it), so that both forms ask for the variable in its place. Each such pair of
+    words is recorded in ``aliases``, both ways: the one heard for the other counts."""
+    _, pairs = _align(written, spoken, _Ear(lang))
+    out = list(spoken)
+    k = 0
+    while k < len(pairs):
+        if _kept(pairs[k], written, spoken):
+            k += 1
+            continue
+        end = k
+        while end < len(pairs) and not _kept(pairs[end], written, spoken):
+            end += 1
+        said = [written[i] for i, _ in pairs[k:end] if i is not None]
+        put = [j for _, j in pairs[k:end] if j is not None and spoken[j].kind == "word"]
+        if any(token.variable for token in said):
+            for j in put:
+                out[j] = replace(out[j], variable=True)
+            if len(said) == len(put):
+                for token, j in zip(said, put):
+                    aliases.setdefault(token.word, set()).add(spoken[j].word)
+                    aliases.setdefault(spoken[j].word, set()).add(token.word)
+        k = end
+    language = _LANGUAGES.get(lang)
+    return _marked(out, language) if language else out
+
+
+def _kept(pair: Pair, written: list[Token], spoken: list[Token]) -> bool:
+    i, j = pair
+    return i is not None and j is not None and written[i] == spoken[j]
+
+
 def _letter_pairs(found: list[Token], other: list[Token]) -> list[Token]:
-    """``found`` with each two-letter word that ``other`` says as two variables side by
-    side, or with an index word between them, cut in those letters: "bx" against "b x",
-    "xi" against "x indice i"."""
+    """``found`` with each word that ``other`` says as variables side by side, two with
+    an index word between them, cut in those letters: "bx" against "b x", "xi" against
+    "x indice i", "IID" against "i.i.d."."""
+    def letter(token: Token) -> bool:
+        return token.variable and len(token.word) == 1
+
     pairs: dict[str, list[Token]] = {}
     for k, token in enumerate(other):
-        if not (token.variable and len(token.word) == 1):
+        if not letter(token):
             continue
+        end = k + 1
+        while end < len(other) and letter(other[end]):
+            end += 1
+            if end - k > 2:
+                pairs.setdefault("".join(t.word for t in other[k:end]), other[k:end])
         for gap in (1, 2):
             if k + gap >= len(other):
                 break
@@ -433,15 +780,24 @@ class _Language:
     # verb "a", the article "a", the pronoun "I", the constant e. An elided letter ("l'",
     # "n'"), « à » and an English "'s" are never one.
     words: frozenset[str]
-    # The contexts that make one of those ``words`` a variable: the words just before it
-    # ("soit a", "for i"), just after it ("a fois", "i equals"); the words that join two
-    # variables ("a et b") and the operators said in words ("a x plus b").
-    maths_after: dict[str, frozenset[str]]
-    maths_before: dict[str, frozenset[str]]
+    # The contexts that make one of those ``words`` a variable: the word, or two words,
+    # just before it ("soit a", "on note a", "for i"), just after it ("a fois", "a au
+    # carré", "i equals"); a noun before it ("le coefficient a", ``weak_after``) unless
+    # the word after it is one that follows the verb (``verb_next``, or a past
+    # participle: "le coefficient a été estimé", "la variable a une loi") and not one of
+    # a formula (``weak_next``); the words that join two variables ("a et b") and the
+    # operators said in words ("a x plus b").
+    maths_after: dict[str, frozenset[str | tuple[str, str]]]
+    maths_before: dict[str, frozenset[str | tuple[str, str]]]
+    weak_after: dict[str, frozenset[str]]
+    weak_next: frozenset[str]
+    verb_next: frozenset[str]
     joins: frozenset[str]
     operators: frozenset[str]
     # Words before a verb "a" ("il a x", "on a n"), which keep it a word.
     subjects: frozenset[str]
+    # Verbs after which a "y" is the pronoun, not the variable: « son erreur y paraît ».
+    y_verbs: frozenset[str]
     # Letters that are a word before or after these words: the "y" of "il y a",
     # "y compris".
     word_before: dict[str, frozenset[str]]
@@ -498,6 +854,7 @@ _FRENCH = _Language(
         "=": "egal", "×": "fois", "·": "fois", "÷": "divise par", "/": "sur",
         "≤": "inferieur ou egal a", "≥": "superieur ou egal a", "<": "inferieur a",
         ">": "superieur a", "≠": "different de", "√": "racine de", "^": "puissance",
+        "&": "et",
     },
     range="a",
     bar="barre",
@@ -581,16 +938,39 @@ _FRENCH = _Language(
     }),
     words=frozenset({"a", "e"}),
     maths_after={"a": frozenset({
-        "soit", "coefficient", "coefficients", "parametre", "parametres", "constante",
-        "constantes", "egal", "egale", "egales", "vaut", "=", "_",
+        "soit", "notons", "posons", "appelons", ("on", "note"), ("on", "pose"),
+        ("on", "appelle"), "egal", "egale", "egales", "vaut", "=", "_", ("somme", "sur"),
+        ("sommes", "sur"), ("produit", "sur"),
     })},
     maths_before={"a": frozenset({
         "fois", "barre", "chapeau", "tilde", "prime", "etoile", "=", "egal", "egale", "vaut",
-        "indice", "_", "carre", "cube",
+        "indice", "_", "carre", "cube", "puissance", ("au", "carre"), ("au", "cube"),
     })},
+    weak_after={"a": frozenset({
+        "coefficient", "coefficients", "parametre", "parametres", "constante", "constantes",
+        "variable", "variables", "pente", "reel",
+    })},
+    weak_next=frozenset({
+        "est", "vaut", "egal", "egale", "=", "et", "ou", "sont", "devient", "tend", "reste",
+        "varie", "chapeau", "barre", "prime", "etoile", "tilde", "indice", "au", "puissance",
+        "fois", "plus", "moins", "sur",
+    }),
+    verb_next=frozenset({
+        "un", "une", "des", "le", "la", "les", "l", "du", "de", "d", "ce", "cette", "ces",
+        "son", "sa", "ses", "leur", "leurs", "plusieurs", "beaucoup", "peu", "toujours",
+        "deja", "bien", "mal", "donc", "alors", "ainsi", "aussi", "souvent", "jamais",
+        "encore", "pas", "lieu", "besoin", "tendance", "raison", "tort", "droit",
+    }),
     joins=frozenset({"et", "ou"}),
     operators=frozenset({"plus", "moins", "fois", "sur", "egal", "egale"}),
     subjects=frozenset({"il", "elle", "on", "qui", "y", "ca", "cela", "ceci", "ce", "tout"}),
+    y_verbs=frozenset({
+        "parait", "paraissent", "apparait", "apparaissent", "figure", "figurent", "intervient",
+        "interviennent", "joue", "jouent", "reste", "restent", "trouve", "trouvent", "retrouve",
+        "retrouvent", "voit", "voient", "va", "vont", "vient", "viennent", "arrive", "arrivent",
+        "entre", "entrent", "contribue", "contribuent", "mene", "menent", "pense", "pensent",
+        "ajoute", "ajoutent", "gagne", "gagnent", "perd", "perdent", "tient", "tiennent",
+    }),
     word_before={
         "y": frozenset({
             "a", "avait", "aura", "aurait", "ait", "eut", "ayant", "avoir", "en", "compris",
@@ -613,6 +993,7 @@ _ENGLISH = _Language(
         "=": "equals", "×": "times", "·": "times", "÷": "divided by", "/": "over",
         "≤": "less than or equal to", "≥": "greater than or equal to", "<": "less than",
         ">": "greater than", "≠": "not equal to", "√": "square root of", "^": "power",
+        "&": "and",
     },
     range="to",
     bar="bar",
@@ -682,18 +1063,26 @@ _ENGLISH = _Language(
     }),
     words=frozenset({"a", "e", "i"}),
     maths_after={
-        "a": frozenset({"let", "coefficient", "constant", "parameter", "equals", "=", "_"}),
+        "a": frozenset({  # "the variable a": an article never follows these nouns
+            "let", "equals", "=", "_", ("denote", "by"), ("denoted", "by"), ("sum", "over"),
+            ("product", "over"), "coefficient", "constant", "parameter", "variable", "slope",
+        }),
         "i": frozenset({
             "let", "for", "each", "over", "index", "sub", "row", "column", "x", "y", "z", "_",
+            ("denote", "by"), "variable", "parameter", "coefficient", "constant",
         }),
     },
     maths_before={  # not "a plus", "a bar", "a prime", "a star": prose
         "a": frozenset({"is", "equals", "=", "sub", "_"}),
         "i": frozenset({"equals", "=", "from", "th", "is", "goes", "runs", "_"}),
     },
+    weak_after={},
+    weak_next=frozenset(),
+    verb_next=frozenset(),
     joins=frozenset({"and", "or"}),
     operators=frozenset({"plus", "minus", "times", "over", "equals"}),
     subjects=frozenset(),
+    y_verbs=frozenset(),
     word_before={},
     word_after={},
     sounds={},
@@ -709,6 +1098,42 @@ _GREEK = {
     "ω": "omega",
 }
 _GREEK_NAMES = frozenset(_GREEK.values()) | {"khi"}
+# How a transcriber spells a Greek letter it hears, accents folded: counted as that
+# letter only where the sentence has it, never as a free alias (see ``_Ear``).
+_GREEK_SOUNDS: dict[str, dict[str, frozenset[str]]] = {
+    "fr": {
+        "theta": frozenset({"teta", "tetha"}), "rho": frozenset({"ro"}), "phi": frozenset({"fi"}),
+        "psi": frozenset({"psy"}), "khi": frozenset({"ki", "qui"}), "tau": frozenset({"to"}),
+        "nu": frozenset({"nue", "new"}), "mu": frozenset({"mue"}), "xi": frozenset({"csi", "qsi"}),
+        "lambda": frozenset({"lamda"}), "alpha": frozenset({"alfa"}), "gamma": frozenset({"gama"}),
+        "epsilon": frozenset({"epsilone"}), "kappa": frozenset({"capa"}), "pi": frozenset({"pie"}),
+    },
+    "en": {
+        "theta": frozenset({"teta", "tetha"}), "rho": frozenset({"ro", "row"}),
+        "phi": frozenset({"fi", "fee"}), "psi": frozenset({"psy", "sigh"}),
+        "chi": frozenset({"ki", "kai", "kye"}), "tau": frozenset({"to", "tow", "taw"}),
+        "nu": frozenset({"new", "nue"}), "mu": frozenset({"mew", "mue"}),
+        "xi": frozenset({"csi", "ksee"}), "lambda": frozenset({"lamda"}),
+        "alpha": frozenset({"alfa"}), "gamma": frozenset({"gama"}), "pi": frozenset({"pie", "pye"}),
+    },
+}
+# A unit letter after a number said in words: "5 m" heard "5 mètres", and back; the x
+# of "10 x" or "2x3" is "fois" or "par".
+_UNIT_WORDS: dict[str, dict[str, frozenset[str]]] = {
+    "fr": {
+        "x": frozenset({"fois", "par"}),
+        "h": frozenset({"heure", "heures"}), "s": frozenset({"seconde", "secondes"}),
+        "m": frozenset({"metre", "metres", "minute", "minutes"}),
+        "g": frozenset({"gramme", "grammes"}), "l": frozenset({"litre", "litres"}),
+    },
+    "en": {
+        "x": frozenset({"times", "by"}),
+        "h": frozenset({"hour", "hours"}), "s": frozenset({"second", "seconds"}),
+        "m": frozenset({"metre", "metres", "meter", "meters", "minute", "minutes"}),
+        "g": frozenset({"gram", "grams", "gramme", "grammes"}),
+        "l": frozenset({"litre", "litres", "liter", "liters"}),
+    },
+}
 
 
 # --- 1. symbols ------------------------------------------------------------------------
@@ -755,6 +1180,9 @@ class _Item:
     value: Decimal | None = None
     token: Token | None = None  # kind "token": a finished token (a minus, an exponent)
     variable: bool = False  # a word that is a letter said as a letter (``Token.variable``)
+    # A written letter that may be a unit after a number: not an elision (the s' of
+    # « H0 s'oppose »), nor the plural s of "the 1990s".
+    unit: bool = False
 
 
 _BREAK = _Item("break")
@@ -875,11 +1303,19 @@ def _symbols(lexemes: list[_Lexeme], lang: str) -> list[_Item]:
                 items.append(_Item("word", "a"))
             elif ordinal is not None:
                 items += ordinal
-            elif (_INDEXED.fullmatch(lower) and lower not in _GREEK_NAMES) or _product(lexemes, k):
+            elif (split := _glued(lower, language)) is not None:
+                items += split
+            elif (_INDEXED.fullmatch(lower) and lower not in _GREEK_NAMES) or _product(lexemes, k, lang):
                 # a letter and its index read apart (yt, y t), a product (a + bx); not "xi"
                 items += [_Item("word", c, variable=c != "e") for c in lower]
-            else:
-                items.append(_Item("word", lower, variable=_variable(lexemes, k, language)))
+            else:  # the s glued to a number in "the 1990s" is a plural
+                plural = lang == "en" and lower == "s" and not lexeme.spaced and k > 0 and (
+                    lexemes[k - 1].kind == "number"
+                )
+                items.append(_Item(
+                    "word", lower, variable=not plural and _variable(lexemes, k, language),
+                    unit=not (lexeme.elided or plural),
+                ))
         elif kind == "greek":
             name = _GREEK.get(text.lower(), text.lower())
             name = "khi" if name == "chi" and lang == "fr" else name
@@ -921,6 +1357,22 @@ def _starred(lexemes: list[_Lexeme], k: int) -> bool:
     return letter and (after is None or after.kind not in ("word", "number", "greek"))
 
 
+def _glued(word: str, language: _Language) -> list[_Item] | None:
+    """A letter (or Greek name) and a mark written as one word, "xbar", « xbarre »,
+    "yhat"; in English a letter's ordinal, "nth", "ith", "kth". None for any other
+    word."""
+    if language is _ENGLISH and (m := re.fullmatch("([ijkmnpqrt])th", word)):
+        return [_Item("word", m.group(1), variable=True), _Item("word", "th")]
+    if word in _NOT_GLUED:
+        return None
+    for mark in language.marks | {spelling for spelling, mark in language.same.items() if mark in language.marks}:
+        head = word[:-len(mark)]
+        if word.endswith(mark) and (len(head) == 1 or head in _GREEK_NAMES):
+            return [_Item("word", head, variable=True), _Item("word", language.same.get(mark, mark))]
+    return None
+
+
+_NOT_GLUED = frozenset({"that", "what", "chat", "ghat"})  # words, not "t hat"
 _SUFFIXES = frozenset({"eme", "emes", "ieme", "iemes"})
 _ORDINAL_LETTER = re.compile("(en|ix|[a-z])(i?)emes?")  # nième, nème, énième, ième
 
@@ -952,25 +1404,52 @@ def _letter_ordinal(lexemes: list[_Lexeme], k: int) -> list[_Item] | None:
     return None
 
 
-# Letters that are a times sign or a unit right after a number, not a variable.
-_UNITS = frozenset("xhmsgl")
+# Letters that may be a unit right after a number ("20 h", "5 m"); x never is one.
+_UNITS = frozenset("hmsgl")
 _PRODUCT = re.compile("[a-z][xyz]")  # a coefficient and a variable: "bx", "ay"
 
 
-def _product(lexemes: list[_Lexeme], k: int) -> bool:
-    """Whether the word at ``k`` is two letters multiplied ("bx" in "a + bx", "-ax"):
-    next to a sign of a formula or a dash with a space before it, so "by 2" and
-    "ex-post" stay words."""
-    if not _PRODUCT.fullmatch(lexemes[k].text.lower()):
+def _product(lexemes: list[_Lexeme], k: int, lang: str) -> bool:
+    """Whether the word at ``k`` is two letters multiplied ("bx" in "a + bx", "-ax",
+    "ab" in "ab égale 5"): next to a sign of a formula, a dash with a space before it or
+    an operator said in words, and no two-letter word or letter name of the language,
+    so "by 2", "ex-post", "de plus" and "ka plus" stay words."""
+    word = lexemes[k].text.lower()
+    if not re.fullmatch("[a-z]{2}", word) or word in _TWO_LETTER_WORDS[lang] or (
+        word in _LANGUAGES[lang].letters  # a letter's name: "ka plus proche"
+    ):
         return False
 
     def sign(j: int) -> bool:
         lexeme = lexemes[j] if 0 <= j < len(lexemes) else None
         return lexeme is not None and (
             lexeme.kind in ("sym", "sup") or (lexeme.kind == "dash" and lexeme.spaced)
+            or (lexeme.kind == "word" and lexeme.text.lower() in _SPOKEN_SIGNS[lang])
         )
 
     return sign(k - 1) or sign(k + 1)
+
+
+_UNIT_PAIRS = frozenset({  # "5 km + 3 km"
+    "km", "cm", "mm", "kg", "mg", "ml", "cl", "dl", "ms", "hz", "kw", "mw", "gb", "mb", "kb",
+})
+_TWO_LETTER_WORDS = {
+    "fr": frozenset({
+        "de", "le", "la", "en", "et", "ou", "un", "du", "au", "ce", "se", "ne", "il", "on",
+        "si", "ni", "sa", "ta", "ma", "me", "te", "tu", "va", "vu", "su", "eu", "lu", "pu",
+        "an", "os", "us", "as", "es", "je", "ai", "ci", "ca", "nu", "mu", "pi", "xi", "ah",
+        "oh", "ok", "eh", "ex", "do", "re", "mi", "fa", "or", "ut", "bu", "ne", "vs",
+    }) | _UNIT_PAIRS,
+    "en": frozenset({
+        "of", "to", "in", "is", "it", "as", "at", "be", "by", "do", "go", "he", "if", "me",
+        "my", "no", "on", "or", "so", "up", "us", "we", "an", "am", "ok", "oh", "ah", "pi",
+        "mu", "nu", "xi", "ex", "hi", "lo", "id", "ye", "yo", "vs", "eg", "ie",
+    }) | _UNIT_PAIRS,
+}
+_SPOKEN_SIGNS = {  # operators said in words, around a product: "a plus bx", "ab égale 5"
+    "fr": frozenset({"plus", "moins", "fois", "egal", "egale", "vaut"}),
+    "en": frozenset({"plus", "minus", "times", "equals"}),
+}
 
 
 def _operand(
@@ -1020,14 +1499,17 @@ def _variable(lexemes: list[_Lexeme], k: int, language: _Language) -> bool:
         before in _ELIDING or before.endswith("qu")
     ):
         return False  # « n'y », « s'y », « qu'y »
+    if letter == "y" and after in language.y_verbs and before not in _Y_CUES:
+        return False  # « son erreur y paraît », but « la variable y dépend »
     word_before, word_after = language.word_before.get(letter, ()), language.word_after.get(letter, ())
     return not (after in word_before or before in word_after)
 
 
 def _in_maths(lexemes: list[_Lexeme], k: int, letter: str, language: _Language) -> bool:
     """Whether a one-letter word that is usually a word ("a", "i") is a variable here:
-    after or before a word of ``maths_after`` / ``maths_before`` ("soit a", "a fois",
-    "for i from", "i-th"), joined to a variable ("a et b", "b and a"), before a variable
+    after or before the words of ``maths_after`` / ``maths_before`` ("soit a", "on note
+    a", "a fois", "a au carré", "for i from", "i-th"), after a noun of ``weak_after``
+    before a maths word ("le coefficient a est"), joined to a variable ("a et b", "b and a"), before a variable
     and an operator ("a x plus b"), an operator away from a variable or a number ("a
     plus b", "b - a", "a > 0"), or with an exponent ("a²"); never after a subject ("il a
     x", "il y a plus") nor the constant e."""
@@ -1050,21 +1532,45 @@ def _in_maths(lexemes: list[_Lexeme], k: int, letter: str, language: _Language) 
             or text(j) in language.operators
         )
 
+    def goes_on(j: int) -> bool:  # what follows is no verb's: "la pente a est", "a,"
+        lexeme = lexemes[j] if 0 <= j < len(lexemes) else None
+        if lexeme is None or lexeme.kind not in ("word", "number") or single(j):
+            return True
+        word = text(j)
+        if word in language.weak_next:
+            return True
+        return lexeme.kind == "word" and word not in language.verb_next and not (
+            _PARTICIPLE.search(word)
+        )
+
     words = [j for j in range(len(lexemes)) if lexemes[j].kind != "dash"]
     at = words.index(k)
-    before = text(words[at - 1]) if at else ""
-    after = text(words[at + 1]) if at + 1 < len(words) else ""
-    if before in language.subjects or letter == "e":
+    before, before2 = (text(words[at - d]) if at >= d else "" for d in (1, 2))
+    after, after2 = (text(words[at + d]) if at + d < len(words) else "" for d in (1, 2))
+    if before in language.subjects or letter == "e" or after in _LATIN:
         return False
+    after_cues, before_cues = language.maths_after.get(letter, ()), language.maths_before.get(letter, ())
     return (
-        before in language.maths_after.get(letter, ())
-        or after in language.maths_before.get(letter, ())
+        before in after_cues or (before2, before) in after_cues
+        or after in before_cues or (after, after2) in before_cues
+        or (before in language.weak_after.get(letter, ()) and goes_on(k + 1))
         or (text(k + 1) in language.joins and single(k + 2))
         or (text(k - 1) in language.joins and single(k - 2))
         or (single(k + 1) and operator(k + 2))
         or (operator(k + 1) and operand(k + 2)) or (operator(k - 1) and operand(k - 2))
         or (k + 1 < len(lexemes) and lexemes[k + 1].kind == "sup" and not lexemes[k + 1].spaced)
     )
+
+
+_LATIN = frozenset({"priori", "posteriori", "fortiori"})
+# Words before a "y" that make it the variable whatever follows: « la variable y vient ».
+_Y_CUES = frozenset({
+    "variable", "variables", "valeur", "valeurs", "axe", "coordonnee", "reponse", "de", "en",
+    "par", "sur", "et", "ou", "soit", "notons", "posons", "pour", "avec", "le", "la", "les",
+    "des", "du", "egal", "egale", "=",
+})  # "a priori" is no variable
+# French past participles, accents folded: "estime", "ete", "eu", "pris", "dit", "ouvert".
+_PARTICIPLE = re.compile(r"(?:e|i|u)(?:e|s|es)?$|(?:it|is|ert|int)e?s?$")
 
 
 def _between_operands(lexemes: list[_Lexeme], k: int, language: _Language) -> bool:
@@ -1406,6 +1912,20 @@ class _Reader:
             return int(found[0]), found[1]
         return None
 
+    def maths_follows(self, i: int) -> bool:
+        """Whether the item at ``i`` goes on a formula: a sign, an operator said in
+        words, a variable ("2 m plus 3", "3 h = x"); not a number ("2 h 30"), a word or
+        the end of a clause ("5 m de haut")."""
+        if i >= len(self.items):
+            return False
+        item = self.items[i]
+        if item.kind == "token":
+            return True
+        return item.kind == "word" and (
+            item.variable or item.word in self.language.operators
+            or item.word in self.language.symbols.values()
+        )
+
     def read(self) -> list[Token]:
         out: list[Token] = []
         over = self.language.symbols["/"]
@@ -1422,9 +1942,14 @@ class _Reader:
             found = self.number(i)
             if found is None and self.lang == "en" and self.word(i) in ("a", "an"):
                 found = (Decimal(1), i + 1, False) if self.denominator(i + 1) else None
-            if found is None:  # "10 x", "2x3", "20 h", "5 m": a times sign, a unit
-                unit = i == number_end > 0 and item.word in _UNITS
-                out.append(Token("word", item.word, variable=item.variable and not unit))
+            if found is None:
+                # After a number and before no formula: x is a times sign ("10 x",
+                # "2x3"), h, m, s, g and l a unit ("20 h", "5 m"); each must be heard.
+                unit = i == number_end > 0 and item.unit and item.word in _UNIT_WORDS[self.lang]
+                if unit and not self.maths_follows(i + 1):
+                    out.append(Token("word", item.word, unit=item.word, variable=True))
+                else:
+                    out.append(Token("word", item.word, variable=item.variable))
                 i += 1
                 continue
             value, end, ordinal = found

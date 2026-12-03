@@ -86,7 +86,24 @@ class VideoSpec(BaseModel):
     # Transcripts accepted for a sentence that the check rejects although it is said right.
     qc_accept: list[QcAccept] = Field(default_factory=list)
     pronunciation: dict[str, str] = Field(default_factory=dict)
+    # Groups of words a clip must not say for one another, on top of the language's
+    # table of opposites: [[survie, décès], [apprentissage, test]].
+    opposites: list[list[str]] = Field(default_factory=list)
     scenes: list[VideoScene] = Field(default_factory=list)
+
+    @field_validator("opposites")
+    @classmethod
+    def _groups_of_words(cls, groups: list[list[str]]) -> list[list[str]]:
+        out = []
+        for group in groups:
+            words = [word.strip() for word in group]
+            if len(words) < 2 or not all(words):
+                raise ValueError(f"opposites: each group lists two words or more, none empty: "
+                                 f"{group!r}")
+            if len({word.casefold() for word in words}) < len(words):
+                raise ValueError(f"opposites: a group names a word twice: {group!r}")
+            out.append(words)
+        return out
 
     @model_validator(mode="before")
     @classmethod
