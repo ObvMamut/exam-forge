@@ -26,7 +26,7 @@ import wave
 from dataclasses import dataclass
 from pathlib import Path
 
-from forge.video.engines import engine_info, run_worker, transcribe
+from forge.video.engines import check_steps, engine_info, run_worker, transcribe
 from forge.video.qc import check_clip, speaking_rate, spelt_letters, tokens
 from forge.video.setup import voice_paths
 from forge.video.spec import (
@@ -88,11 +88,20 @@ def spoken_text(sentence: str, pronunciation: dict[str, str]) -> str:
 _STOPS = ".!?…"
 
 
+def other_steps(spec: VideoSpec) -> int | None:
+    """``steps`` when it is not the engine's default step count, else None."""
+    return None if spec.steps == engine_info(spec.engine).steps else spec.steps
+
+
 def clip_key(spec: VideoSpec, spoken: str) -> str:
     """The cache key of a clip: the engine and its ``revision`` (what its worker makes
-    of a text), the voice, seed, speed, the language it reads in, and the spoken text."""
+    of a text), a step count other than the engine's default, the voice, seed, speed,
+    the language it reads in, and the spoken text. The default step count, written or
+    not, leaves the key as it was before ``steps`` existed."""
     revision, lang = engine_info(spec.engine).revision, spoken_language(spec) or ""
-    raw = f"{spec.engine}|{revision}|{spec.voice}|{spec.seed}|{spec.speed}|{lang}|{spoken}"
+    steps = other_steps(spec)
+    engine = f"{spec.engine}|{revision}" + (f"|steps={steps}" if steps is not None else "")
+    raw = f"{engine}|{spec.voice}|{spec.seed}|{spec.speed}|{lang}|{spoken}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
@@ -221,7 +230,7 @@ class _Clips:
         run_worker(self.spec.engine, self.voice, self.spec.seed, self.spec.speed, [
             {"text": s.spoken, "out": str(self.raw / f"{s.key}.wav"), "seed": seed}
             for s in todo
-        ], lang=spoken_language(self.spec))
+        ], lang=spoken_language(self.spec), steps=self.spec.steps)
         for s in todo:
             finish_clip(self.raw / f"{s.key}.wav", self.take(s.key))
 
@@ -335,6 +344,10 @@ def _scene_audio(out: Path, clips: list[Path], gap: int, tail: int) -> None:
 def tts(project: Path, qc: bool = True) -> int:
     project = project.resolve()
     spec = load_spec(project)
+    check_steps(spec.engine, spec.steps)
+    if (steps := other_steps(spec)) is not None:
+        default = engine_info(spec.engine).steps
+        print(f"tts: {spec.engine} at {steps} decoding steps, not its default {default}")
     voice = worker_voice(spec.engine, spec.voice)
     if voice is None:
         return 1

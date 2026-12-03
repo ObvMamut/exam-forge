@@ -4,8 +4,8 @@ For each job it writes a tone lasting 0.06 s per character of the text, at 22.05
 pitch is 220 Hz plus 110 Hz per character of the voice's name (up to 12), so each voice
 can be told apart, and it is 12 dB quieter for a voice whose name holds "quiet". It
 stores ``{"text", "seed"}`` next to the WAV (``<out stem>.json``) for the fake
-transcriber, and appends one JSON line per job (text, seed, voice, speed, lang) to
-``$FAKE_ENGINE_LOG`` when set.
+transcriber, and appends one JSON line per job (text, seed, voice, speed, lang, and
+num_step when ``--num-step`` is given) to ``$FAKE_ENGINE_LOG`` when set.
 ``FAKE_ENGINE_FAIL=1`` makes it exit 3 before writing anything.
 ``FAKE_ENGINE_SILENT`` plants silent takes, as a real worker writes them (0.5 s of zeros,
 ``"empty": true``): a JSON object ``{"<text>": [<seed>, ...]}``.
@@ -28,6 +28,7 @@ def main() -> int:
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--speed", type=float, required=True)
     parser.add_argument("--lang")
+    parser.add_argument("--num-step", type=int)
     parser.add_argument("jobs")
     args = parser.parse_args()
     if os.environ.get("FAKE_ENGINE_FAIL") == "1":
@@ -58,11 +59,12 @@ def main() -> int:
         with open(sidecar, "w", encoding="utf-8") as f:
             json.dump({"text": job["text"], "seed": seed}, f)
         if log:
+            entry = {"text": job["text"], "seed": seed,
+                     "voice": args.voice, "speed": args.speed, "lang": args.lang}
+            if args.num_step is not None:
+                entry["num_step"] = args.num_step
             with open(log, "a", encoding="utf-8") as f:
-                f.write(json.dumps({
-                    "text": job["text"], "seed": seed,
-                    "voice": args.voice, "speed": args.speed, "lang": args.lang,
-                }) + "\n")
+                f.write(json.dumps(entry) + "\n")
         result = {"out": job["out"], "seconds": n / RATE}
         if empty:
             result["empty"] = True

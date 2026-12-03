@@ -4,7 +4,7 @@ Each engine is a script under ``workers/`` that never imports ``forge``: it runs
 the Python of ``cache_dir()/<name>/venv``, which ``forge setup-video`` creates. The
 engine worker contract:
 
-    python <worker>.py --voice V --seed N --speed F [--lang L] jobs.json
+    python <worker>.py --voice V --seed N --speed F [--lang L] [--num-step S] jobs.json
 
 - ``--voice``: a voice the engine knows by name or file; for an engine that clones a
   reference recording (``needs_reference``), the path of the reference WAV, with its
@@ -12,6 +12,9 @@ engine worker contract:
 - ``--speed``: pace, higher is faster. An engine without pace control (``speed_control``
   false) exits 2 for anything but 1; ``run_worker`` refuses before it starts.
 - ``--lang``: the narration's language code (``fr``), given when it is known.
+- ``--num-step``: decoding steps, given only when asked for (a video's ``steps:``,
+  ``voice-test --steps``), and only to an engine that has a step count
+  (``EngineInfo.steps``, its default); ``run_worker`` refuses one for another engine.
 - ``jobs.json`` is ``[{"text": str, "out": "/abs.wav", "seed": int?}]``; a job's ``seed``
   overrides ``--seed``, so one model load serves every retry.
 
@@ -29,8 +32,8 @@ The transcriber (``workers/transcribe.py``, name ``whisper``) takes ``--lang L j
 with ``[{"wav": path}]`` and prints ``{"wav": ..., "text": ...}`` per job.
 
 ``FORGE_TTS_ENGINE_PATH=<name>=<python>:<worker>`` (several entries joined by commas)
-registers an engine run by the given interpreter, or replaces one of the same name, the
-transcriber included: the tests plug in fake workers this way.
+registers an engine run by the given interpreter, or replaces one of the same name (whose
+step count it keeps), the transcriber included: the tests plug in fake workers this way.
 """
 
 from __future__ import annotations
@@ -46,11 +49,21 @@ from pathlib import Path
 WORKERS = Path(__file__).parent / "workers"
 
 
-def worker_pin(worker: str) -> str:
-    """The weights revision a worker pins (its ``REVISION``), read from the file: a worker
-    runs in its own venv and is never imported here."""
+def _worker_constant(worker: str, pattern: str) -> str:
+    """A constant of a worker, read from the file: a worker runs in its own venv and is
+    never imported here."""
     source = (WORKERS / worker).read_text(encoding="utf-8")
-    return re.search(r'^REVISION = "([0-9a-f]{40})"', source, re.M).group(1)
+    return re.search(pattern, source, re.M).group(1)
+
+
+def worker_pin(worker: str) -> str:
+    """The weights revision a worker pins (its ``REVISION``)."""
+    return _worker_constant(worker, r'^REVISION = "([0-9a-f]{40})"')
+
+
+def worker_steps(worker: str) -> int:
+    """The decoding steps a worker makes by default (its ``NUM_STEP``)."""
+    return int(_worker_constant(worker, r"^NUM_STEP = (\d+)"))
 
 
 _CC_BY = "https://creativecommons.org/licenses/by/4.0/"
@@ -122,6 +135,9 @@ class EngineInfo:
     # clips made before are then made again; a test checks that it names the worker's
     # pins. Empty for the transcriber and for an engine from FORGE_TTS_ENGINE_PATH.
     revision: str = ""
+    # For an engine whose worker takes ``--num-step`` (a video's ``steps:``), the decoding
+    # steps it makes by default; None for an engine without a step count.
+    steps: int | None = None
 
 
 # torch and torchaudio are pinned as a pair: torchaudio 2.11.1 declares torch>=2.11 but
@@ -158,6 +174,7 @@ ENGINES: dict[str, EngineInfo] = {
         "Audio tokenizer in those weights: Higgs Audio 2 (Boson AI), under the Boson Higgs "
         f"Audio 2 Community License, {HIGGS_LICENCE_URL}",
         revision="omnivoice-16steps-3fc979d",
+        steps=worker_steps("omnivoice.py"),
     ),
     "qwen3": EngineInfo(
         name="qwen3",
@@ -203,6 +220,9 @@ ENGINES: dict[str, EngineInfo] = {
     ),
 }
 
+# The engines whose worker takes a step count, for the messages that name them.
+STEPPED = ", ".join(sorted(n for n, e in ENGINES.items() if e.steps is not None))
+
 TRANSCRIBER = EngineInfo(
     name="whisper",
     python="3.12",
@@ -238,6 +258,7 @@ def path_engines() -> dict[str, EngineInfo]:
             name=name, python=python, packages=[], worker=Path(worker),
             needs_reference=False, speed_control=True, code_licence="unknown",
             weights_licence="unknown", credit="",
+            steps=ENGINES[name].steps if name in ENGINES else None,
         )
     return found
 
@@ -306,7 +327,18 @@ def _run_jobs(
     return results
 
 
-def _engine_args(name: str, voice: str, seed: int, speed: float, lang: str | None) -> list[str]:
+def check_steps(name: str, steps: int | None) -> None:
+    """Refuse a step count for an engine that has none."""
+    if steps is not None and engine_info(name).steps is None:
+        raise SystemExit(
+            f"{name} has no step count: remove `steps: {steps}` from video.yaml, or use an "
+            f"engine that has one ({STEPPED})"
+        )
+
+
+def _engine_args(
+    name: str, voice: str, seed: int, speed: float, lang: str | None, steps: int | None = None
+) -> list[str]:
     info = engine_info(name)
     if not info.speed_control and speed != 1.0:
         paced = ", ".join(sorted(n for n, e in ENGINES.items() if e.speed_control))
@@ -314,17 +346,22 @@ def _engine_args(name: str, voice: str, seed: int, speed: float, lang: str | Non
             f"{name} has no pace control: set `speed: 1.0` in video.yaml, or use an engine "
             f"that has one ({paced})"
         )
+    check_steps(name, steps)
     args = ["--voice", voice, "--seed", str(seed), "--speed", repr(speed)]
-    return args + ["--lang", lang] if lang else args
+    if lang:
+        args += ["--lang", lang]
+    return args + ["--num-step", str(steps)] if steps is not None else args
 
 
 def run_worker(
-    name: str, voice: str, seed: int, speed: float, jobs: list[dict], lang: str | None = None
+    name: str, voice: str, seed: int, speed: float, jobs: list[dict], lang: str | None = None,
+    steps: int | None = None,
 ) -> list[dict]:
-    """Synthesise ``jobs`` with engine ``name``: one WAV per job, one result dict each."""
+    """Synthesise ``jobs`` with engine ``name``: one WAV per job, one result dict each.
+    ``steps`` (None: the engine's default) is for an engine that has a step count."""
     if not jobs:
         return []
-    return _run_jobs(name, _engine_args(name, voice, seed, speed, lang), jobs, "out")
+    return _run_jobs(name, _engine_args(name, voice, seed, speed, lang, steps), jobs, "out")
 
 
 def prepare_engine(name: str, voice: str, lang: str | None = None) -> None:

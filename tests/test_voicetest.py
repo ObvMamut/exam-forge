@@ -194,6 +194,34 @@ def test_english_texts_and_two_engines_from_the_command_line(monkeypatch, tmp_pa
     assert "index.html" in capsys.readouterr().out
 
 
+def test_steps_apply_to_the_engines_that_have_a_step_count(monkeypatch, tmp_path, capsys):
+    from forge.cli import main
+    from forge.video.voicetest import _candidates
+
+    # The fake engine as omnivoice keeps omnivoice's step count; as fake it has none.
+    _register(monkeypatch, tmp_path, "omnivoice", "fake")
+    out = tmp_path / "out"
+    assert main(["video", "voice-test", str(out), "--engines", "omnivoice,fake", "--voices", "a",
+                 "--steps", "32"]) == 0
+    assert ("voice-test: fake has no step count: --steps 32 applies to omnivoice only"
+            in capsys.readouterr().err.splitlines())
+    jobs = [json.loads(x) for x in (tmp_path / "engine.log").read_text().splitlines()]
+    assert sorted(str(j.get("num_step")) for j in jobs) == ["32"] * 10 + ["None"] * 10
+    key = json.loads((out / "key.json").read_text(encoding="utf-8"))
+    assert sorted((v["engine"], v["steps"]) for v in key.values()) == [
+        ("fake", None), ("omnivoice", 32)]
+    report = (out / "REPORT.md").read_text(encoding="utf-8")
+    assert "| omnivoice, 32 steps | a | 10/10 |" in report and "| fake | a | 10/10 |" in report
+    # Without --steps the worker is given none and reads at its engine's default.
+    found = _candidates(["omnivoice", "fake"], ["a"], "fr", tmp_path / "work")
+    assert [(c.engine, c.steps, c.read_at()) for c in found] == [
+        ("omnivoice", None, 16), ("fake", None, None)]
+    # Out of range, the command line refuses it.
+    with pytest.raises(SystemExit):
+        main(["video", "voice-test", str(out), "--steps", "65"])
+    assert "an integer from 4 to 64" in capsys.readouterr().err
+
+
 def test_the_test_texts_have_the_same_shape_in_every_language():
     shapes = {
         lang: {k: (len(v) if isinstance(v, list) else 1) for k, v in texts.items()}

@@ -17,7 +17,7 @@ blueprint's chapter titles; ask if it matches none or several.
 
 ```
 videos/                 # in the current directory
-  voice.yaml            # engine, voice, speed, lang, pace: settled on the course's first video
+  voice.yaml            # the voice keys and the pace: settled on the course's first video
   pronunciation.yaml    # word -> how the voice must say it
   video_style.yaml      # the course's role table and decimal separator
   NN-slug/              # a chapter video (NN: chapter number, two digits); recap/ for the recap
@@ -128,8 +128,16 @@ engine: <engine>
 voice: <voice>
 speed: 1.0      # settled with the user from the listening page
 lang: fr        # the language the transcript check listens for
+steps: 32       # omnivoice only, when the voice was heard at a count other than 16; else no line
 # overall pace: 128 words per minute     (N, measured on the course's first video)
 ```
+
+These are the voice keys. **`steps`** (4 to 64) is for an engine with a step count
+(omnivoice; `tts` refuses it for another and names the engines that have one): leave it
+out for the engine's default (16), set it when the user chose the voice at another count
+(`forge video voice-test <dir> --steps N` builds the page at N). Compute is proportional
+to the step count: measured on an RTX 3050 Laptop GPU, 0.28 s of GPU per second of audio
+at 16 steps, 0.54 at 32. Settled once like `speed`: a change makes every clip again.
 
 **`speed` is settled once, with the user, and never changed**, least of all to reach a
 duration (a change rebuilds every finished video). An engine without pace control stays
@@ -137,7 +145,7 @@ at 1.0 (`tts` refuses another value and names the engines that have one).
 
 **N, on the course's first video, before its outline:** write the narration of four
 representative scenes (a picture, a derivation, an exam item, a trap), put only them in a
-throwaway `<scratch>/pace/video.yaml` (`title`, the four voice lines, `scenes` with `id`,
+throwaway `<scratch>/pace/video.yaml` (`title`, the voice keys, `scenes` with `id`,
 `cls`, `narration`), run `forge video tts <scratch>/pace`, and copy its `overall pace`
 line into `voice.yaml` as `# overall pace: N words per minute`. Then plan the video.
 
@@ -220,7 +228,7 @@ results and the formulas the exams use; no proofs.
 
 ## 3. Narration: `video.yaml`
 
-`video.yaml`: `title`, the four lines of `voice.yaml`, `quality: l` (`m` for the final
+`video.yaml`: `title`, the voice keys of `voice.yaml`, `quality: l` (`m` for the final
 build), the copy of `pronunciation.yaml`, and `scenes` (`id` `sNN-<slug>` in play order,
 `cls`, `file` if not `scenes.py`, `chapter` on a part's first scene, `narration` as a
 `>-` block; worked example). Budget each scene from N: s seconds hold about s × N / 60

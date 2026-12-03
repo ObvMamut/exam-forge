@@ -51,6 +51,18 @@ def fake(tmp_path, monkeypatch):
     return log
 
 
+@pytest.fixture
+def stepped(fake, monkeypatch):
+    """The fake engine registered as ``omnivoice``, which keeps omnivoice's step count;
+    returns the engine's job log."""
+    monkeypatch.setenv(
+        "FORGE_TTS_ENGINE_PATH",
+        f"omnivoice={sys.executable}:{FIXTURES / 'fake_engine.py'},"
+        f"whisper={sys.executable}:{FIXTURES / 'fake_transcriber.py'}",
+    )
+    return fake
+
+
 def _jobs(log: Path) -> list[dict]:
     if not log.exists():
         return []
@@ -81,10 +93,13 @@ def _frames(path: Path) -> int:
 
 
 def _key(
-    spoken: str, engine="fake", voice="fr_FR-fake", seed=1234, speed=1.0, lang="fr", revision=""
+    spoken: str, engine="fake", voice="fr_FR-fake", seed=1234, speed=1.0, lang="fr", revision="",
+    steps=None,
 ) -> str:
-    """A clip's cache key; ``revision`` is the engine's (none for a FORGE_TTS_ENGINE_PATH one)."""
-    raw = f"{engine}|{revision}|{voice}|{seed}|{speed}|{lang or ''}|{spoken}"
+    """A clip's cache key; ``revision`` is the engine's (none for a FORGE_TTS_ENGINE_PATH one),
+    ``steps`` a step count other than the engine's default (the default is not in the key)."""
+    engine = f"{engine}|{revision}" + (f"|steps={steps}" if steps is not None else "")
+    raw = f"{engine}|{voice}|{seed}|{speed}|{lang or ''}|{spoken}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
@@ -766,6 +781,8 @@ def test_an_engine_revision_names_the_pins_of_its_worker(name):
     if name == "omnivoice":
         steps = re.search(r"^NUM_STEP = (\d+)", source, re.M).group(1)
         assert revision == f"omnivoice-{steps}steps-{pinned[:7]}"
+        # The default step count, which a video's `steps:` at that value leaves in place.
+        assert engines.ENGINES[name].steps == int(steps) == engines.worker_steps("omnivoice.py")
 
 
 def test_engine_path_env_registers_and_overrides(monkeypatch):
@@ -773,6 +790,10 @@ def test_engine_path_env_registers_and_overrides(monkeypatch):
     assert engines.engine_python("x") == Path("/opt/py/bin/python")
     assert engines.engine_info("x").worker == Path("/w/x.py")
     assert engines.engine_info("piper").worker == Path("/w/p.py")
+    # An engine given in place of one of the same name keeps its step count; a new one has none.
+    monkeypatch.setenv("FORGE_TTS_ENGINE_PATH", "x=/py:/w/x.py,omnivoice=/py:/w/o.py")
+    assert engines.engine_info("omnivoice").steps == engines.ENGINES["omnivoice"].steps == 16
+    assert engines.engine_info("x").steps is None
     monkeypatch.setenv("FORGE_TTS_ENGINE_PATH", "broken")
     with pytest.raises(SystemExit, match="FORGE_TTS_ENGINE_PATH"):
         engines.engine_info("piper")
@@ -789,6 +810,29 @@ def test_run_worker_follows_the_contract(fake, tmp_path):
     assert _jobs(fake) == [
         {"text": "abcde", "seed": 7, "voice": "fr_FR-fake", "speed": 1.25, "lang": "fr"},
     ]
+
+
+def test_run_worker_passes_a_step_count_only_when_given(stepped, tmp_path):
+    for name, steps in (("a", None), ("b", 32), ("c", 16)):
+        engines.run_worker(
+            "omnivoice", "v", 1, 1.0, [{"text": "abc", "out": str(tmp_path / f"{name}.wav")}],
+            steps=steps,
+        )
+    jobs = _jobs(stepped)
+    assert "num_step" not in jobs[0]
+    assert [j.get("num_step") for j in jobs] == [None, 32, 16]
+
+
+def test_an_engine_without_a_step_count_is_refused_one(fake, tmp_path):
+    job = [{"text": "a", "out": str(tmp_path / "a.wav")}]
+    with pytest.raises(SystemExit, match=r"^fake has no step count: remove `steps: 32` from "
+                       r"video.yaml, or use an engine that has one \(omnivoice\)$"):
+        engines.run_worker("fake", "v", 1, 1.0, job, steps=32)
+    # tts refuses it before it makes or writes anything.
+    proj = _project(tmp_path / "v", [_scene("a", "Bonjour à tous.")], '"steps": 32')
+    with pytest.raises(SystemExit, match="^fake has no step count: remove `steps: 32`"):
+        _tts(proj)
+    assert _jobs(fake) == [] and not (proj / "audio").exists()
 
 
 def test_run_worker_failure_names_the_engine(fake, tmp_path, monkeypatch):
@@ -1491,6 +1535,64 @@ def test_clip_key_formula(fake, monkeypatch):
         "a", engine="piper", voice=slower.voice, speed=0.8,
         revision=engines.ENGINES["piper"].revision,
     )
+
+
+def test_the_default_step_count_keeps_the_clip_keys_another_changes_them(monkeypatch):
+    from forge.video.spec import VideoSpec
+    from forge.video.tts import clip_key
+
+    monkeypatch.delenv("FORGE_TTS_ENGINE_PATH", raising=False)
+    said = "Bonjour à tous."
+    omnivoice = {"title": "T", "engine": "omnivoice", "voice": "cml-fr-296-m", "speed": 1.1,
+                 "lang": "fr"}
+
+    def key(**extra):
+        return clip_key(VideoSpec.model_validate({**omnivoice, **extra}), said)
+
+    # The keys clips had before `steps:` existed, byte for byte: a lecture's clips are 20
+    # minutes of GPU time to make again.
+    assert key() == "fe45416c3eee036e"
+    assert clip_key(VideoSpec.model_validate({"title": "T"}), said) == "a120f688aca232b2"
+    revision = engines.ENGINES["omnivoice"].revision
+    assert key() == _key(said, engine="omnivoice", voice="cml-fr-296-m", speed=1.1,
+                         revision=revision)
+    # The default written out is the same clip as no `steps:`.
+    assert engines.ENGINES["omnivoice"].steps == 16
+    assert key(steps=16) == key()
+    # Any other step count is another clip, never one made at the default.
+    assert key(steps=32) == _key(said, engine="omnivoice", voice="cml-fr-296-m", speed=1.1,
+                                 revision=revision, steps=32)
+    assert len({key(), key(steps=4), key(steps=24), key(steps=32), key(steps=64)}) == 5
+
+
+@needs_ffmpeg
+def test_a_videos_step_count_reaches_the_engine_and_keys_its_clips(stepped, tmp_path, capsys):
+    said = "Bonjour à tous."
+    proj = _project(tmp_path / "v", [_scene("a", said)])
+    base = (proj / "video.yaml").read_text().replace('"fake"', '"omnivoice"')
+
+    def run(extra: str = "") -> list[str]:
+        (proj / "video.yaml").write_text(base[:-1] + extra + "}" if extra else base)
+        assert _tts(proj) == 0
+        return capsys.readouterr().out.splitlines()
+
+    clips = proj / "audio" / "clips"
+    out = run()
+    assert [j.get("num_step") for j in _jobs(stepped)] == [None]  # nothing passed
+    assert (clips / f"{_key(said, engine='omnivoice')}.wav").exists()
+    assert not any("decoding steps" in line for line in out)
+    # The default written out: passed on, but the clip is the one already made.
+    out = run(', "steps": 16')
+    assert len(_jobs(stepped)) == 1
+    assert not any("decoding steps" in line for line in out)
+    # Another step count: a new clip, made with it, and said on the first line.
+    out = run(', "steps": 32')
+    assert [j.get("num_step") for j in _jobs(stepped)] == [None, 32]
+    assert (clips / f"{_key(said, engine='omnivoice', steps=32)}.wav").exists()
+    assert out[0] == "tts: omnivoice at 32 decoding steps, not its default 16"
+    # Back to the default: its clip is still cached.
+    run()
+    assert len(_jobs(stepped)) == 2
 
 
 @needs_ffmpeg
@@ -2371,6 +2473,9 @@ def test_the_registered_engines():
         assert {"torch==2.11.0", "torchaudio==2.11.0"} <= set(registry[name].packages)
     assert [n for n, e in registry.items() if e.needs_reference] == ["omnivoice", "qwen3", "xtts"]
     assert {n for n, e in registry.items() if not e.speed_control} == {"qwen3", "pocket"}
+    # Only OmniVoice's worker takes a step count (`--num-step`, a video's `steps:`).
+    assert [n for n, e in registry.items() if e.steps is not None] == ["omnivoice"]
+    assert engines.TRANSCRIBER.steps is None
     # The code's licence apart from the weights' (piper's weights are its voices).
     assert {n: e.code_licence for n, e in registry.items()} == {
         "piper": "GPL-3.0-or-later", "omnivoice": "Apache-2.0", "qwen3": "Apache-2.0",
