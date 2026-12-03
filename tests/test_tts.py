@@ -664,6 +664,25 @@ def test_tts_builds_clips_scene_audio_and_timings(fake, tmp_path):
 
 
 @needs_ffmpeg
+def test_tts_ends_with_the_length_and_pace_of_each_scene(fake, tmp_path, capsys):
+    scenes = [_scene("intro", "Bonjour à tous. On commence."),
+              _scene("suite", "Voici la suite : 1,5 % — et la fin.")]
+    proj = _project(tmp_path / "v", scenes)
+    assert _tts(proj) == 0
+    timings = read_timings(proj).scenes
+    out = capsys.readouterr().out.splitlines()
+    # Words as written; a lone sign or dash is not a word.
+    assert out[-3:] == [
+        f"intro  {timings['intro'].duration:.1f}s  5 words",
+        f"suite  {timings['suite'].duration:.1f}s  7 words",
+        f"total  {timings['intro'].duration + timings['suite'].duration:.1f}s  12 words  "
+        f"{60 * 12 / (timings['intro'].duration + timings['suite'].duration):.0f} words per minute",
+    ]
+    assert _tts(proj, "--no-qc") == 0  # nothing to make: still the summary
+    assert capsys.readouterr().out.splitlines()[-1].startswith("total  ")
+
+
+@needs_ffmpeg
 def test_second_run_synthesises_nothing_and_touches_nothing(fake, tmp_path):
     proj = _project(tmp_path / "v", TWO_SCENES)
     assert _tts(proj) == 0
@@ -731,8 +750,16 @@ def test_clip_failing_three_times_exits_1_and_is_not_cached(fake, tmp_path, monk
     assert record["seed"] == 1236 and record["heard"] == "Et là."
     assert record["failed"].startswith("word error rate")
     err = capsys.readouterr().err
-    line = next(x for x in err.splitlines() if "suite" in x)
-    assert "sentence 2" in line and bad in line and "Et là." in line
+    assert "sentence indices start at 0" in err
+    lines = err.splitlines()
+    at = next(i for i, x in enumerate(lines) if "scene suite" in x)
+    assert lines[at].startswith("  scene suite, sentence 1: word error rate")
+    assert lines[at + 1] == f'    expected: "{bad}"'
+    assert lines[at + 2] == '    heard:    "Et là."'
+    take = proj / "audio" / "raw" / f"{_key(bad)}.trim.wav"
+    assert lines[at + 3] == f"    last take, for a person to listen to: {take}"
+    assert take.exists()
+    assert "listen to the last take" not in err.lower()
     assert not (proj / "timings.json").exists()
     # The good clips are cached: a second run retries only the bad one.
     jobs = len(_jobs(fake))
@@ -752,8 +779,7 @@ def test_a_wrong_number_is_named_in_the_error_and_qc_json(fake, tmp_path, monkey
     reason = "numbers differ: expected 30 %, heard 13 %"
     assert json.loads((proj / "audio" / "qc.json").read_text())[_key(sentence)]["failed"] == reason
     err = capsys.readouterr().err
-    line = next(x for x in err.splitlines() if "sentence 1" in x)
-    assert "scene a" in line and f"({reason})" in line
+    assert f"  scene a, sentence 0: {reason}\n" in err
     # A ready-to-paste qc_accept entry, and when not to use it.
     assert "never for a different word or number" in err
     assert yaml.safe_load(err[err.index("qc_accept:"):]) == {
