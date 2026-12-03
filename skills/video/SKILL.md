@@ -129,6 +129,7 @@ Shared by the course's videos; skip what exists. **`videos/voice.yaml`:** engine
 and voice are the user's choice (ask: licences and hardware differ, `forge setup-video
 --help`; `forge video voice-test <dir>` builds a blind listening page). `forge
 setup-video --engine <e> --voice <v>` must exit 0, else tell the user what it prints.
+Only the user accepts a licence: never pass `--accept-licence` yourself.
 
 ```yaml
 engine: <engine>
