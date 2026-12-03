@@ -1,15 +1,19 @@
 """Scene rendering with manim, several scenes at a time.
 
 A scene's render is ``render/<id>.mp4``; ``render/<id>.json`` holds the
-quality and the scene timing it was rendered with. A scene is rendered again
-when its file (``scenes.py``, or the scene's ``file`` in ``video.yaml``) or the
-course's ``video_style.yaml`` is newer than its render, or when its timing or
-the quality changed, so a narration edit re-renders only the scenes it touches,
-and an edit to one file only that file's scenes; ``force`` renders regardless.
+quality, the scene timing, the file and the shared modules it was rendered
+with. A scene is rendered again when its file (``scenes.py``, or the scene's
+``file`` in ``video.yaml``) or the course's ``video_style.yaml`` is newer than
+its render, or when its timing, the quality or its file changed, so a
+narration edit re-renders only the scenes it touches, and an edit to one file
+only that file's scenes. Every other ``.py`` file of the project folder
+(``common.py``) is a module the scene files share: one edited, added or gone
+renders every scene again. ``force`` renders regardless.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -66,11 +70,22 @@ class RenderRecord(BaseModel):
 
     quality: str
     timing: SceneTiming
+    file: str  # the scene's file: moved to another one, it renders again
+    shared: dict[str, str]  # the shared modules, as shared_modules() gives them
+
+
+def shared_modules(project: Path, spec: VideoSpec) -> dict[str, str]:
+    """The modules the scene files share: every ``.py`` file of the project folder
+    that no scene names as its ``file`` (``common.py``), with a hash of its bytes."""
+    files = {s.file for s in spec.scenes}
+    return {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(project.glob("*.py")) if p.is_file() and p.name not in files}
 
 
 def is_stale(project: Path, scene_id: str, timing: SceneTiming, quality: str,
-             file: str = "scenes.py") -> bool:
-    """Whether scene ``scene_id``, defined in ``file``, needs rendering again."""
+             file: str = "scenes.py", shared: dict[str, str] | None = None) -> bool:
+    """Whether scene ``scene_id``, defined in ``file``, needs rendering again; ``shared``
+    is ``shared_modules()`` of the project now."""
     render_dir = project / "render"
     out = render_dir / f"{scene_id}.mp4"
     dump = render_dir / f"{scene_id}.json"
@@ -80,9 +95,9 @@ def is_stale(project: Path, scene_id: str, timing: SceneTiming, quality: str,
         return True
     try:
         record = RenderRecord.model_validate_json(dump.read_text(encoding="utf-8"))
-    except ValidationError:  # written before the quality was recorded
+    except ValidationError:  # from before the quality, the file or the shared modules were kept
         return True
-    return record != RenderRecord(quality=quality, timing=timing)
+    return record != RenderRecord(quality=quality, timing=timing, file=file, shared=shared or {})
 
 
 def render_scene(
@@ -95,6 +110,7 @@ def render_scene(
     """
     project = project.resolve()  # manim runs with cwd=project
     media = project / "render" / "_media" / scene.id
+    shared = shared_modules(project, spec)  # as they are when manim reads them
     env = {**os.environ, "FORGE_SCENE_ID": scene.id}
     proc = subprocess.run(
         [sys.executable, "-m", "manim", f"-q{spec.quality}", "--disable_caching",
@@ -105,7 +121,9 @@ def render_scene(
     if proc.returncode != 0:
         lines = (proc.stderr.strip() or proc.stdout.strip()).splitlines()
         raise RenderFailed(scene.id, "\n".join(lines[-_TAIL:]))
-    produced = list(media.glob(f"videos/scenes/*/{scene.id}.mp4"))
+    # manim writes under videos/<file stem>/<quality>/: the scene's own file only, not a
+    # video of the same id left by an earlier file.
+    produced = list(media.glob(f"videos/{Path(scene.file).stem}/*/{scene.id}.mp4"))
     if not produced:
         raise RenderFailed(scene.id, f"manim produced no {scene.id}.mp4 under {media}")
     # Several quality dirs can coexist; take the newest.
@@ -117,8 +135,8 @@ def render_scene(
     # Written last: a run killed before this point leaves the scene stale.
     dump = project / "render" / f"{scene.id}.json"
     tmp = _partial(dump)
-    tmp.write_text(RenderRecord(quality=spec.quality, timing=timing).model_dump_json(),
-                   encoding="utf-8")
+    tmp.write_text(RenderRecord(quality=spec.quality, timing=timing, file=scene.file,
+                                shared=shared).model_dump_json(), encoding="utf-8")
     tmp.replace(dump)
     output = proc.stdout.splitlines() + proc.stderr.splitlines()
     return [line for line in output if _FINDING.match(line)]
@@ -142,8 +160,9 @@ def render(
     timed = scenes_timed(project, scenes, read_timings(project))
     if timed is None:
         return 1
+    shared = shared_modules(project, spec)
     stale = [s for s in scenes
-             if force or is_stale(project, s.id, timed[s.id], spec.quality, s.file)]
+             if force or is_stale(project, s.id, timed[s.id], spec.quality, s.file, shared)]
     if not stale:
         return 0
     missing = {}

@@ -390,10 +390,40 @@ def test_kmeans_hidden_centres_flash_and_trail_nothing():
     assert _drawn_beside(km, km.assign()) == 0
     assert _drawn_beside(km, km.move()) == 0
     assert _seen_centres(km) == 0
-    # Revealed, the next steps draw them again.
-    assert _drawn_beside(km, AnimationGroup(km.reveal_centres(), km.assign())) > 0
+    # Revealed, the next steps draw them again; in one beat, in either order, the
+    # flashes come in as the centres do.
+    twin = KMeans(points, 3, points[[0, 1, 2]], show_centres=False)
+    for k in (km, twin):
+        _play(k.assign())
+        _play(k.move())
+    revealed_first = _drawn_beside(km, AnimationGroup(km.reveal_centres(), km.assign()))
+    assert revealed_first > 0
+    assert _drawn_beside(twin, AnimationGroup(twin.assign(), twin.reveal_centres())) == revealed_first
     assert _drawn_beside(km, km.move()) > 0
     assert _seen_centres(km) == pytest.approx(1.0)
+
+
+def test_kmeans_centres_revealed_while_they_move_show_in_either_order():
+    """``move()`` slides the centres without touching their colour: in the beat that
+    reveals them, they end shown and at the means, whichever is listed first."""
+    from manim import Scene, tempconfig
+
+    rng = np.random.default_rng(0)
+    points = np.vstack([rng.normal(c, 0.6, (8, 2)) for c in ([0, 0], [4, 1], [1, 4])])
+    ends = []
+    for reveal_first in (False, True):
+        km = KMeans(points, 3, points[[0, 1, 2]], show_centres=False)
+        _play(km.assign())
+        steps = [km.move(), km.reveal_centres()]
+        with tempconfig({"dry_run": True, "frame_rate": 10, "verbosity": "WARNING",
+                         "progress_bar": "none"}):
+            scene = Scene()
+            scene.add(km)
+            scene.play(AnimationGroup(*(steps[::-1] if reveal_first else steps)), run_time=1)
+        assert _seen_centres(km) == pytest.approx(1.0)
+        ends.append(np.array([m.get_center() for m in km.markers]))
+        assert ends[-1][:, :2] == pytest.approx(np.array([km.axes.c2p(*c) for c in km.centers])[:, :2])
+    assert ends[0] == pytest.approx(ends[1])
 
 
 def _seen_centres(km) -> float:

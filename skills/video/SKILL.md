@@ -484,12 +484,10 @@ forge video render videos/NN-slug [--scene <id>] [--force]    # stale ones, in p
 …) or `static`. **Zero static scenes**, and no scene over 30 s with one or two plays.
 
 A render is stale when its scene's file, `video_style.yaml`, its timing or `quality`
-changed: an edit to `scenes.py` makes all its scenes stale, one to `common.py` none (then
-`render --force`). Iterate with `--scene <id>` at `quality: l`; render all only for step
+changed: an edit to `scenes.py` makes all its scenes stale. Iterate with `--scene <id>` at `quality: l`; render all only for step
 8. `LAYOUT` (text off the frame, cut or overlapping) and `LATE` lines (a missed cue, a
 scene past its narration): **fix every one.** Run manim yourself only with your own
-`--media_dir`. (Engine limit until fixed: a scene in a file other than `scenes.py`
-renders, then fails with `manim produced no <id>.mp4`.)
+`--media_dir`.
 
 ## 7. Look at every frame: `forge video frames`
 
@@ -569,4 +567,4 @@ class names are unique across the files.
 |---|---|
 | a sentence of the narration | `tts` (that clip only), `render` (the scenes whose timing moved), `frames`, `assemble` |
 | one scene's code | `render --scene <id>`, `frames`, `assemble` |
-| `common.py`, `video_style.yaml` or `quality` | `render` (`--force` for `common.py`), `frames`, `assemble` |
+| `common.py`, `video_style.yaml` or `quality` | `render`, `frames`, `assemble` |
