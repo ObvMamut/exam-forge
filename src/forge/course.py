@@ -12,7 +12,9 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from forge.blueprint import Blueprint, validate_blueprint
 
-DocKind = Literal["exam_subject", "exam_correction", "chapter", "refcard", "lab", "other"]
+DocKind = Literal[
+    "exam_subject", "exam_correction", "chapter", "slides", "refcard", "lab", "other"
+]
 
 _DOC_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 HEADER_KEYS = ("course_line", "year_label", "title", "rules")

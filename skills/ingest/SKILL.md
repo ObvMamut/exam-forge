@@ -1,6 +1,6 @@
 ---
 name: ingest
-description: Use when the user wants to ingest, import or add a course to exam-forge - lecture notes, revision sheets, past exam papers (annales, sujets, corrigés) with their corrections, or lab notebooks - or to refresh an existing course pack after new sheets or past papers arrive.
+description: Use when the user wants to ingest, import or add a course to exam-forge - lecture notes, revision sheets, lecture slides, past exam papers (annales, sujets, corrigés) with their corrections, or lab notebooks - or to refresh an existing course pack after new sheets, slides or past papers arrive.
 ---
 
 # Ingest a course
@@ -10,7 +10,8 @@ description: Use when the user wants to ingest, import or add a course to exam-f
 `/ingest` turns a course's PDFs and notebooks into a **course pack**: the directory that
 `/exam`, `/lecture` and `/video` read. The `forge` CLI does the exact parts (page
 extraction, splitting, validation, rendering). You do the judgment: where each document
-starts and ends, what each exam item tests, and which items test the same skill.
+starts and ends, what each exam item tests, which items test the same skill, and what
+the slides teach that the papers do not ask.
 
 The blueprint is the product. Exam generation samples exercise themes and question
 patterns by how often they occur in the past papers, so a blueprint that misses items or
@@ -29,6 +30,9 @@ inputs, use the PDFs in the current directory and say which ones you took.
   temporary directory). The pack holds private course material: never copy any of it
   into the engine repository or any other git repository.
 - Use `forge` for extraction and splitting. Do not hand-roll `pdftotext` page cuts.
+- **Never name a teacher** in anything you write: blueprint, transcripts, report. Slides
+  print the teacher's name on the title page and in footers; the pack feeds exams and
+  lectures that get shared. Cite a deck by its doc id.
 
 ## Course pack layout
 
@@ -38,6 +42,7 @@ inputs, use the PDFs in the current directory and say which ones you took.
   sources/manifest.yaml     # every document: id, kind, pdf+pages or notebook, meta
   sources/pages/<stem>/     # forge pages output: pNNN.txt + index.md per PDF
   sources/docs/<id>.txt     # forge split output, one text file per document
+  sources/transcripts/<id>/pNNN.tex  # your LaTeX transcription of a slide that is a picture
   refcard.pdf               # only if the papers come with a reference card
   blueprint.json            # chapters, exercise themes, question patterns
   blueprint.md              # forge blueprint md output, the human revision list
@@ -61,7 +66,15 @@ forge pages <file.pdf> <course>/sources/pages/<stem>
 
 One directory per PDF (`<stem>` = the file name without `.pdf`, lower-case, no spaces).
 Each holds `p001.txt`, `p002.txt`, ... and `index.md` (one line per page: its first
-non-empty lines).
+non-empty lines). Two flags end a line when they apply; they matter for slide decks:
+
+- `| overlay_of: pMMM`: the page is an earlier build of page MMM (same first line, every
+  line of it also on MMM), as Beamer `\pause` produces. `forge split` drops it from a
+  `slides` doc: page MMM repeats it. A page flagged `needs_transcription` is never an
+  overlay: two picture slides can share their title and show different pictures.
+- `| needs_transcription`: fewer than 200 characters of text besides the running header
+  and footer, and one image covering at least 40 % of the page. Usually a proof pasted
+  as a picture, which `pdftotext` cannot read: step 4b transcribes it.
 
 ### 2. Classify page ranges and write `sources/manifest.yaml`
 
@@ -74,6 +87,7 @@ usually have identical title pages.
 | `exam_subject` | a blank past paper | `exam_kind`, `year` |
 | `exam_correction` | the same paper with solutions | `exam_kind`, `year` |
 | `chapter` | one lecture-notes or revision-sheet chapter | `chapter` (its number) |
+| `slides` | one lecture slide deck, the whole file | `chapter` (its number), or `recap: "true"` for a deck that reviews the whole course |
 | `refcard` | a reference card / formula sheet handed out with the exam | none |
 | `lab` | a lab notebook (step 3) | `variant`; `chapter` when the match is obvious |
 | `other` | anything else worth keeping | none |
@@ -97,13 +111,18 @@ How to decide:
   `total: "40"` to its meta.
 - **A reference card is one `refcard` doc** spanning all its pages, even when its pages
   have different titles. At most one refcard per course.
+- **A slide deck is one `slides` doc: the whole file, no `pages`.** A deck is one
+  lecture: a page range only risks leaving slides out, and refs and transcripts use the
+  PDF's own page numbers anyway. A deck that teaches two chapters takes the first as
+  `chapter` and goes into both chapters' `doc_ids` (6d).
 - Page ranges are inclusive and 1-based, and must not overlap within a PDF. Cover every
   page that belongs to a document; leave out only blank or cover pages.
 
 **Ids** must match `^[A-Za-z0-9][A-Za-z0-9._-]*$` (they become file names). Use
 `<year>-<exam_kind>-subject` / `<year>-<exam_kind>-correction` with `<year>` = the second
 year of the academic year (`2024-final-correction` for 2023-2024), `ch01`...`chNN`,
-`refcard`, and `lab01-solution` / `lab01-student` for notebooks.
+`ch01-slides`...`chNN-slides` and `recap-slides` for decks, `refcard`, and
+`lab01-solution` / `lab01-student` for notebooks.
 
 **Paths** (`pdf`, `notebook`) are resolved against the course dir, not the current
 directory: write `../notes.pdf` for a PDF next to `course/`, or an absolute path.
@@ -129,6 +148,10 @@ docs:
     kind: refcard
     pdf: ../past-papers.pdf
     pages: [60, 61]
+  - id: ch01-slides
+    kind: slides
+    pdf: ../slides/lecture1.pdf
+    meta: {chapter: 1}
   - id: lab01-solution
     kind: lab
     notebook: /abs/path/labs/lab1/lab1-solution.ipynb
@@ -179,6 +202,52 @@ forge split <course>
 It writes `sources/docs/<id>.txt` for every doc and `refcard.pdf` for the refcard, and
 fails on overlapping ranges or out-of-range pages. Fix the manifest and re-run until it
 is clean. Then open the first and last lines of each exam doc to confirm the boundaries.
+
+A `slides` doc is written page by page: each page kept starts with a line
+`--- page N ---` (N = the PDF page), pages marked `overlay_of` are left out, and a
+page's transcript, when there is one, follows its text under a line
+`[transcribed from the image on this page]`. Other kinds are one plain text.
+
+### 4b. Transcribe the slides that are pictures
+
+`pdftotext` returns almost nothing for a slide whose content is one image, so whatever
+it teaches is missing from `sources/docs` until you write it down. For each `slides`
+doc, list the pages to transcribe:
+
+```bash
+grep needs_transcription <course>/sources/pages/<stem>/index.md
+```
+
+For each page N it lists:
+
+1. Render it, then read the PNG:
+
+   ```bash
+   pdftoppm -r 110 -png -f N -l N <deck.pdf> <scratch>/<doc-id>
+   ```
+
+   pdftoppm appends the page number, zero-padded to the width of the page count
+   (`<doc-id>-07.png` for page 7 of a 45-page deck).
+2. Write what the slide shows, as LaTeX, to
+   `<course>/sources/transcripts/<doc-id>/pNNN.tex` (NNN = N on three digits):
+   sentences as text, formulas in `\[ ... \]` or `align*`, in the slide's language and
+   order, nothing added. A plot or a photo rather than text or formulas gets one comment
+   line saying what it shows (`% figure: histogram of the waiting times`), so every
+   flagged page has a file.
+3. **Re-derive every equation line before trusting it.** Reading a picture loses bars,
+   hats, primes, indices and signs, and the transcript is read later as if it were the
+   slide. Check that each line follows from the previous ones and the slide's
+   hypotheses. When one does not, render the page again at `-r 200` and re-read that
+   spot. If the slide itself is wrong, keep what it prints and add a comment
+   `% slide error: <the correct line>`; never fix it silently.
+
+Then run `forge split <course>` again, and check that each deck's text has one
+`[transcribed from the image on this page]` line per transcript file:
+
+```bash
+grep -c '^\[transcribed from the image on this page\]' <course>/sources/docs/<doc-id>.txt
+ls <course>/sources/transcripts/<doc-id> | wc -l
+```
 
 ### 5. Write `course.yaml`
 
@@ -286,10 +355,14 @@ independently of the exercise's context:
 | `examples` | 2-4 short paraphrases of real items, with their context |
 | `occurrences` | one `{doc, item, points}` per inventory row: `doc` is the **correction** id, `item` the label number (`"2.3"`), `points` as printed on the label |
 | `pitfalls` | the traps: what the corrections warn about, stress or explicitly rule out, and the classic errors on this skill. Concrete, one line each. When an official solution is itself wrong (a typo, an uninitialised variable, a wrong count), record the trap and never copy the bug |
-| `refs` | where the skill is taught, in the notes' own numbering: `"Sheet 3, eq. (12)"`, `"Chapter 5, §2.1"`, or lab ids like `lab04-solution` |
+| `refs` | where the skill is taught, in the notes' own numbering: `"Sheet 3, eq. (12)"`, `"Chapter 5, §2.1"`, lab ids like `lab04-solution`, or slides as `"ch05-slides p. 14"` (N of the `--- page N ---` marker) |
+| `source` | `exams` (the default) for a skill the papers ask; `slides` for one only the slides teach (6g) |
+| `in_slides` | `true` (the default); `false` when no slide of this year's decks teaches the skill (6g) |
+| `out_of_scope` | `false` (the default); `true` when the slides put the skill outside the syllabus (6g) |
 
 **d. Chapters.** One `{n, title, doc_ids}` per chapter of the notes, numbered as the
-notes number them, `doc_ids` = its `chapter` doc plus matching `lab` docs. A topic the
+notes number them, `doc_ids` = its `chapter` doc plus matching `slides` and `lab` docs
+(a `recap: "true"` deck goes into none). A topic the
 exams test but the notes do not cover gets its own chapter after the last one, with
 `doc_ids` = the lab and correction docs it is learned from. Mention it in the report.
 
@@ -321,6 +394,31 @@ print("wrong kind:", sorted((d, i) for d, i, k in occ if inv.get((d, i), k) != k
 
 All four lists must be empty.
 
+**g. Read the slides against the blueprint.** Only when the course has `slides` docs.
+Read each deck in `sources/docs/<doc-id>.txt`, transcripts included, next to the
+patterns of its chapter. A re-run keeps every pattern id, `slides` patterns included
+(step 0).
+
+- **`notation`** (on the chapter): the symbols and conventions the slides use, one
+  string each, e.g. `"$\\hat\\beta_1$: least-squares slope"`. Lectures and exams then
+  write the course's notation, not another textbook's.
+- **`out_of_scope`** (on the chapter): topics the slides explicitly put outside the
+  syllabus, with a marker such as "out of syllabus", "not examinable" or "if time
+  allows", one short phrase each. A topic merely absent from the
+  slides is not out of scope: only an explicit marker counts. Set `out_of_scope: true`
+  on a pattern whose skill falls under such a marker.
+- **`slides` patterns:** a skill the slides teach with a worked example or an algorithm
+  that no past paper asks. Same fields as the other patterns, plus `source: "slides"`
+  and no `occurrences`; `examples` paraphrase the slides' worked examples and `refs`
+  give their pages. A definition alone is not a pattern: only something a student could
+  be asked to do. When a new paper asks a `slides` pattern, it becomes an exam pattern
+  with the same id: `source: "exams"` and its occurrences.
+- **`in_slides: false`** on an exam pattern when no slide teaches its content: the
+  papers ask it, this year's slides do not show it. Keep the pattern and its
+  occurrences; they are real.
+- **Slide refs on exam patterns:** add `"<doc-id> p. N"` to the `refs` of every exam
+  pattern a slide teaches, so a student can go from a past question to the slide.
+
 ### 7. Validate until clean
 
 ```bash
@@ -328,8 +426,8 @@ forge course check <course>
 ```
 
 It checks the format headers, unknown doc ids, kinds, undefined chapters, duplicate or
-non-kebab ids, corrections with no occurrence, and missing `exam_kind`. Fix and re-run
-until it prints `course OK` and exits 0.
+non-kebab ids, corrections with no occurrence, missing `exam_kind`, and `slides`
+patterns that list occurrences. Fix and re-run until it prints `course OK` and exits 0.
 
 ### 8. Render and read the blueprint
 
@@ -337,18 +435,21 @@ until it prints `course OK` and exits 0.
 forge blueprint md <course>
 ```
 
-Read `blueprint.md`. Each chapter lists its patterns, most frequent in finals first. Sanity
+Read `blueprint.md`. Each chapter lists its patterns, most frequent in finals first, then,
+when the slides gave any, "Notation", "Taught, never asked" (the `slides` patterns) and
+"Out of scope"; a pattern no slide teaches is tagged "not in this year's slides". Sanity
 check: the patterns at the top of each chapter should be the ones a student of this
 course would call "always asked". If a skill you saw in every paper shows as 1/n, its
 items are split across several patterns: merge them and re-run steps 6f-8.
 
 ### 9. Report
 
-Tell the user: the documents found (papers per kind and year, chapters, labs, refcard),
-the formats written, the number of patterns and occurrences, the themes with their
-frequencies, the ten most frequent patterns, any chapter added for an uncovered topic,
-any header misprint you corrected, and on a re-run what changed against
-`blueprint.prev.json`.
+Tell the user: the documents found (papers per kind and year, chapters, slide decks,
+labs, refcard), the slides transcribed and any `% slide error`, the formats written, the
+number of patterns and occurrences, the themes with their frequencies, the ten most
+frequent patterns, any chapter added for an uncovered topic, any header misprint you
+corrected, the `slides` patterns, `in_slides: false` patterns and out-of-scope topics
+per chapter, and on a re-run what changed against `blueprint.prev.json`.
 
 ## Common mistakes
 
@@ -366,3 +467,8 @@ any header misprint you corrected, and on a re-run what changed against
 | Lab variant read off the file name | Count non-empty code cells: "expected" files can be statements |
 | Theme points from a paper on another scale used as printed | Rescale to the format's total |
 | Old blueprint overwritten on a re-run | Step 0 first |
+| A deck cut into one doc per section | One `slides` doc per deck, the whole file |
+| A transcribed equation trusted as read | Re-derive every line; re-read at `-r 200` where one does not follow |
+| An exam pattern made `source: "slides"` because this year's slides skip it | It stays an exam pattern, with `in_slides: false` |
+| A topic missing from the slides listed as out of scope | Only explicit markers ("out of syllabus", "if time allows") |
+| A teacher's name in a ref or a transcript | Cite the deck id and page |

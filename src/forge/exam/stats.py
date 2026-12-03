@@ -3,7 +3,9 @@
 Read by the exam skill before planning: each real paper's structure, the Code
 share (code items / gradable items) a generated exam must match, the exercise
 themes and the question patterns with their frequency (papers containing it /
-papers of that kind), all from the course pack.
+papers of that kind), then, per chapter of those themes, what this year's slides
+change: skills taught but never asked, skills no slide teaches, topics out of scope.
+All from the course pack.
 """
 
 from __future__ import annotations
@@ -86,4 +88,23 @@ def report(course: Course, kind: str) -> str:
             rows.append((len({o.doc for o in occ}), p.kind, p.chapter, p.id, len(occ), mean_pts))
     for k, pkind, chapter, pid, count, mean_pts in sorted(rows, key=lambda r: (-r[0], r[2], r[3])):
         out.append(f"  {k}/{n}  {pkind:<8}  ch{chapter:<3} {pid:<44} {count} items  ~{mean_pts:g} pt")
+
+    chapters = {c.n: c for c in bp.chapters}
+    slides: list[str] = []
+    for ch in sorted({c for k, t in themes if k for c in t.chapters}):
+        info = chapters.get(ch)
+        patterns = [p for p in bp.patterns if p.chapter == ch]
+        taught = [p.id for p in patterns if p.source == "slides" and not p.out_of_scope]
+        unslid = [p.id for p in patterns if not p.in_slides]
+        topics = (info.out_of_scope if info else []) + [f"pattern {p.id}" for p in patterns if p.out_of_scope]
+        lists = [
+            ("taught this year, never asked", ", ".join(taught)),
+            ("not in this year's slides", ", ".join(unslid)),
+            ("out of scope", "; ".join(topics)),
+        ]
+        if any(items for _, items in lists):
+            slides.append(f"  ch{ch} {info.title if info else ''}".rstrip())
+            slides += [f"    {label}: {items}" for label, items in lists if items]
+    if slides:
+        out += ["", "slides, per chapter of these themes:", *slides]
     return "\n".join(out) + "\n"

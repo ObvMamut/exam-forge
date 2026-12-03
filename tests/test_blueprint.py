@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from forge.blueprint import (
     Blueprint,
     Occurrence,
+    Pattern,
     frequency,
     render_markdown,
     validate_blueprint,
@@ -49,6 +50,12 @@ def test_load_course_min():
     }
     assert validate_blueprint(course.blueprint, course) == []
     assert check_course(course) == []
+
+
+def test_blueprint_slides_fields_default_to_an_exams_only_blueprint():
+    bp = load_course(FIXTURE).blueprint
+    assert all(p.source == "exams" and p.in_slides and not p.out_of_scope for p in bp.patterns)
+    assert all(c.notation == [] and c.out_of_scope == [] for c in bp.chapters)
 
 
 def test_load_course_without_blueprint(course_dir):
@@ -288,3 +295,101 @@ def test_source_doc_rejects_bad_ids(bad):
 @pytest.mark.parametrize("good", ["ch1", "final-2022-corr", "a.b_c-1", "7zip"])
 def test_source_doc_accepts_good_ids(good):
     assert SourceDoc(id=good, kind="chapter", pdf="a.pdf").id == good
+
+
+# --- slides in the blueprint ------------------------------------------------------
+
+TRIMMED = Pattern(
+    id="trimmed-mean",
+    kind="question",
+    chapter=1,
+    title="Moyenne tronquée",
+    description="Calculer la moyenne après avoir retiré les valeurs extrêmes.",
+    refs=["ch1-slides p. 12"],
+    source="slides",
+)
+
+
+def _with_slides(course: Course, *extra: Pattern) -> tuple[Blueprint, Course]:
+    """The fixture once the slides are read: chapter 1 gets notation, an out-of-scope
+    topic and a taught-never-asked pattern; the histogram code is no longer taught
+    (out of scope, not in the slides); the confidence interval is not in the slides."""
+    ch1, ch2 = course.blueprint.chapters
+    ch1 = ch1.model_copy(update={"notation": ["$\\bar x$ : moyenne empirique"], "out_of_scope": ["Moyenne pondérée"]})
+    hist, mean, ci = course.blueprint.patterns
+    hist = hist.model_copy(update={"out_of_scope": True, "in_slides": False})
+    ci = ci.model_copy(update={"in_slides": False})
+    return _with_blueprint(course, chapters=[ch1, ch2], patterns=[hist, mean, ci, TRIMMED, *extra])
+
+
+def test_slides_pattern_without_occurrence_and_out_of_scope_pattern_validate():
+    bp, course = _with_slides(load_course(FIXTURE))
+    assert validate_blueprint(bp, course) == []
+    assert check_course(course) == []
+
+
+def test_slides_pattern_with_an_occurrence_is_refused():
+    asked = TRIMMED.model_copy(
+        update={"occurrences": [Occurrence(doc="final-2022-corr", item="1.1", points=2)]}
+    )
+    bp, course = _with_slides(load_course(FIXTURE))
+    bp, course = _with_blueprint(course, patterns=[*bp.patterns[:3], asked])
+    [error] = validate_blueprint(bp, course)
+    assert "trimmed-mean" in error and "slides" in error and "occurrences" in error
+
+
+def test_exams_pattern_still_needs_its_correction_docs():
+    ghost = Occurrence(doc="ghost-corr", item="1.1", points=2)
+    bp, course = _with_slides(load_course(FIXTURE))
+    mean = bp.patterns[1].model_copy(update={"occurrences": [*bp.patterns[1].occurrences, ghost]})
+    bp, course = _with_blueprint(course, patterns=[bp.patterns[0], mean, *bp.patterns[2:]])
+    assert any("ghost-corr" in e and "mean-variance" in e for e in validate_blueprint(bp, course))
+
+
+def test_frequency_of_a_slides_pattern_is_none_of_the_papers():
+    bp, course = _with_slides(load_course(FIXTURE))
+    assert frequency(bp, course, "trimmed-mean", "final") == (0, 2)
+    assert frequency(bp, course, "trimmed-mean", "midterm") == (0, 1)
+    asked = TRIMMED.model_copy(
+        update={"id": "asked", "occurrences": [Occurrence(doc="final-2022-corr", item="1.1", points=2)]}
+    )
+    bp, course = _with_slides(load_course(FIXTURE), asked)
+    assert frequency(bp, course, "asked", "final") == (0, 2)
+
+
+def test_markdown_slides_sections():
+    bp, course = _with_slides(load_course(FIXTURE))
+    lines = render_markdown(bp, course).splitlines()
+    ch1 = lines.index("## Chapter 1 — Statistiques descriptives")
+    ch2 = lines.index("## Chapter 2 — Estimation")
+    assert lines[ch1:ch2] == [
+        "## Chapter 1 — Statistiques descriptives",
+        "",
+        "- **Moyenne et variance** (Question) final 2/2 · midterm 1/1 · ~2.3 pt — diviser par n au lieu de n-1",
+        "",
+        "### Notation",
+        "",
+        "- $\\bar x$ : moyenne empirique",
+        "",
+        "### Taught, never asked",
+        "",
+        "- **Moyenne tronquée** (Question)",
+        "",
+        "### Out of scope",
+        "",
+        "- Moyenne pondérée",
+        "- **Tracer un histogramme** (Code) final 1/2 · midterm 0/1 · ~4 pt · not in this year's slides"
+        " — oublier les étiquettes d'axes",
+        "",
+    ]
+    assert lines[ch2:] == [
+        "## Chapter 2 — Estimation",
+        "",
+        "- **Intervalle de confiance** (Question) final 1/2 · midterm 0/1 · ~4 pt · not in this year's slides",
+    ]
+
+
+def test_markdown_unchanged_without_slides():
+    toy = Path(__file__).parent.parent / "examples" / "toy-course" / "course"
+    course = load_course(toy)
+    assert render_markdown(course.blueprint, course) == (toy / "blueprint.md").read_text(encoding="utf-8")
