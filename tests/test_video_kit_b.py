@@ -1029,6 +1029,30 @@ def test_confusion_table_fills_about_60_percent_of_the_frame_height(k):
     assert 0.5 * config.frame_height <= table.height <= 0.7 * config.frame_height
 
 
+def _digit_height(size: float) -> float:
+    return DecimalNumber(8, num_decimal_places=0, font_size=size).height
+
+
+@pytest.mark.parametrize("width, height", [(7.0, 5.2), (12.0, 6.5), (9.0, 4.8), (5.0, 3.0)])
+def test_confusion_table_takes_the_size_it_is_given(width, height):
+    """It fits the box and fills it one way; counts and labels grow with the cells, and
+    never go below the style's SMALL."""
+    table = classif.ConfusionTable([[356, 1], [10, 202]], labels=["B", "M"], width=width,
+                                   height=height, show_readout=True)
+    assert table.width <= 1.01 * width and table.height <= 1.01 * height
+    assert max(table.width / width, table.height / height) > 0.97
+    count = table.cells[1][1].number  # 202: its digits
+    assert count[0].height >= 0.99 * DecimalNumber(2, num_decimal_places=0, font_size=style.SMALL)[0].height
+
+
+def test_confusion_table_counts_grow_with_the_cells():
+    small, big = (classif.ConfusionTable([[3, 1], [0, 2]], width=w, height=h) for w, h in ((7, 5.2), (12, 7)))
+    ratio = [t.cells[0][0].number.height / t.cells[0][0].box.height for t in (small, big)]
+    assert big.cells[0][0].box.height > 1.2 * small.cells[0][0].box.height
+    assert ratio[1] == pytest.approx(ratio[0], rel=0.02)
+    assert big.cells[0][0].number.height > _digit_height(style.BODY)
+
+
 def test_two_panel_blocks_give_each_plot_room():
     cdf = proba.CdfTrace(N.pdf, N.cdf, (-4, 4))
     two = classif.TwoDensities(0, 1, 2, 1.5, posterior=True)

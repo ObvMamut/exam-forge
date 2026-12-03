@@ -795,6 +795,9 @@ class SplitShuffle(VGroup):
 # --- ConfusionTable ------------------------------------------------------------------
 
 
+_CELL_H = 1.28  # ConfusionTable: the cells' height at which its text is BODY
+
+
 class ConfusionTable(VGroup):
     """A k × k table of counts: true class by row, predicted class by column (or,
     with ``rows="predicted"``, the other way round).
@@ -811,8 +814,9 @@ class ConfusionTable(VGroup):
     ``\\hat Y`` with the prediction in rows), ``col_title`` (default the other
     one), ``labels`` (TeX per class, default ``0``, ``1``, ...), ``error_label``
     (default ``\\hat e``), ``decimals`` (of the error rate), ``width``,
-    ``height`` (default 4.8, about 60 % of the frame's height; the cells
-    grow to fill it), ``show_readout=False`` (start with the error rate),
+    ``height`` (default 4.8, about 60 % of the frame's height: the table
+    fills the box one way, its counts and labels growing and shrinking with
+    the cells, never below SMALL), ``show_readout=False`` (start with the error rate),
     ``rows="true"`` (``"predicted"``: the prediction in rows, the true class
     in columns).
 
@@ -844,34 +848,54 @@ class ConfusionTable(VGroup):
         labels = [str(i) for i in range(k)] if labels is None else [str(s) for s in labels]
         if len(labels) != k:
             raise ValueError(f"{k} classes, {len(labels)} labels")
-        # k rows and the header row; the column title and the readout take about 0.95.
-        ch = (height - 0.95) / (k + 1)
-        cw = min(width / (k + 2.5), max(1.6, 1.4 * ch))
-        size = BODY if ch >= 0.7 else SMALL
-        self._cell_h = ch
         self._cell_of: list[int] = []
         self._cache: tuple[float, np.ndarray] | None = None
         self.tokens = _Arrivals(self._pose)
-
-        def at(row: float, col: float):
-            return col * cw * RIGHT + row * ch * DOWN
-
-        self.cells = [[_Cell(cw, ch, self._start[i, j], 0, size, fill_color=ROLES["error"],
-                             source=lambda i=i, j=j: self.shown_counts()[i, j]).move_to(at(i + 1, j + 1))
-                       for j in range(k)] for i in range(k)]
         colours = [_class_colour(c) for c in range(k)]
-        self.row_labels = VGroup(*(tex(s, font_size=size, color=colours[i]).move_to(at(i + 1, 0))
-                                   for i, s in enumerate(labels)))
-        self.col_labels = VGroup(*(tex(s, font_size=size, color=colours[j]).move_to(at(0, j + 1))
-                                   for j, s in enumerate(labels)))
-        grid = VGroup(*(c for row in self.cells for c in row))
-        self.col_title = tex(col_title, font_size=size).next_to(self.col_labels, UP, buff=0.2)
-        self.row_title = tex(row_title, font_size=size).next_to(self.row_labels, LEFT, buff=0.35)
-        self.readout = _Readout(error_label, self.shown_error_rate, ROLES["error"], decimals,
-                                shown=show_readout)
-        self.readout.next_to(grid, DOWN, buff=0.4).align_to(grid, LEFT)
-        self.add(grid, self.row_labels, self.col_labels, self.col_title, self.row_title,
-                 self.readout, self.tokens)
+
+        def build(ch: float, size: float) -> None:
+            """The table with cells ``ch`` high (1.4 times as wide), text at ``size``."""
+            cw, gap = 1.4 * ch, size / BODY  # gaps scale with the text
+
+            def at(row: float, col: float):
+                return col * cw * RIGHT + row * ch * DOWN
+
+            self.remove(*self.submobjects)
+            self.cells = [[_Cell(cw, ch, self._start[i, j], 0, size, fill_color=ROLES["error"],
+                                 source=lambda i=i, j=j: self.shown_counts()[i, j])
+                           .move_to(at(i + 1, j + 1)) for j in range(k)] for i in range(k)]
+            # Beside the grid, at gaps that go with the text rather than a cell's width.
+            self.row_labels = VGroup(*(tex(s, font_size=size, color=colours[i])
+                                       .next_to(self.cells[i][0], LEFT, buff=0.45 * gap)
+                                       for i, s in enumerate(labels)))
+            self.col_labels = VGroup(*(tex(s, font_size=size, color=colours[j])
+                                       .next_to(self.cells[0][j], UP, buff=0.25 * gap)
+                                       for j, s in enumerate(labels)))
+            grid = VGroup(*(c for row in self.cells for c in row))
+            self.col_title = tex(col_title, font_size=size).next_to(self.col_labels, UP, buff=0.2 * gap)
+            self.row_title = tex(row_title, font_size=size).next_to(self.row_labels, LEFT, buff=0.35 * gap)
+            self.readout = _Readout(error_label, self.shown_error_rate, ROLES["error"], decimals,
+                                    size=size, shown=show_readout)
+            self.readout.next_to(grid, DOWN, buff=0.4 * gap).align_to(grid, LEFT)
+            self.add(grid, self.row_labels, self.col_labels, self.col_title, self.row_title,
+                     self.readout, self.tokens)
+
+        # Text at BODY in cells _CELL_H high, then all of it scaled to fit width × height:
+        # cells, text and tokens grow and shrink together...
+        build(_CELL_H, BODY)
+        fit = min(width / self.width, height / self.height)
+        if fit * BODY >= SMALL:
+            self.scale(fit)
+        else:
+            # ...down to text at SMALL; smaller, the cells alone shrink. With the text
+            # fixed, the extents are linear in the cells' height: two builds tell how.
+            extents = []
+            for c in (0.5, 1.0):
+                build(c, SMALL)
+                extents.append((self.width, self.height))
+            (w1, h1), (w2, h2) = extents
+            ch = 0.5 + 0.5 * min((width - w1) / (w2 - w1), (height - h1) / (h2 - h1))
+            build(max(ch, 0.3), SMALL)
         self.move_to(ORIGIN)
 
     def shown_counts(self) -> np.ndarray:
@@ -913,7 +937,7 @@ class ConfusionTable(VGroup):
         for r, c in cells:
             self.counts[r, c] += 1
             self._cell_of.append(r * k + c)
-        radius = 0.1 * self.cells[0][0].box.height / self._cell_h
+        radius = 0.1 * self.cells[0][0].box.height / _CELL_H
         tokens = [Dot(radius=radius, color=_class_colour(t)) for t, _ in pairs]
         return self.tokens.schedule(tokens, cells, travel=0.25 if batch else 0.0)
 
