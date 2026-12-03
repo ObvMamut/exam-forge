@@ -4,9 +4,9 @@ With no name, every public block of every ``forge.video.kit`` module; with a mod
 name (``regression``), that module's blocks; for each, the constructor signature, the
 first paragraph of its docstring, its public trackers, its parts (public mobject
 attributes, with their other names, their class, whether they are a coordinate system
-with ``c2p``, and the roles the code colours them with), properties and methods. With a block name
-(``FitLine``), that block's whole docstring and each method's first docstring line. The
-skill points authors here rather than copying the kit's API.
+with ``c2p``, and the roles the code colours them with), properties and methods. With a
+block name (``FitLine``), that block's whole docstring and each method's first docstring
+line. The skill points authors here rather than copying the kit's API.
 
 Importing a kit module imports manim, so this module imports them only when asked.
 """
@@ -236,50 +236,54 @@ def parts(cls: type) -> list[tuple[str, str, bool, list[str], list[str]]]:
     _graph(..., ROLES["model"]))`` is a redrawn ``VMobject`` in ``model``. An attribute
     whose class the code does not show (``plane.plot(...)``) is left out. A second name
     for a part (``self.axes = self.plane = _Plane(...)``, or ``self.axes =
-    self.density_plane``) is listed with it, and ``axes`` is the name shown.
+    self.density_plane`` anywhere in the class) is listed with it, and ``axes`` is the
+    name shown.
     """
     namespace = vars(sys.modules[cls.__module__])
     skip = set(trackers(cls))
     found: dict[str, list] = {}  # first name -> [name, kind, coords, roles, aliases]
     named: dict[str, str] = {}  # every name -> its part's first name
+    renames: list[tuple[list[str], str]] = []  # self.x = self.y: ([x], y), resolved last
     tree = ast.parse(textwrap.dedent(inspect.getsource(cls)))
     for method in (n for n in tree.body[0].body if isinstance(n, ast.FunctionDef)):
         names, funcs, values = _locals(method)
-        for node in ast.walk(method):
-            if not isinstance(node, ast.Assign):
-                continue
+        assigns = [n for n in ast.walk(method) if isinstance(n, ast.Assign)]
+        for node in sorted(assigns, key=lambda n: (n.lineno, n.col_offset)):  # source order
             targets = [t.attr for t in node.targets
                        if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name)
                        and t.value.id == "self" and not t.attr.startswith("_")
                        and t.attr not in skip]
+            value = node.value
+            if (targets and isinstance(value, ast.Attribute)
+                    and isinstance(value.value, ast.Name) and value.value.id == "self"):
+                renames.append((targets, value.attr))
+                continue
             new = [t for t in targets if t not in named]
             if not new:
                 continue
-            value = node.value
-            if (isinstance(value, ast.Attribute) and isinstance(value.value, ast.Name)
-                    and value.value.id == "self" and value.attr in named):
-                first = named[value.attr]  # self.axes = self.density_plane: one more name
-            else:
-                if isinstance(value, ast.Name):  # self.plane = low, with low = _Plane(...)
-                    value = values.get(value.id, value)
-                made, redrawn = _made(value, namespace, funcs)
-                if made is None:
-                    continue
-                public = next((c for c in made.__mro__ if not c.__name__.startswith("_")
-                               and c is not object), made)
-                kind = public.__name__.lstrip("_")
-                first = new[0]
-                found[first] = [first, f"{kind}, redrawn" if redrawn else kind,
-                                hasattr(made, "c2p"), _roles_in(value, names, funcs), []]
-                named[first] = first
-            for name in new:
-                named[name] = first
-                if name != found[first][0]:
-                    found[first][4].append(name)
-            if "axes" in new and found[first][0] != "axes":  # axes is the name shown
-                part = found[first]
-                part[4] = [part[0]] + [a for a in part[4] if a != "axes"]
-                part[0] = "axes"
+            if isinstance(value, ast.Name):  # self.plane = low, with low = _Plane(...)
+                value = values.get(value.id, value)
+            made, redrawn = _made(value, namespace, funcs)
+            if made is None:
+                continue
+            public = next((c for c in made.__mro__ if not c.__name__.startswith("_")
+                           and c is not object), made)
+            kind = public.__name__.lstrip("_")
+            found[new[0]] = [new[0], f"{kind}, redrawn" if redrawn else kind,
+                             hasattr(made, "c2p"), _roles_in(value, names, funcs), new[1:]]
+            named.update(dict.fromkeys(new, new[0]))
+    # Second names given later, wherever they stand (a part set in an ``if`` or in a
+    # method defined further down): until none names a part not yet resolved.
+    while any(of in named and set(targets) - named.keys() for targets, of in renames):
+        for targets, of in renames:
+            if of in named:
+                for name in (t for t in targets if t not in named):
+                    named[name] = named[of]
+                    found[named[of]][4].append(name)
+    for part in found.values():  # axes is the name shown
+        if "axes" in part[4]:
+            part[4] = [part[0]] + [a for a in part[4] if a != "axes"]
+            part[0] = "axes"
     return [tuple(p) for p in found.values()]
 
 
