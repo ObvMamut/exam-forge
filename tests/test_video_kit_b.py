@@ -23,7 +23,7 @@ import pytest
 pytest.importorskip("manim")
 
 from manim import (  # noqa: E402
-    ORIGIN, UP, UR, Animation, DecimalNumber, Dot, FadeIn, ManimColor, Scene, Succession,
+    DOWN, ORIGIN, UP, UR, Animation, DecimalNumber, Dot, FadeIn, ManimColor, Scene, Succession,
     VGroup, config, tempconfig,
 )
 
@@ -1155,6 +1155,62 @@ def _seen(mobject) -> float:
     """The most opaque fill or stroke among the parts of ``mobject``."""
     return max(max(m.get_fill_opacity(), m.get_stroke_opacity() if m.get_stroke_width() > 0 else 0)
                for m in mobject.family_members_with_points())
+
+
+def _knn_pair(grow_other: bool):
+    """The same 12 points, then with y in other units (standardised: a new plot)."""
+    points = np.random.default_rng(0).normal(size=(12, 2)).round(2)
+    labels = [0, 1] * 6
+    src = classif.KnnPlot(points, labels, (0.1, 0.2), width=6, height=3)
+    dst = classif.KnnPlot(points * [1, 3], labels, (0.1, 0.6), width=6, height=3).shift(0.5 * DOWN)
+    _play(src, src.grow(3))
+    if grow_other:
+        _play(dst, dst.grow(3))
+    return src, dst
+
+
+@pytest.mark.parametrize("grow_other", [False, True])
+def test_knn_morph_to_moves_dots_and_rings_by_position(grow_other):
+    """Nothing collapses: the circle and the rings move with the query and their dots, and
+    fade when the other plot has none (Transform into the other block made a white blob)."""
+    src, dst = _knn_pair(grow_other)
+    ringed = sorted(src.neighbours(3).tolist())
+    # From the points: become keeps the class of its first parts (VectorizedPoint, 0.01 wide).
+    ring_width = max(np.ptp(r.points[:, 0]) for r in src.rings)
+    animation = src.morph_to(dst, run_time=1)
+    animation.begin()
+    animation.interpolate(0.5)
+    still = animation.mobject  # still copies: plane, dots, query, circle, rings, readouts
+    for i, dot in enumerate(still[1]):
+        assert dot.get_center() == pytest.approx((src.dots[i].get_center() + dst.dots[i].get_center()) / 2,
+                                                  abs=1e-6)
+    query = (src.query_dot.get_center() + dst.query_dot.get_center()) / 2
+    assert still[3].get_center() == pytest.approx(query, abs=1e-6)
+    assert still[3].width == pytest.approx((src.circle.width + (dst.circle.width if grow_other
+                                                                 else src.circle.width)) / 2)
+    either = sorted(set(ringed) | set(dst.neighbours(3).tolist() if grow_other else []))
+    rings = still[4]
+    assert len(rings) == len(either)
+    for ring, i in zip(rings, either):  # ring i stays around dot i, at its size
+        assert ring.get_center() == pytest.approx(still[1][i].get_center(), abs=1e-6)
+        assert ring.width == pytest.approx(ring_width, rel=0.3)
+        assert ring.get_stroke_opacity() > 0.3
+
+
+def test_knn_morph_to_hands_over_to_the_other_plot():
+    src, dst = _knn_pair(False)
+    before = [m.points.copy() for m in dst.family_members_with_points()]
+    with tempconfig({"dry_run": True, "frame_rate": 4, "verbosity": "WARNING", "progress_bar": "none"}):
+        scene = Scene()
+        scene.add(src)
+        scene.play(src.morph_to(dst), run_time=0.5)
+        assert src not in scene.mobjects and dst in scene.mobjects
+        assert [m for m in scene.mobjects if m is not dst] == []
+    after = [m.points for m in dst.family_members_with_points()]
+    assert len(after) == len(before) and all(np.allclose(a, b) for a, b in zip(after, before))
+    scene_two = classif.KnnPlot(np.zeros((3, 2)) + [[0, 0], [1, 1], [2, 0]], [0, 1, 0], (1, 0.5))
+    with pytest.raises(ValueError, match="12 points"):
+        src.morph_to(scene_two)
 
 
 def test_knn_query_hidden_until_revealed():

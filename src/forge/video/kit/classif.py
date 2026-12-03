@@ -18,7 +18,7 @@ from collections.abc import Sequence
 import numpy as np
 from manim import (
     DL, DOWN, DR, LEFT, ORIGIN, RIGHT, UL, UP, UR, Animation, AnimationGroup, Circle,
-    Dot, Line, ManimColor, Square, Succession, VGroup, VMobject, ValueTracker,
+    Dot, Line, ManimColor, Square, Succession, Transform, VGroup, VMobject, ValueTracker,
     always_redraw, interpolate_color,
 )
 
@@ -464,7 +464,12 @@ class KnnPlot(VGroup):
 
     Tracker: ``radius`` (of the circle, in data units). Methods: ``grow(k)``,
     ``neighbours(k)`` (indices, nearest first), ``vote(k)`` (the winning
-    class, or None on a tie), ``reveal_query()``, ``reveal_readout()``.
+    class, or None on a tie), ``reveal_query()``, ``reveal_readout()``,
+    ``morph_to(other)`` (this plot becomes ``other``, a KnnPlot of the same
+    points in other coordinates: each dot slides to its place there, the
+    circle and the rings move with the query and their dots, then ``other``
+    takes over; never ``Transform(knn, other)``, which folds the redrawn
+    circle and rings into a blob).
 
         knn = KnnPlot(points, labels, (0.4, 0.6))
         self.beat(1, FadeIn(knn))
@@ -511,12 +516,12 @@ class KnnPlot(VGroup):
                 return VMobject()
             return Circle(radius=r, color=hl, stroke_width=3).move_to(plane.c2p(*q))
 
+        def ring(i: int) -> Circle:
+            return Circle(radius=0.16 * plane.zoom(), color=hl, stroke_width=3,
+                          stroke_opacity=self._ring[i].get_value()).move_to(plane.c2p(*pts[i]))
+
         def rings() -> VGroup:
-            return VGroup(*(
-                Circle(radius=0.16 * plane.zoom(), color=hl, stroke_width=3,
-                       stroke_opacity=ring.get_value()).move_to(plane.c2p(*p))
-                for p, ring in zip(pts, self._ring) if ring.get_value() > 0
-            ))
+            return VGroup(*(ring(i) for i, on in enumerate(self._ring) if on.get_value() > 0))
 
         def query_dot() -> VGroup:
             w = np.array([t.get_value() for t in self._q_weight])
@@ -529,6 +534,7 @@ class KnnPlot(VGroup):
 
         self.dots = VGroup(*(Dot(plane.c2p(*p), radius=0.08, color=colours[c])
                              for p, c in zip(pts, self.labels)))
+        self._drawn = (circle, ring, query_dot)  # what the updaters draw, for morph_to
         self.circle = always_redraw(circle)
         self.rings = always_redraw(rings)
         self.query_dot = always_redraw(query_dot)
@@ -577,8 +583,76 @@ class KnnPlot(VGroup):
         """Bring in the query point."""
         return _go(self._query_on, 1.0)
 
+    def morph_to(self, other: KnnPlot, **kwargs) -> Animation:
+        """This plot becomes ``other`` (the same points, in other coordinates): the plane,
+        each dot and the query move to their places in ``other``; the circle and each
+        ring go with the query and their dot, and fade where ``other`` has none (or
+        come in where this one has none); the vote counts cross-fade. Played on still
+        copies: at the end ``other`` is in the scene in place of this plot, which is
+        left as it was. ``kwargs`` (``run_time``...) go to the transform."""
+        if len(other.xy) != len(self.xy):
+            raise ValueError(f"morph_to takes a KnnPlot of the same {len(self.xy)} points, "
+                             f"not one of {len(other.xy)}")
+        (circle0, ring0, query0), (circle1, ring1, query1) = self._drawn, other._drawn
+        start, end = VGroup(), VGroup()
+
+        def pair(a: VMobject, b: VMobject) -> None:
+            start.add(a)
+            end.add(b)
+
+        pair(_still(self.plane), _still(other.plane))
+        pair(_still(self.dots), _still(other.dots))
+        q0, q1 = query0(), query1()
+        pair(q0, q1)
+        c0, c1 = circle0(), circle1()
+        if c0.has_points() and not c1.has_points():
+            c1 = c0.copy().move_to(q1).set_stroke(opacity=0)
+        elif c1.has_points() and not c0.has_points():
+            c0 = c1.copy().move_to(q0).set_stroke(opacity=0)
+        pair(c0, c1)
+        r0, r1 = VGroup(), VGroup()
+        for i in range(len(self.xy)):
+            on0, on1 = self._ring[i].get_value() > 0, other._ring[i].get_value() > 0
+            if on0 or on1:
+                a = ring0(i) if on0 else ring1(i).move_to(self.dots[i]).set_stroke(opacity=0)
+                b = ring1(i) if on1 else ring0(i).move_to(other.dots[i]).set_stroke(opacity=0)
+                r0.add(a)
+                r1.add(b)
+        pair(r0, r1)
+        v0, v1 = _still(self.vote_readouts), _still(other.vote_readouts)
+        pair(VGroup(v0, v1.copy().set_opacity(0)), VGroup(v0.copy().set_opacity(0), v1))
+        return _Handover(self, other, start, end, **kwargs)
+
     def reveal_readout(self) -> Animation:
         return _reveal(self.vote_readouts)
+
+
+def _still(mobject: VMobject) -> VMobject:
+    """A copy of ``mobject`` that nothing updates."""
+    copy = mobject.copy()
+    for part in copy.get_family():
+        part.clear_updaters()
+    return copy
+
+
+class _Handover(Transform):
+    """Still copies of ``source``'s parts (``start``) become ``target``'s (``end``):
+    ``source`` leaves the scene as it starts, ``target`` comes in as it ends."""
+
+    def __init__(self, source: VMobject, target: VMobject, start: VGroup, end: VGroup, **kwargs):
+        self._source, self._target = source, target
+        super().__init__(start, end, **kwargs)
+
+    def _setup_scene(self, scene) -> None:
+        super()._setup_scene(scene)
+        if scene is not None:
+            scene.remove(self._source)
+
+    def clean_up_from_scene(self, scene) -> None:
+        super().clean_up_from_scene(scene)
+        scene.remove(self.mobject)
+        self._target.update(0)
+        scene.add(self._target)
 
 
 # --- SplitShuffle --------------------------------------------------------------------

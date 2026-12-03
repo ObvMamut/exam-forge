@@ -53,6 +53,7 @@ def test_the_listing_starts_with_how_to_continue_a_picture(capsys, args):
     assert main(["video", "kit", *args]) == 0
     head = capsys.readouterr().out.split("\n\n")[0]
     assert "self.settle(" in head and "first frame" in head
+    assert "plain Transform" in " ".join(head.split())  # wrapped over two lines
 
 
 @needs_manim

@@ -364,7 +364,12 @@ HEADER = textwrap.fill(
     "brought them there with self.settle(*animations) (Lesson), before its first beat: "
     "they run to their end state with no frame written and no time spent, so the first "
     "frame shows the picture as the last scene left it (methods that exist only as "
-    "animations included: to_proportions(), grow(k), reveal_*(), reshuffle(rng)).",
+    "animations included: to_proportions(), grow(k), reveal_*(), reshuffle(rng)). Name a "
+    "block not added yet among them, self.settle(knn, knn.grow(3)), to fade it in after. "
+    "A block's parts drawn by updaters (circles, rings, curves, markers) are redrawn on "
+    "every frame: never make one, or the block, the target of a plain Transform, which "
+    "folds them into a blob; use the block's own morph (KnnPlot.morph_to) or FadeOut and "
+    "FadeIn.",
     width=92,
 )
 
