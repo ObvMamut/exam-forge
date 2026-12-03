@@ -1,5 +1,6 @@
 <# One template for the blank paper (sujet) and the correction (corrige); the hints sheet
-   (hints.tex.j2) extends it and replaces the ``body`` block. #>
+   (hints.tex.j2) extends it and replaces the ``body`` block. The pages line counts every
+   page of the sujet, the reference card appended to it included (lastpage's LastPage). #>
 <# Keep ``body`` (a block of LaTeX) plus ``space`` cm of answer space on one page when they
    fit on one: set it in a box of the same width (as an environment, so listings work),
    measure it and ask for that much room. Taller than 0.8 of the text height: run
@@ -14,6 +15,17 @@
 \ifdim\promptneed<0.8\textheight\Needspace{\promptneed}\else<< fallback >>\fi
 <%- endmacro %>
 <% macro prompt_tex(b) %>\noindent\textbf{\color{navy}<< b.head >>} << b.prompt >>\par<% endmacro %>
+<# A figure and its caption in one unbreakable box; no page break before it when it is
+   chained to the block above, nor after it when it keeps with the next. #>
+<% macro figure_tex(b) %>{<% if b.chained %>\nobreakbefore<% endif %><% if b.keep_with_next %>\nobreakafter<% endif %>\begin{center}\begin{minipage}{\linewidth}\centering
+  \includegraphics[width=<< b.width >>\linewidth]{<< b.path >>}\\[2pt]
+  {\small\itshape << b.caption >>}
+\end{minipage}\end{center}}<% endmacro %>
+<# What a block prints before any answer space or solution, for measuring a chain of blocks. #>
+<% macro blocks_tex(blocks) %><% for c in blocks %><% if c.kind == "text" %><< c.body >>\par
+<% elif c.kind == "figure" %><< figure_tex(c) >>
+<% else %><< prompt_tex(c) >>
+<% endif %><% endfor %><% endmacro %>
 <% macro heading_tex(ex) %>\noindent{\color{navy}\large << labels.exercise >> << ex.number >><< colon >> << ex.title >>\hfill\small\itshape << ex.points >> << labels.points >>}\\[-6pt]
 {\color{navy}\rule{\linewidth}{0.5pt}}
 
@@ -38,6 +50,10 @@
 \renewcommand{\familydefault}{\sfdefault}
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{4pt}
+% Never the first or the last line of a paragraph alone at a page break.
+\widowpenalty=10000
+\clubpenalty=10000
+\displaywidowpenalty=10000
 \definecolor{navy}{RGB}{26,35,110}
 \IfFontExistsTF{DejaVu Sans}{\newfontfamily\warnfont{DejaVu Sans}\newcommand{\warnsign}{{\warnfont\char"26A0}}}{\newcommand{\warnsign}{\textbf{(!)}}}
 
@@ -58,6 +74,7 @@
   boxrule=0.5pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt}
 \graphicspath{{../}}
 \newsavebox{\promptbox}
+\newsavebox{\codebox}
 \newlength{\promptneed}
 \makeatletter
 % Measuring a block typesets it once more: save every counter before and restore them
@@ -69,6 +86,10 @@
 \newcommand{\restorecounters}{%
   \def\@elt##1{\global\csname c@##1\endcsname=\csname svctr@##1\endcsname\relax}%
   \cl@@ckpt\let\@elt\relax}
+% In a group: no page break at the start (before) or at the end (after) of the next list
+% environment (center, itemize...), which otherwise allows one there.
+\newcommand{\nobreakbefore}{\@beginparpenalty\@M}
+\newcommand{\nobreakafter}{\@endparpenalty\@M}
 \makeatother
 
 \begin{document}
@@ -95,44 +116,48 @@
 <% block body %>
 <% for ex in exercises %>
 
-<# Sujet: the heading and intro stay with the exercise's first item (measured together,
-   with its answer space); the other cases keep the heading with a few lines. #>
-<% if not corrige and ex.blocks and ex.blocks[0].kind == "item" %>
-<< keep(heading_tex(ex) ~ prompt_tex(ex.blocks[0]), ex.blocks[0].space, "\\Needspace{6\\baselineskip}") >>
+<# The heading and intro stay with what the exercise opens with (``lead``: its first chain of
+   keep_with_next blocks, or in the sujet its first item with its answer space), measured
+   together; otherwise the heading keeps a few lines. #>
+<% if ex.lead %>
+<< keep(heading_tex(ex) ~ blocks_tex(ex.lead), ex.lead_space, "\\Needspace{6\\baselineskip}") >>
 <% else %>
 \Needspace{6\baselineskip}
 <% endif %>
 \bigskip
 << heading_tex(ex) >>
-<% if ex.last and not ex.blocks %>
-\par\label{bodyend}
-<% endif %>
 <% for b in ex.blocks %>
+<# A chain of keep_with_next blocks and the block after it: measured and kept on one page
+   when it fits; inside it, \nopagebreak after each block. #>
+<% if b.chain and not loop.first %>
+<< keep(blocks_tex(b.chain), b.chain_space, "") >>
+<% endif %>
 <% if b.kind == "text" %>
 << b.body >>
-<% if b.last %>\par\label{bodyend}<% endif %>
+<% if b.keep_with_next %>\par\nopagebreak[4]<% endif %>
 
 <% elif b.kind == "figure" %>
-\begin{center}
-  \includegraphics[width=<< b.width >>\linewidth]{<< b.path >>}\\[2pt]
-  {\small\itshape << b.caption >>}
-\end{center}
-<% if b.last %>\par\label{bodyend}<% endif %>
+<< figure_tex(b) >>
+<% if b.keep_with_next %>\nopagebreak[4]<% endif %>
 
 <% else %>
-<% if not corrige %>
+<% if not corrige and not b.chained %>
 << keep(prompt_tex(b), b.space, "") >>
 <% endif %>
 << prompt_tex(b) >>
-<% if b.last and not corrige %>\par\label{bodyend}<% endif %>
 <% if corrige %>
 \begin{solutionbox}
 \textbf{<< labels.solution >><< colon >>} << b.solution >>
 <% if b.code %>
 
+<# A listing shorter than half a page is one unbreakable box: a page break inside it
+   would leave a sliver of its frame alone at the top of the next page. #>
+\setbox\codebox=\vbox{\hsize=\linewidth
 \begin{lstlisting}
 << b.code >>
 \end{lstlisting}
+}
+\ifdim\dimexpr\ht\codebox+\dp\codebox\relax<0.5\textheight\box\codebox\else\unvbox\codebox\fi
 <% endif %>
 <% if b.marking %>
 
@@ -148,7 +173,6 @@
 \warnsign\ << b.trap >><% endif %>
 
 \end{solutionbox}
-<% if b.last %>\par\label{bodyend}<% endif %>
 <% else %>
 <# Forbid a page break between the end of the prompt and its answer space (a break
    there would discard the space); the penalty after it allows breaking before the

@@ -957,12 +957,12 @@ def strip_new_keys(spec) -> None:
 PRESENCE_ERRORS = [
     "Question 1.1: no marking (one line per point a marker awards)",
     "Question 1.1: no hint",
-    "Question 1.1: numeric but no answer (the final number, an expression over the build values)",
+    "Question 1.1: numeric but no answer (the last value it asks for) nor answers (one per value, when it asks for several)",
     "Code 1.2: no marking (one line per point a marker awards)",
     "Code 1.2: no hint",
     "Question 2.1: no marking (one line per point a marker awards)",
     "Question 2.1: no hint",
-    "Question 2.1: numeric but no answer (the final number, an expression over the build values)",
+    "Question 2.1: numeric but no answer (the last value it asks for) nor answers (one per value, when it asks for several)",
 ]
 
 
@@ -1060,8 +1060,8 @@ def test_answer_evaluates_in_the_check_namespace(exam, course):
     edit_spec(exam, lambda spec: body(spec, 0, 1).update(answer='np.float32(v["ecart_type"]) + 0 * n'))
     assert verify_exam(exam, course).ok
     answers = verify.evaluate_answers(load_spec(exam / "spec.yaml"), verify.run_build(exam))
-    assert answers["1.1"] == (pytest.approx(4.922839888123781), None)
-    assert answers["2.1"] == (pytest.approx(20.101896112925637), None)
+    assert answers["1.1"] == {None: (pytest.approx(4.922839888123781), None)}
+    assert answers["2.1"] == {None: (pytest.approx(20.101896112925637), None)}
     assert set(answers) == {"1.1", "2.1"}  # Code items have no answer
 
 
@@ -1113,3 +1113,92 @@ def test_out_of_scope_pattern_fails_verify(exam, tmp_path):
 def test_answer_too_large_for_a_float_is_not_finite(exam, course):
     edit_spec(exam, lambda spec: body(spec, 0, 1).update(answer="10 ** 400"))
     assert verify_exam(exam, course).errors == ["Question 1.1: answer `10 ** 400` gives 1" + "0" * 98 + "…, not a finite number"]
+
+
+def test_log_states_the_status_first_and_last(exam, course):
+    """The values follow the status line: the log also ends with it, OK or FAIL."""
+    assert verify_exam(exam, course).ok
+    lines = (exam / "verify.log").read_text(encoding="utf-8").splitlines()
+    assert lines[0] == lines[-1] == "OK: 0 errors, 0 warnings"
+    assert "values:" in lines
+    edit_spec(exam, lambda spec: body(spec, 0, 1)["checks"][0].update(expect="moyenne + 1"))
+    assert not verify_exam(exam, course).ok
+    lines = (exam / "verify.log").read_text(encoding="utf-8").splitlines()
+    assert lines[0] == lines[-1] and lines[-1].startswith("FAIL: ")
+
+
+def two_answers(spec, second="ecart_type"):
+    q = body(spec, 0, 1)
+    del q["answer"]
+    q["answers"] = [{"label": "moyenne", "expr": "moyenne"}, {"label": "écart-type corrigé", "expr": second}]
+
+
+def test_each_named_answer_is_evaluated(exam, course):
+    from forge.exam.spec import load_spec
+
+    edit_spec(exam, two_answers)
+    assert verify_exam(exam, course).ok
+    answers = verify.evaluate_answers(load_spec(exam / "spec.yaml"), verify.run_build(exam))
+    assert answers["1.1"] == {"moyenne": (pytest.approx(21.6275), None),
+                              "écart-type corrigé": (pytest.approx(4.922839888123781), None)}
+
+
+def test_a_named_answer_that_fails_names_its_label(exam, course):
+    edit_spec(exam, lambda spec: two_answers(spec, "nope"))
+    report = verify_exam(exam, course)
+    assert report.errors == ["Question 1.1: answer écart-type corrigé `nope` raised NameError: name 'nope' is not defined"]
+
+
+def percent_prompt(spec, unit=None, answer="ecart_type / 10"):
+    q = body(spec, 0, 1)
+    q["prompt"] += r" Donner aussi la part des trajets de plus de 20 minutes, en \%."
+    q["answer"] = answer
+    if unit:
+        q["answer_unit"] = unit
+
+
+@pytest.mark.parametrize(
+    ("unit", "answer", "warned"),
+    [(None, "ecart_type / 10", True), ("fraction", "ecart_type / 10", False), (None, "ecart_type", False)],
+    ids=["key-in-0-1", "explicit-unit", "key-above-1"],
+)
+def test_percentage_prompt_with_a_key_in_0_1_needs_an_answer_unit(exam, course, unit, answer, warned):
+    edit_spec(exam, lambda spec: percent_prompt(spec, unit, answer))
+    report = verify_exam(exam, course)
+    assert report.ok, report.errors
+    found = [w for w in report.warnings if "answer_unit" in w]
+    assert found == ([
+        "selfcheck: Question 1.1: its prompt speaks of a percentage and its answer is in [0, 1]: say in the "
+        "prompt which form is expected (0.125 or 12.5 %) and set answer_unit (fraction, percent or either)"
+    ] if warned else [])
+
+
+def without_padded_check(spec) -> dict:
+    code = body(spec, 0, 2)
+    code["checks"] = [c for c in code["checks"] if "moyenne" not in c["expr"]]
+    return code
+
+
+def test_data_checks_run_at_verify(exam, course):
+    edit_spec(exam, lambda spec: without_padded_check(spec).update(
+        data_checks=[{"expr": "moyenne", "expect": "np.sum(duree) / len(duree)"}]))
+    assert verify_exam(exam, course).ok
+    edit_spec(exam, lambda spec: body(spec, 0, 2).update(
+        data_checks=[{"expr": "moyenne", "expect": "np.sum(duree) / (len(duree) - 1)"}]))
+    report = verify_exam(exam, course)
+    assert [e for e in report.errors if "data check" in e] == [
+        "Code 1.2 data checks: moyenne = 21.6275, expected 22.182051282051283 (expect: np.sum(duree) / (len(duree) - 1))"
+    ], report.errors
+
+
+def test_values_must_be_build_values(exam, course):
+    """A name in values that build() does not return cannot have been checked."""
+    def change(spec):
+        code = without_padded_check(spec)
+        code["values"] = ["moyenne", "mediane"]
+        code["solution"] += " Médiane : << v.mediane | num(1) >>."
+        body(spec, 0, 1)["checks"].append({"expr": "mediane", "expect": "np.median(duree)"})
+
+    edit_spec(exam, change)
+    report = verify_exam(exam, course)
+    assert "Code 1.2: values lists mediane, which build() does not return" in report.errors

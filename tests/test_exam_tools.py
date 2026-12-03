@@ -142,6 +142,59 @@ def test_selfcheck_unseeded_randomness(exam):
     assert any(p.startswith("exam.py line") and "np.random.seed" in p for p in out), out
 
 
+def write_exam_py(exam: Path, in_build: str = "", after: str = "") -> None:
+    """exam.py with ``in_build`` lines at the start of build() and ``after`` appended."""
+    path = exam / "exam.py"
+    text = path.read_text(encoding="utf-8").replace("    n = len(duree)", f"{in_build}    n = len(duree)")
+    path.write_text(text + after, encoding="utf-8")
+
+
+def random_problems(exam: Path) -> list[str]:
+    return [p for p in selfcheck(exam) if p.startswith("exam.py line")]
+
+
+@pytest.mark.parametrize(
+    ("in_build", "after"),
+    [
+        ("", "\n\ndef centrer(x):\n    return x - np.mean(x) + 0 * np.random.normal(size=len(x))\n"),
+        ("    def centrer(x):\n        return np.random.permutation(x) - np.mean(x)\n\n", ""),
+        ("", "\n\ndef centrer(x):\n    def bruit():\n        return np.random.normal()\n    return x - np.mean(x) + 0 * bruit()\n"),
+        ("", "\n\ndef tirage(seed):\n    np.random.seed(seed)\n    return np.random.normal()\n"),
+        ("", "\n\ndef tirage(n, seed):\n    gen = np.random.default_rng(seed)\n    return gen.normal(size=n)\n"),
+        ("    tirer = lambda: np.random.default_rng(SEED).normal()\n", ""),
+    ],
+    ids=["reference-function", "reference-nested-in-build", "helper-inside-a-reference",
+         "seeded-inside", "generator-from-a-parameter", "default-rng-seed"],
+)
+def test_selfcheck_allows_randomness_that_cannot_change_build_values(exam, in_build, after):
+    """A Code item's reference function (centrer) may draw freely; any function may seed itself."""
+    write_exam_py(exam, in_build, after)
+    assert random_problems(exam) == []
+
+
+@pytest.mark.parametrize(
+    ("in_build", "after", "found"),
+    [
+        ("    x0 = np.random.normal()\n", "", "np.random.normal()"),
+        ("", "\nnp.random.seed(3)\n", "np.random.seed(3)"),
+        ("", "\n\ndef bruit(n):\n    return np.random.normal(size=n)\n", "np.random.normal(size=n)"),
+        ("    gen = np.random.default_rng(SEED + 1)\n", "", "np.random.default_rng(SEED + 1)"),
+    ],
+    ids=["in-build", "module-level", "unseeded-helper", "other-seed-in-build"],
+)
+def test_selfcheck_refuses_unseeded_randomness(exam, in_build, after, found):
+    write_exam_py(exam, in_build, after)
+    [problem] = random_problems(exam)
+    assert found in problem and "default_rng(SEED)" in problem
+
+
+def test_selfcheck_refuses_build_calling_an_unseeded_reference_function(exam):
+    after = "\n\ndef centrer(x):\n    return np.random.permutation(x) - np.mean(x)\n"
+    write_exam_py(exam, "    x0 = centrer(duree)\n", after)
+    [problem] = random_problems(exam)
+    assert problem.startswith("exam.py line 15: build() calls centrer()") and "not seeded" in problem
+
+
 @pytest.mark.parametrize(
     ("code", "word"),
     [
@@ -326,7 +379,8 @@ def test_selfcheck_values_in_trap_and_ref_need_checks(exam, field):
         (2, "hint", "Code 1.2: no hint"),
         (1, "marking", "Question 1.1: no marking (one line per point a marker awards)"),
         (2, "marking", "Code 1.2: no marking (one line per point a marker awards)"),
-        (1, "answer", "Question 1.1: numeric but no answer (the final number, an expression over the build values)"),
+        (1, "answer", "Question 1.1: numeric but no answer (the last value it asks for) "
+                      "nor answers (one per value, when it asks for several)"),
     ],
 )
 def test_selfcheck_needs_marking_hint_and_answer(exam, pos, key, message):
@@ -388,3 +442,79 @@ def test_selfcheck_warns_about_integers_typed_into_hints_and_marking(exam):
     edit_spec(exam, change)
     assert selfcheck(exam) == []
     assert selfcheck_warnings(exam) == ["Question 1.1: integer 40 not templated", "Question 1.1: integer 12 not templated"]
+
+
+# --- Code items: data checks and values --------------------------------------------------
+
+
+def without_padded_check(spec) -> dict:
+    """Code 1.2 loses the check that pads the printed moyenne next to a call of centrer."""
+    code = item(spec, 0, 2)
+    code["checks"] = [c for c in code["checks"] if "moyenne" not in c["expr"]]
+    return code
+
+
+def test_selfcheck_printed_value_of_a_code_item_needs_a_check(exam):
+    edit_spec(exam, without_padded_check)
+    assert "Code 1.2: printed v.moyenne not covered by its checks" in selfcheck(exam)
+
+
+def test_selfcheck_a_data_check_covers_a_printed_value_without_calling_the_code(exam):
+    edit_spec(exam, lambda s: without_padded_check(s).update(
+        data_checks=[{"expr": "moyenne", "expect": "np.sum(duree) / len(duree)"}]))
+    assert selfcheck(exam) == []
+
+
+def test_selfcheck_values_covers_a_value_checked_elsewhere(exam):
+    """Question 1.1 already targets moyenne: Code 1.2 names it in values instead of padding."""
+    edit_spec(exam, lambda s: without_padded_check(s).update(values=["moyenne"]))
+    assert selfcheck(exam) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda code: code.update(values=["moyenne", "z"]), "Code 1.2: values lists v.z, which it does not print"),
+        (lambda code: (code.update(values=["moyenne", "duree"]),
+                       code.update(solution=code["solution"] + " Premier : $<< v.duree[0] | num(1) >>$.")),
+         "Code 1.2: values lists v.duree, which no check of the exam targets"),
+        (lambda code: code.update(data_checks=[{"expr": "centrer(duree)[0]", "expect": "duree[0] - np.mean(duree)"}]),
+         "Code 1.2 data check 1: expr uses centrer, which the code defines: data checks run without it"),
+        (lambda code: code.update(data_checks=[{"expr": "moyenne", "expect": "(moyenne)"}]),
+         "Code 1.2 data check 1: expr and expect are identical"),
+    ],
+    ids=["not-printed", "checked-nowhere", "data-check-calls-the-code", "data-check-tautology"],
+)
+def test_selfcheck_rules_on_values_and_data_checks(exam, change, message):
+    edit_spec(exam, lambda s: change(without_padded_check(s)))
+    assert message in selfcheck(exam)
+
+
+# --- answers -------------------------------------------------------------------------
+
+
+def test_selfcheck_answers_satisfy_a_numeric_question(exam):
+    def change(spec):
+        q = item(spec, 0, 1)
+        del q["answer"]
+        q["answers"] = [{"label": "moyenne", "expr": "moyenne"}, {"label": "écart-type corrigé", "expr": "ecart_type"}]
+
+    edit_spec(exam, change)
+    assert selfcheck(exam) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "mentions"),
+    [
+        (r"Donner la part en \%.", True),
+        ("Exprimer ce pourcentage.", True),
+        ("the percentage of late rides", True),
+        ("Donner la proportion.", False),
+        ("<% for r in v.rows %><< r.x | num(1) >><% endfor %>", False),
+        ("<< (100 * v.p) | num(1) >>", False),
+    ],
+)
+def test_mentions_percent(text, mentions):
+    from forge.exam.selfcheck import mentions_percent
+
+    assert mentions_percent(text) is mentions

@@ -60,7 +60,8 @@ def _pdftotext(pdf: Path, first: int, last: int) -> str:
     return out.replace("\f", "")
 
 
-def _page_texts(pdf: Path) -> list[str]:
+def page_texts(pdf: Path) -> list[str]:
+    """The text of each page of ``pdf`` (``pdftotext -layout``), in order."""
     return [_pdftotext(pdf, page, page) for page in range(1, len(PdfReader(pdf).pages) + 1)]
 
 
@@ -142,7 +143,7 @@ def pdf_pages(pdf: Path, outdir: Path) -> list[PageInfo]:
     """
     pdf, outdir = Path(pdf), Path(outdir)
     outdir.mkdir(parents=True, exist_ok=True)
-    texts = _page_texts(pdf)
+    texts = page_texts(pdf)
     infos: list[PageInfo] = []
     flags = _page_flags(pdf, texts)
     for page, (text, (overlay_of, needs)) in enumerate(zip(texts, flags), start=1):
@@ -215,7 +216,7 @@ def _slides_text(course_dir: Path, doc_id: str, pdf: Path, first: int, last: int
     it, unless that next page is outside the doc's range. When ``sources/transcripts/<doc_id>/pNNN.tex`` exists, it follows the page's
     own text under ``TRANSCRIPT_HEADING``.
     """
-    texts = _page_texts(pdf)
+    texts = page_texts(pdf)
     flags = _page_flags(pdf, texts)
     transcripts = course_dir / "sources" / "transcripts" / doc_id
     blocks: list[str] = []

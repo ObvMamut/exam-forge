@@ -217,30 +217,31 @@ def test_unparsable_reply_fails_and_keeps_it(exam, course_dir, tmp_path, capsys)
     assert not (exam / "sit.json").exists() and not (exam / "sit.log").exists()
 
 
-def test_sit_is_bound_to_the_verified_spec(exam, course_dir, monkeypatch):
+def test_sit_is_bound_to_what_the_solver_saw(exam, course_dir, monkeypatch):
     fake_claude(monkeypatch, json.dumps(ANSWERS))
     assert main(["exam", "sit", str(exam), "--course", str(course_dir)]) == 0
     hashes = load_state(exam)["hashes"]
     assert sit_json(exam)["source"] == "claude"
     assert sit_json(exam)["hashes"] == hashes
+    assert len(sit_json(exam)["fingerprint"]) == 64
     assert f"spec.yaml sha256 {hashes['spec.yaml']}" in (exam / "sit.log").read_text(encoding="utf-8")
-    assert sit.sit_matches(exam, hashes)
-    assert not sit.sit_matches(exam, hashes | {"spec.yaml": "0" * 64})
+    assert sit.sit_matches(exam, course_dir)
 
 
 def test_a_reply_file_is_not_a_sit_by_the_solver(exam, course_dir, tmp_path):
     assert sit_with(exam, course_dir, tmp_path, ANSWERS) == 0
     hashes = load_state(exam)["hashes"]
     assert sit_json(exam)["source"] == "reply" and sit_json(exam)["hashes"] == hashes
-    assert not sit.sit_matches(exam, hashes)
+    assert sit_json(exam)["fingerprint"] is None
+    assert not sit.sit_matches(exam, course_dir)
 
 
 @pytest.mark.parametrize("content", [None, b'{"source": "claude", "hashes"', b"\xff\xfe{}", b"[]"],
                          ids=["missing", "truncated", "not-utf8", "not-an-object"])
-def test_a_missing_or_corrupt_sit_json_is_no_sit(exam, content):
+def test_a_missing_or_corrupt_sit_json_is_no_sit(exam, course_dir, content):
     if content is not None:
         (exam / "sit.json").write_bytes(content)
-    assert sit.sit_matches(exam, load_state(exam)["hashes"]) is False
+    assert sit.sit_matches(exam, course_dir) is False
 
 
 def test_the_saved_reply_can_be_scored_again(exam, course_dir, tmp_path):
@@ -248,7 +249,7 @@ def test_the_saved_reply_can_be_scored_again(exam, course_dir, tmp_path):
     first = sit_json(exam)
     saved = exam / "sit.reply.txt"
     assert main(["exam", "sit", str(exam), "--course", str(course_dir), "--reply", str(saved)]) == 0
-    assert sit_json(exam) == first
+    assert sit_json(exam) == first | {"run": 2}
     assert saved.read_text(encoding="utf-8") == json.dumps(ANSWERS)
 
 
@@ -548,7 +549,8 @@ def test_solver_code_writes_nothing_into_the_workspace(exam, course_dir, tmp_pat
     before = set(files_in(tmp_path))
     assert main(["exam", "sit", str(exam), "--course", str(course_dir), "--reply", str(reply)]) == 0
     assert statuses(exam)["1.2"] == "match"
-    sat_files = {f"exams/{exam.name}/{name}" for name in ("sit.json", "sit.log", "sit.reply.txt")}
+    sat_files = {f"exams/{exam.name}/{name}" for name in ("sit.json", "sit.log", "sit.reply.txt",
+                                                            "sit-1.json", "sit-1.log", "sit-1.reply.txt")}
     assert set(files_in(tmp_path)) - before == sat_files
     assert Path.cwd() == tmp_path
 
@@ -556,3 +558,216 @@ def test_solver_code_writes_nothing_into_the_workspace(exam, course_dir, tmp_pat
     assert sit_with(exam, course_dir, tmp_path, ANSWERS | {"1.2": {"value": None, "text": "", "code": moves}}) == 0
     assert "ValueError: boom" in items_of(exam)["1.2"]["detail"]
     assert Path.cwd() == tmp_path and os.getcwd() == str(tmp_path)
+
+
+# --- named answers, percentages --------------------------------------------------------------
+
+
+def two_values(spec: dict) -> None:
+    """Question 1.1 asks for the mean and the standard deviation: one key per value."""
+    q = spec["exercises"][0]["body"][1]
+    del q["answer"]
+    q["answers"] = [{"label": "moyenne", "expr": "moyenne"}, {"label": "écart-type corrigé", "expr": "ecart_type"}]
+
+
+def reverify(exam: Path, course_dir: Path) -> None:
+    report = verify_exam(exam, load_course(course_dir))
+    assert report.ok, report.text()
+
+
+def test_each_named_value_is_asked_and_scored(exam, course_dir, tmp_path):
+    edit_spec(exam, two_values)
+    reverify(exam, course_dir)
+    _, course, values = verified_build(exam, course_dir)
+    assert "- `1.1`: question; give `values`: `moyenne`, `écart-type corrigé`" in sit.answer_format(load_spec(exam / "spec.yaml"))
+
+    good = {"value": None, "values": {"Moyenne": 21.63, "écart-type  corrigé": 4.92}, "text": "", "code": None}
+    assert sit_with(exam, course_dir, tmp_path, ANSWERS | {"1.1": good}) == 0
+    item = items_of(exam)["1.1"]
+    assert item["status"] == "match"
+    assert item["expected"] == {"moyenne": pytest.approx(21.6275), "écart-type corrigé": pytest.approx(4.92284, rel=1e-5)}
+    log = (exam / "sit.log").read_text(encoding="utf-8")
+    assert log.split("\n\n")[1].splitlines()[1].split()[:5] == ["1.1", "question", "1", "match", "21.63;"]
+
+    one_wrong = {"value": 4.92, "values": {"moyenne": 21.63, "écart-type corrigé": 5.4}, "text": "", "code": None}
+    assert sit_with(exam, course_dir, tmp_path, ANSWERS | {"1.1": one_wrong}) == 0
+    item = items_of(exam)["1.1"]
+    assert item["status"] == "mismatch"
+    assert item["detail"] == ("moyenne: 21.63 against 21.6275; écart-type corrigé: 5.4, expected 4.92284 "
+                              "(rel 0.02, abs 0.006)")
+    missing = {"value": 4.92, "text": "", "code": None}
+    assert sit_with(exam, course_dir, tmp_path, ANSWERS | {"1.1": missing}) == 0
+    assert items_of(exam)["1.1"]["detail"].startswith("moyenne: no value given, expected 21.6275")
+
+
+def percent_key(spec: dict, prompt_says: str = "", unit: str | None = None, answer: str = "ecart_type / 100") -> None:
+    q = spec["exercises"][0]["body"][1]
+    q["prompt"] += prompt_says
+    q["answer"] = answer
+    if unit:
+        q["answer_unit"] = unit
+
+
+@pytest.mark.parametrize(
+    ("prompt_says", "unit", "answer", "value", "status", "note"),
+    [
+        (r" Exprimer $s$ en \% de cent minutes.", "fraction", "ecart_type / 100", 4.92, "match", "same value as a percentage"),
+        (" Exprimer ce pourcentage.", "percent", "ecart_type", 0.0492, "match", "same value as a fraction"),
+        ("", "either", "ecart_type / 100", 4.92, "match", "same value as a percentage"),
+        ("", None, "ecart_type / 100", 4.92, "mismatch", None),
+        ("", None, "ecart_type / 100", 0.0492, "match", None),
+    ],
+    ids=["prompt-says-percent", "percent-key-fraction-given", "either", "fraction-strict", "same-form"],
+)
+def test_a_percentage_and_its_fraction_are_the_same_value(exam, course_dir, tmp_path, prompt_says, unit, answer,
+                                                          value, status, note):
+    edit_spec(exam, lambda spec: percent_key(spec, prompt_says, unit, answer))
+    reverify(exam, course_dir)
+    assert sit_with(exam, course_dir, tmp_path, ANSWERS | {"1.1": {"value": value, "text": "", "code": None}}) == 0
+    item = items_of(exam)["1.1"]
+    assert item["status"] == status
+    if note:
+        assert item["detail"].endswith(note)
+        assert note in (exam / "sit.log").read_text(encoding="utf-8")
+    elif status == "match":
+        assert "same value" not in item["detail"]
+
+
+def test_data_checks_are_not_run_with_the_solvers_code(exam, course_dir, tmp_path):
+    def change(spec):
+        code = spec["exercises"][0]["body"][2]
+        code["checks"] = [c for c in code["checks"] if "moyenne" not in c["expr"]]
+        code["data_checks"] = [{"expr": "moyenne", "expect": "np.sum(duree) / len(duree)"}]
+
+    edit_spec(exam, change)
+    reverify(exam, course_dir)
+    answers = ANSWERS | {"1.2": {"value": None, "text": "", "code": "def centrer(x):\n    return x - x.mean()\n"}}
+    assert sit_with(exam, course_dir, tmp_path, answers) == 0
+    assert items_of(exam)["1.2"]["detail"] == "all 3 checks pass"
+
+
+# --- runs kept, layout-proof binding ------------------------------------------------------
+
+
+def test_every_run_is_kept(exam, course_dir, tmp_path):
+    assert sit_with(exam, course_dir, tmp_path, ANSWERS) == 0
+    first = (exam / "sit.log").read_text(encoding="utf-8")
+    fixed = ANSWERS | {"2.1": {"value": 20.1, "text": "", "code": None}}
+    assert sit_with(exam, course_dir, tmp_path, fixed) == 0
+    assert (exam / "sit-1.log").read_text(encoding="utf-8") == first
+    assert (exam / "sit-2.log").read_text(encoding="utf-8") == (exam / "sit.log").read_text(encoding="utf-8")
+    assert json.loads((exam / "sit-1.reply.txt").read_text(encoding="utf-8")) == ANSWERS
+    assert json.loads((exam / "sit-1.json").read_text(encoding="utf-8"))["counts"]["mismatch"] == 2
+    assert sit_json(exam)["run"] == 2 and sit_json(exam)["counts"]["mismatch"] == 1
+    assert "run 2" in (exam / "sit.log").read_text(encoding="utf-8").splitlines()[0]
+
+    (exam / "sit.reply.txt").write_text("pas de JSON", encoding="utf-8")
+    assert main(["exam", "sit", str(exam), "--course", str(course_dir), "--reply", str(exam / "sit.reply.txt")]) == 1
+    assert (exam / "sit-3.reply.txt").read_text(encoding="utf-8") == "pas de JSON"
+    assert not (exam / "sit.json").exists() and (exam / "sit-2.json").exists()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Calculer la moyenne.\\newpage",
+        "Calculer \\vspace{1cm}la moyenne.",
+        "Calculer la moyenne.\n\\medskip\n",
+        "\\clearpage\nCalculer la moyenne.",
+    ],
+)
+def test_layout_commands_never_reach_the_paper(text):
+    assert sit.strip_layout(text).strip() in ("Calculer la moyenne.", "Calculer la moyenne.")
+
+
+# --- a controlled random draw: the function takes rng ------------------------------------
+
+TIRER = "def tirer(n, rng):\n    return rng.integers(1, 7, size=n)\n"
+STUB = 'type("Zero", (), {"integers": lambda self, lo, hi, size: np.full(size, lo)})()'
+
+
+def add_draw_item(spec: dict, code: str = TIRER) -> None:
+    """Code 2.3: tirer(n, rng) draws n dice from the generator it is given."""
+    body = spec["exercises"][1]["body"]
+    body[1]["points"] = 8
+    body[1]["marking"][2]["points"] = 1
+    body.append({
+        "kind": "code", "points": 1, "pattern": "histogram-code",
+        "prompt": "Écrire \\texttt{tirer(n, rng)} qui tire n lancers d'un dé avec le générateur \\texttt{rng}.",
+        "solution": "Un appel à \\texttt{rng.integers}.",
+        "code": code,
+        "checks": [
+            {"expr": "tirer(n, np.random.default_rng(5))", "expect": "np.random.default_rng(5).integers(1, 7, size=40)"},
+            {"expr": f"tirer(3, {STUB})", "expect": "[1, 1, 1]"},  # the draw is controlled: always the low end
+        ],
+        "ref": "TEST101 ch1", "trap": "Tirer avec np.random au lieu du générateur reçu.", "space": "S",
+        "marking": [{"points": 1, "for": "le tirage avec rng"}], "hint": "Un générateur a une méthode integers.",
+    })
+
+
+IGNORES_RNG = "def tirer(n, rng):\n    return np.random.randint(1, 7, size=n)\n"
+
+
+@pytest.mark.parametrize(("code", "ok"), [(TIRER, True), (IGNORES_RNG, False)], ids=["uses-rng", "ignores-rng"])
+def test_a_seeded_generator_or_a_stub_checks_a_draw_the_same_way_in_verify_and_sit(exam, course_dir, tmp_path,
+                                                                                code, ok):
+    """verify runs the reference code and sit the solver's through the same runner: same verdict."""
+    edit_spec(exam, lambda spec: add_draw_item(spec, code))
+    report = verify_exam(exam, load_course(course_dir))
+    assert report.ok is ok, report.text()
+    edit_spec(exam, lambda spec: spec["exercises"][1]["body"][-1].update(code=TIRER))
+    reverify(exam, course_dir)
+    assert sit_with(exam, course_dir, tmp_path, ANSWERS | {"2.3": {"value": None, "text": "", "code": code}}) == 0
+    assert items_of(exam)["2.3"]["status"] == ("match" if ok else "mismatch")
+
+
+@pytest.mark.parametrize("name", ["sit.json", "sit.log"])
+def test_a_reply_kept_under_a_result_name_is_read_before_the_old_result_goes(exam, course_dir, name):
+    (exam / name).write_text(json.dumps(ANSWERS), encoding="utf-8")
+    assert main(["exam", "sit", str(exam), "--course", str(course_dir), "--reply", str(exam / name)]) == 0
+    assert sit_json(exam)["source"] == "reply"
+    assert (exam / "sit.reply.txt").read_text(encoding="utf-8") == json.dumps(ANSWERS)
+
+
+def test_a_build_value_the_reference_code_also_binds_stays_visible_to_the_solver(exam, course_dir, tmp_path):
+    """Only the functions the checks call are taken out of the solver's namespace."""
+    reference = ("n = len(duree)\n\ndef centrer(x):\n    return x - np.mean(x)\n\n"
+                 "plt.hist(centrer(duree), bins=n // 5)\nplt.xlabel(\"écart (min)\")\nplt.ylabel(\"effectif\")\n")
+    edit_spec(exam, lambda spec: spec["exercises"][0]["body"][2].update(code=reference))
+    reverify(exam, course_dir)
+    solver = "def centrer(x):\n    return x - np.mean(x)\n\nplt.hist(centrer(duree), bins=n // 5)\n"
+    assert sit_with(exam, course_dir, tmp_path, ANSWERS | {"1.2": {"value": None, "text": "", "code": solver}}) == 0
+    assert (items_of(exam)["1.2"]["status"], items_of(exam)["1.2"]["detail"]) == ("match", "all 4 checks pass")
+
+
+def test_a_name_the_checks_read_must_come_from_the_solvers_code(exam, course_dir, tmp_path):
+    """A one-line Code item computing a name that build() also returns: the solver's code
+    must define it, the build value does not stand in for it."""
+    path = exam / "exam.py"
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        '        "ic_haut": moyenne + marge,\n', '        "ic_haut": moyenne + marge,\n        "ecarts": duree - moyenne,\n'
+    ), encoding="utf-8")
+
+    def add_code(spec: dict) -> None:
+        body = spec["exercises"][1]["body"]
+        body[1]["points"] = 8
+        body[1]["marking"][2]["points"] = 1
+        body.append({
+            "kind": "code", "points": 1, "pattern": "histogram-code",
+            "prompt": "Calculer dans \\texttt{ecarts} les écarts des durées à leur moyenne.",
+            "solution": "On soustrait la moyenne.",
+            "code": "ecarts = duree - np.mean(duree)\n",
+            "checks": [{"expr": "ecarts", "expect": "np.array([x - duree.sum() / len(duree) for x in duree])"},
+                       {"expr": "ecarts.mean()", "expect": "0.0"}],
+            "ref": "TEST101 ch1", "trap": "Oublier de soustraire la moyenne.", "space": "S",
+            "marking": [{"points": 1, "for": "les écarts"}], "hint": "Un écart est une différence.",
+        })
+
+    edit_spec(exam, add_code)
+    reverify(exam, course_dir)
+    for code, status in (("centres = duree - np.mean(duree)\n", "mismatch"), ("ecarts = duree - duree.mean()\n", "match")):
+        assert sit_with(exam, course_dir, tmp_path, ANSWERS | {"2.3": {"value": None, "text": "", "code": code}}) == 0
+        assert items_of(exam)["2.3"]["status"] == status, items_of(exam)["2.3"]["detail"]
+    assert sit_with(exam, course_dir, tmp_path, ANSWERS | {
+        "2.3": {"value": None, "text": "", "code": "centres = duree - np.mean(duree)\n"}}) == 0
+    assert items_of(exam)["2.3"]["detail"] == "Code 2.3: ecarts not defined"

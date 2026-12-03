@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -32,9 +33,24 @@ class Mark(_Strict):
     for_: str = Field(alias="for")
 
 
+class NamedAnswer(_Strict):
+    """One of several values a Question asks for: its name as the prompt words it, and its key."""
+
+    label: str
+    expr: str
+
+
+def same_label(label: str) -> str:
+    """A label as compared: case and spacing ignored (the solver may vary them)."""
+    return " ".join(label.split()).casefold()
+
+
 class Question(_Strict):
     """``answer`` is a Python expression over the build values (as in a check) giving the
-    final number the question asks for; ``forge exam sit`` scores the solver against it."""
+    last value the question asks the student to give; a question asking for several
+    values names each in ``answers`` instead. ``answer_unit`` says in which form the key
+    gives a proportion: ``fraction`` (0.125, the default), ``percent`` (12.5) or
+    ``either``. ``forge exam sit`` scores the solver against every key."""
 
     kind: Literal["question"]
     points: float = Field(gt=0)
@@ -49,6 +65,8 @@ class Question(_Strict):
     marking: list[Mark] = Field(default_factory=list)
     hint: str | None = None
     answer: str | None = None
+    answers: list[NamedAnswer] = Field(default_factory=list)
+    answer_unit: Literal["fraction", "percent", "either"] = "fraction"
 
     @model_validator(mode="after")
     def _numeric_needs_checks(self) -> Question:
@@ -56,8 +74,31 @@ class Question(_Strict):
             raise ValueError("a numeric question requires non-empty checks")
         return self
 
+    @model_validator(mode="after")
+    def _one_kind_of_answer(self) -> Question:
+        if self.answer is not None and self.answers:
+            raise ValueError("give answer or answers, not both (answers: one per value asked)")
+        if len(self.answers) == 1:
+            raise ValueError("answers lists the values of a question asking for several; one value: use answer")
+        labels = [same_label(a.label) for a in self.answers]
+        if any(not label for label in labels):
+            raise ValueError("every answers entry needs a label: the value's name, as the prompt words it")
+        if len(set(labels)) != len(labels):
+            raise ValueError("answers labels must differ (case and spacing aside)")
+        return self
+
+    def keys(self) -> list[tuple[str | None, str]]:
+        """(label, expression) of each value scored: ``(None, answer)`` for a one-value question."""
+        if self.answer is not None:
+            return [(None, self.answer)]
+        return [(a.label, a.expr) for a in self.answers]
+
 
 class Code(_Strict):
+    """``data_checks`` check build values without the code (run by ``forge verify`` only,
+    never with a solver's code); ``values`` names build values the item prints whose
+    check is elsewhere in the exam."""
+
     kind: Literal["code"]
     points: float = Field(gt=0)
     pattern: str
@@ -70,18 +111,26 @@ class Code(_Strict):
     space: Literal["S", "M", "L"] = "M"
     marking: list[Mark] = Field(default_factory=list)
     hint: str | None = None
+    data_checks: list[Check] = Field(default_factory=list)
+    values: list[str] = Field(default_factory=list)
 
 
 class Text(_Strict):
+    """``keep_with_next``: never a page break between this item and the next one."""
+
     kind: Literal["text"]
     body: str
+    keep_with_next: bool = False
 
 
 class Figure(_Strict):
+    """``keep_with_next``: never a page break between this item and the next one."""
+
     kind: Literal["figure"]
     path: str
     caption: str
     width: float = 0.9
+    keep_with_next: bool = False
 
 
 BodyItem = Annotated[Question | Code | Text | Figure, Field(discriminator="kind")]
@@ -104,8 +153,48 @@ class ExamSpec(_Strict):
 
 
 def load_spec(path: Path) -> ExamSpec:
-    data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    """The spec in ``path``; ValueError (``yaml.YAMLError`` for other YAML errors) if it is not one.
+
+    An unquoted value holding " : " (« Interlude : ... ») gets an error naming its key
+    and line, with the fix.
+    """
+    text = Path(path).read_text(encoding="utf-8")
+    try:
+        data = yaml.safe_load(text)
+    except yaml.MarkedYAMLError as exc:
+        hint = _colon_hint(text, exc)
+        if hint is None:
+            raise
+        raise ValueError(hint) from None
     return ExamSpec.model_validate(data)
+
+
+_KEY_LINE = re.compile(r"^(\s*)(?:-\s+)?([A-Za-z_][\w-]*)\s*:(?:\s|$)")
+
+
+def _colon_hint(text: str, exc: yaml.MarkedYAMLError) -> str | None:
+    """For YAML's "mapping values are not allowed here": the key whose plain value holds the colon."""
+    mark = exc.problem_mark
+    if mark is None or exc.problem != "mapping values are not allowed here":
+        return None
+    lines = text.splitlines()
+    if not 0 <= mark.line < len(lines):
+        return None
+    # The key is on the error line, or on the first line above it indented less (a plain
+    # value continued on the following lines).
+    indent = len(lines[mark.line]) - len(lines[mark.line].lstrip())
+    for n in range(mark.line, -1, -1):
+        found = _KEY_LINE.match(lines[n])
+        if found and (n == mark.line or len(found.group(1)) < indent):
+            where = "" if n == mark.line else f" (continued on line {mark.line + 1})"
+            return (
+                f"line {n + 1}{where}: the value of `{found.group(2)}` holds an unquoted ' : ', which "
+                "YAML reads as a new key: quote this value ('...', each ' inside doubled) or write it "
+                "as a folded block (>-)"
+            )
+        if lines[n].strip() and len(lines[n]) - len(lines[n].lstrip()) < indent and n != mark.line:
+            break
+    return None
 
 
 def item_numbers(spec: ExamSpec) -> list[tuple[str, Question | Code]]:

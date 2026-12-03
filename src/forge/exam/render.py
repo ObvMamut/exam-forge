@@ -55,7 +55,7 @@ BABEL = {
     "fr": "french", "en": "english", "de": "ngerman", "es": "spanish",
     "it": "italian", "pt": "portuguese", "nl": "dutch",
 }
-PAGES_LABEL = "bodyend"  # placed before the reference card, see the template
+PAGES_LABEL = "LastPage"  # the lastpage package's: the sujet's last page, reference card included
 
 
 class RenderError(Exception):
@@ -90,7 +90,7 @@ def _fill(template: str, **placeholders: str) -> str:
 def _header(
     course: Course, spec: ExamSpec, today: date, pages: str | None, which: Which = "sujet"
 ) -> dict[str, str]:
-    """The header block; ``pages`` is the sujet's body page count text (``None``: no pages line).
+    """The header block; ``pages`` is the sujet's page count text (``None``: no pages line).
 
     The sujet states it as its own count (``pages_line``), the corrigé as the paper's
     (``corrige_pages_line``).
@@ -130,7 +130,7 @@ def _blocks(
         blocks: list[dict[str, Any]] = []
         for item in ex.body:
             if isinstance(item, Text):
-                blocks.append({"kind": "text", "body": render(item.body)})
+                blocks.append({"kind": "text", "body": render(item.body), "keep_with_next": item.keep_with_next})
             elif isinstance(item, Figure):
                 blocks.append(
                     {
@@ -138,6 +138,7 @@ def _blocks(
                         "path": item.path,
                         "caption": render(item.caption),
                         "width": f"{item.width:g}",
+                        "keep_with_next": item.keep_with_next,
                     }
                 )
             else:
@@ -171,15 +172,40 @@ def _blocks(
                 "points": _points(ex.points, language),
                 "intro": render(ex.intro),
                 "blocks": blocks,
-                "last": i == len(spec.exercises),
             }
         )
-    if exercises and exercises[-1]["blocks"]:
-        exercises[-1]["blocks"][-1]["last"] = True
     for ex in exercises:
-        for b in ex["blocks"]:
-            b.setdefault("last", False)
+        _chains(ex, which)
     return exercises
+
+
+def _chains(ex: dict[str, Any], which: Which) -> None:
+    """Mark what the template keeps on one page, measured together before it is typeset.
+
+    A run of ``keep_with_next`` blocks and the block after it form a chain: its first
+    block gets ``chain`` (the blocks) and ``chain_space`` (the answer space of a sujet item
+    ending it), the others ``chained``, so that no page break falls inside. ``ex["lead"]``
+    is what the exercise heading stays with: its first chain, or in the sujet its first item.
+    """
+    blocks = ex["blocks"]
+    for k, b in enumerate(blocks):
+        b.setdefault("keep_with_next", False)
+        b["chained"] = k > 0 and blocks[k - 1]["keep_with_next"]
+        b["chain"] = []
+        if b["keep_with_next"] and not b["chained"]:
+            end = k
+            while end < len(blocks) - 1 and blocks[end]["keep_with_next"]:
+                end += 1
+            b["chain"] = blocks[k : end + 1]
+        last = (b["chain"] or [b])[-1]
+        b["chain_space"] = last.get("space", 0) if which == "sujet" and last["kind"] == "item" else 0
+    first = blocks[0] if blocks else None
+    if first is not None and first["chain"]:
+        ex["lead"], ex["lead_space"] = first["chain"], first["chain_space"]
+    elif first is not None and which == "sujet" and first["kind"] == "item":
+        ex["lead"], ex["lead_space"] = [first], first["space"]
+    else:
+        ex["lead"], ex["lead_space"] = [], 0
 
 
 def _colon(language: str) -> str:
@@ -217,9 +243,10 @@ def build_tex(
 ) -> str:
     """The LaTeX source of ``which``; ``values`` defaults to ``run_build(exam_dir)``.
 
-    The pages line states the number of body pages of the *sujet*: the sujet counts
-    them itself (``\\pageref``); the corrigé and the hints print ``sujet_pages``, and
-    have no pages line when it is not given, as their own page count would be wrong.
+    The pages line states the number of pages of the *sujet*, the reference card
+    appended to it included: the sujet counts them itself (``\\pageref{LastPage}``);
+    the corrigé and the hints print ``sujet_pages``, and have no pages line when it is
+    not given, as their own page count would be wrong.
     """
     exam_dir = Path(exam_dir)
     spec = load_spec(exam_dir / "spec.yaml")
@@ -364,7 +391,7 @@ def render_exam(
 
 
 def sujet_page_count(exam_dir: Path) -> int:
-    """Body pages of the last compiled sujet (before the reference card), from its ``.aux``."""
+    """Pages of the last compiled sujet, the reference card included, from its ``.aux``."""
     aux = Path(exam_dir) / "build" / "sujet.aux"
     text = aux.read_text(encoding="utf-8", errors="replace") if aux.is_file() else ""
     m = re.search(rf"\\newlabel\{{{PAGES_LABEL}\}}\{{\{{[^}}]*\}}\{{(\d+)\}}", text)

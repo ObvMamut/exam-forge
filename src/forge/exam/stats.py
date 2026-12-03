@@ -5,7 +5,8 @@ share (code items / gradable items) a generated exam must match, the exercise
 themes and the question patterns with their frequency (papers containing it /
 papers of that kind), then, per chapter of those themes, what this year's slides
 change: skills taught but never asked, skills no slide teaches, topics out of scope.
-All from the course pack.
+All from the course pack. Given the history's last entries, each pattern they use is
+marked with the exams using it, planned ones (``forge history reserve``) included.
 """
 
 from __future__ import annotations
@@ -15,12 +16,17 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from forge.course import Course
+    from forge.exam.history import HistoryEntry
 
 MIX_TOLERANCE = 0.25  # accepted code share: the real mean ±25 %
+RECENT = 3  # history entries whose patterns count as used
 
 
-def report(course: Course, kind: str) -> str:
-    """The text ``forge exam stats`` prints; ValueError if no paper of ``kind`` exists."""
+def report(course: Course, kind: str, recent: list[HistoryEntry] | None = None) -> str:
+    """The text ``forge exam stats`` prints; ValueError if no paper of ``kind`` exists.
+
+    ``recent``: the history's last entries, newest first (``RECENT`` of them are read).
+    """
     bp = course.blueprint
     if bp is None:
         raise ValueError(f"{course.dir / 'blueprint.json'} not found (the ingest step writes it)")
@@ -79,7 +85,13 @@ def report(course: Course, kind: str) -> str:
         lo, hi = t.points_range
         out.append(f"  {t.id:<28} {k}/{n}  points {lo:g}-{hi:g}  chapters {','.join(map(str, t.chapters))}")
 
-    out += ["", "patterns (papers with it / papers, kind, chapter, id, items, mean points):"]
+    last = (recent or [])[:RECENT]
+    used: dict[str, list[str]] = defaultdict(list)
+    for e in last:
+        for pid in dict.fromkeys(e.patterns):
+            used[pid].append(e.dir + (" (planned)" if e.planned else ""))
+    out += ["", "patterns (papers with it / papers, kind, chapter, id, items, mean points"
+            + (", used by the last exams" if last else "") + "):"]
     rows = []
     for p in bp.patterns:
         occ = [o for o in p.occurrences if o.doc in papers]
@@ -87,7 +99,11 @@ def report(course: Course, kind: str) -> str:
             mean_pts = sum(o.points for o in occ) / len(occ)
             rows.append((len({o.doc for o in occ}), p.kind, p.chapter, p.id, len(occ), mean_pts))
     for k, pkind, chapter, pid, count, mean_pts in sorted(rows, key=lambda r: (-r[0], r[2], r[3])):
-        out.append(f"  {k}/{n}  {pkind:<8}  ch{chapter:<3} {pid:<44} {count} items  ~{mean_pts:g} pt")
+        mark = f"  used: {', '.join(used[pid])}" if used.get(pid) else ""
+        out.append(f"  {k}/{n}  {pkind:<8}  ch{chapter:<3} {pid:<44} {count} items  ~{mean_pts:g} pt{mark}")
+    if last:
+        out.append("  last exams (newest first): " + ", ".join(
+            e.dir + (" (planned)" if e.planned else "") for e in last))
 
     chapters = {c.n: c for c in bp.chapters}
     slides: list[str] = []

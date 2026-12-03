@@ -72,7 +72,11 @@ exercises:
         hint: >-
           Écrire $s^2$ à l'aide de $\sum x_i^2$ et de $\sum x_i$ : la moyenne arrondie
           n'est pas nécessaire.
-        answer: 'sd_a'   # the last number asked for; forge exam sit scores the solver on it
+        answers:   # it asks for two values: forge exam sit asks the solver for each, by label
+          - label: moyenne
+            expr: 'mean_a'
+          - label: écart-type corrigé
+            expr: 'sd_a'
       - kind: code
         points: 2
         pattern: fonction-proportion
@@ -88,10 +92,13 @@ exercises:
           def part_retard(t, limite):
               return np.mean(t > limite)
         checks:
-          - expr: '[part_retard(a, limit), late_a, limit]'   # exam data, printed values
-            expect: '[sum(1 for x in a if x > 45) / len(a)] * 2 + [45]'
+          - expr: 'part_retard(a, limit)'   # the exam data
+            expect: 'sum(1 for x in a if x > 45) / len(a)'
           - expr: 'part_retard(np.array([30.0, 45.0, 45.0, 60.0]), 45)'   # ties: >= gives 0.75
             expect: '0.25'
+        data_checks:   # the values the solution and the trap print, checked without the code
+          - expr: '[late_a, limit]'
+            expect: '[np.count_nonzero(a > 45) / len(a), 45]'
         ref: Fiche 1, éq. (2)
         trap: >-
           Utiliser \texttt{>=} : une livraison d'exactement << v.limit | int >> minutes
@@ -110,10 +117,10 @@ exercises:
         pattern: comparer-boites
         numeric: true
         prompt: >-
-          D'après la figure 1, quel coursier a les durées de livraison les plus
-          dispersées ? Justifier.
+          D'après la figure 1, les durées de livraison du coursier B sont-elles plus
+          dispersées que celles du coursier A ? Répondre par oui ou par non, puis justifier.
         solution: >-
-          Le coursier B : sa boîte, qui représente l'écart interquartile, est plus large :
+          Oui : la boîte de B, qui représente l'écart interquartile, est plus large :
           << v.iqr_b | num(2) >> min contre << v.iqr_a | num(2) >> min pour A.
         checks:
           - expr: '[iqr_a, iqr_b]'
@@ -125,8 +132,8 @@ exercises:
         space: S
         marking:
           - points: 1
-            for: le coursier B
+            for: oui, B est plus dispersé
           - points: 1
             for: la justification par la largeur des boîtes (l'écart interquartile)
         hint: Quelle partie d'une boîte à moustaches mesure la dispersion ?
-        answer: 'iqr_b'   # a conclusion: the number it rests on
+        answer: 'int(iqr_b > iqr_a)'   # a yes/no question: 1 for yes, 0 for no

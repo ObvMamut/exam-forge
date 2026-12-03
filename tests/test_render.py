@@ -1,3 +1,4 @@
+import html
 import os
 import re
 import shutil
@@ -76,14 +77,23 @@ def edit_spec(exam_dir: Path, change) -> None:
 
 def word_tops(pdf: Path) -> dict[str, tuple[int, float]]:
     """``{word: (page, top in pt)}`` for every word of the PDF, from ``pdftotext -bbox``."""
-    html = subprocess.run(
+    page_html = subprocess.run(
         ["pdftotext", "-bbox", str(pdf), "-"], capture_output=True, text=True, check=True
     ).stdout
     tops: dict[str, tuple[int, float]] = {}
-    for page, chunk in enumerate(html.split("<page ")[1:], start=1):
+    for page, chunk in enumerate(page_html.split("<page ")[1:], start=1):
         for y, word in re.findall(r'<word xMin="[\d.]+" yMin="([\d.]+)"[^>]*>([^<]*)</word>', chunk):
-            tops.setdefault(word, (page, float(y)))
+            tops.setdefault(html.unescape(word), (page, float(y)))
     return tops
+
+
+def first_word_tops(pdf: Path) -> list[float]:
+    """The top (pt) of the first word of each page."""
+    page_html = subprocess.run(
+        ["pdftotext", "-bbox", str(pdf), "-"], capture_output=True, text=True, check=True
+    ).stdout
+    return [float(re.search(r'<word xMin="[\d.]+" yMin="([\d.]+)"', chunk).group(1))
+            for chunk in page_html.split("<page ")[1:]]
 
 
 def pad_then_two_items(spec: dict, filler_cm: float) -> None:
@@ -215,7 +225,8 @@ def test_refcard_appended(exam, course_dir):
     body_pages = len(PdfReader(plain).pages)
     out = render_exam(exam, course, "sujet")
     assert len(PdfReader(out).pages) == body_pages + 2
-    assert f"Ce sujet comporte {body_pages} pages." in flat(pdf_text(out))
+    # The page count is the file's: the reference card's pages included.
+    assert f"Ce sujet comporte {body_pages + 2} pages." in flat(pdf_text(out))
     corrige = render_exam(exam, course, "corrige")
     assert len(PdfReader(corrige).pages) >= 3
 
@@ -396,6 +407,116 @@ def test_exercise_heading_stays_with_its_first_item(exam, course, filler_cm):
     assert tops["ZZHEADING"][0] == tops["ZZFIRST"][0], "the heading is stranded from its item"
 
 
+def own_figure(exam_dir: Path) -> dict:
+    """A figure item whose image reads ZZTOP at its top and ZZFOOT at its foot."""
+    fig, ax = plt.subplots(figsize=(5, 3))
+    ax.plot([0, 1])
+    ax.set_title("ZZTOP")
+    ax.set_xlabel("ZZFOOT")
+    fig.tight_layout()
+    (exam_dir / "figures").mkdir(exist_ok=True)
+    fig.savefig(exam_dir / "figures" / "zz.pdf")
+    plt.close(fig)
+    return {"kind": "figure", "path": "figures/zz.pdf", "caption": "ZZCAPTION légende.", "width": 0.7}
+
+
+LAYOUT_ITEM = {"kind": "question", "points": 1, "pattern": "p", "solution": "s", "ref": "r", "space": "L"}
+
+
+def filler(cm: float) -> dict:
+    return {"kind": "text", "body": rf"\noindent\rule{{0pt}}{{{cm}cm}}"}
+
+
+@needs_latex
+@pytest.mark.parametrize("filler_cm", [10.0, 11.25, 11.5, 12.0])
+def test_a_figure_and_its_caption_stay_on_one_page(exam, course, filler_cm):
+    # 11.25 and 11.5 cm used to put the image at the foot of page 1 and its caption on page 2.
+    edit_spec(exam, lambda s: s["exercises"][0].update(
+        body=[filler(filler_cm), own_figure(exam), {**LAYOUT_ITEM, "prompt": "ZZNEXT deux"}]))
+    tops = word_tops(render_exam(exam, course, "sujet"))
+    assert tops["ZZTOP"][0] == tops["ZZFOOT"][0] == tops["ZZCAPTION"][0], "the figure or its caption is split"
+
+
+TABLE_TEXT = "ZZTEXT " + "Un tableau de données. " * 12
+
+
+@needs_latex
+@pytest.mark.parametrize(("kept", "filler_cm"), [("text", 5.0), ("text", 14.0), ("text", 16.0), ("text", 18.0),
+                                                ("figure", 1.0), ("figure", 4.0), ("figure", 6.0), ("figure", 8.0)])
+def test_a_block_kept_with_the_next_item_never_ends_a_page_before_it(exam, course, kept, filler_cm):
+    # Without keep_with_next the item and its 10 cm answer space go to page 2 and leave
+    # the block it reads (a table, a figure) alone at the foot of page 1 (text at 5 cm:
+    # all of it fits on page 1).
+    def change(spec):
+        block = {"kind": "text", "body": TABLE_TEXT} if kept == "text" else own_figure(exam)
+        spec["exercises"][0]["body"] = [filler(filler_cm),
+                                        {**block, "keep_with_next": True},
+                                        {**LAYOUT_ITEM, "prompt": "ZZPROMPT un"}]
+
+    edit_spec(exam, change)
+    for which in ("sujet", "corrige"):
+        tops = word_tops(render_exam(exam, course, which))
+        first = tops["ZZTEXT" if kept == "text" else "ZZTOP"]
+        assert first[0] == tops["ZZPROMPT"][0], f"{which}: the kept {kept} and the next item are split"
+
+
+@needs_latex
+@pytest.mark.parametrize("filler_cm", [11.0, 13.0, 15.0])
+def test_an_exercise_heading_stays_with_a_chain_it_opens_with(exam, course, filler_cm):
+    def change(spec):
+        spec["exercises"][0]["body"] = [filler(filler_cm)]
+        spec["exercises"][1]["title"] = "ZZHEADING"
+        spec["exercises"][1]["body"] = [{"kind": "text", "body": TABLE_TEXT, "keep_with_next": True},
+                                        {**LAYOUT_ITEM, "prompt": "ZZPROMPT un"}]
+
+    edit_spec(exam, change)
+    tops = word_tops(render_exam(exam, course, "sujet"))
+    assert tops["ZZHEADING"][0] == tops["ZZTEXT"][0] == tops["ZZPROMPT"][0]
+
+
+@needs_latex
+@pytest.mark.parametrize("filler_cm", [17.5, 20.0, 20.5, 21.0, 22.0])
+def test_a_short_listing_in_the_correction_is_never_split(exam, course, filler_cm):
+    # The solution box of Code 1.2 breaks across the pages; its listing used to break too,
+    # leaving its last lines (21-22 cm) or only a sliver of its frame (20.5 cm) on the next
+    # page. Now it moves whole, and a page that the box continues on starts with text.
+    edit_spec(exam, lambda s: s["exercises"][0]["body"].insert(2, filler(filler_cm)))
+    pdf = render_exam(exam, course, "corrige")
+    tops = word_tops(pdf)
+    page = tops['plt.ylabel("effectif")'][0]
+    assert tops["centrer(x):"][0] == page, "the listing is split"
+    # The first line of the next page sits at the top margin (2 cm = 56.7 pt; a line in
+    # the box: 63 pt), not below a leftover piece of frame (75 pt at 20.5 cm).
+    first = first_word_tops(pdf)
+    assert page == len(first) or first[page] < 66, "a sliver of the listing's frame tops the page"
+
+
+def skill_example_of_length(exam_dir: Path, copies: int) -> None:
+    """The exam skill's example with its exercise ``copies`` times over."""
+    example = Path(__file__).parent.parent / "skills" / "exam" / "example"
+    exam_dir.mkdir(parents=True)
+    shutil.copyfile(example / "exam.py", exam_dir / "exam.py")
+    spec = yaml.safe_load((example / "spec.yaml").read_text(encoding="utf-8"))
+    spec["exercises"] = spec["exercises"] * copies
+    (exam_dir / "spec.yaml").write_text(yaml.safe_dump(spec, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+
+@needs_latex
+@pytest.mark.parametrize("copies", [1, 3, 6])
+def test_the_skill_example_lays_out_cleanly_at_several_lengths(tmp_path, copies):
+    example_course = load_course(Path(__file__).parent.parent / "skills" / "exam" / "example" / "course")
+    exam_dir = tmp_path / "exam"
+    skill_example_of_length(exam_dir, copies)
+    pages = {}
+    for which in ("sujet", "corrige"):
+        pdf = render_exam(exam_dir, example_course, which, sujet_pages=None if which == "sujet" else pages["sujet"])
+        pages[which] = len(PdfReader(pdf).pages)
+        log = (exam_dir / "build" / f"{which}.log").read_text(encoding="utf-8", errors="replace")
+        assert re.findall(r"^Overfull \\[hv]box.*$", log, re.M) == [], which
+    assert pages_stated(exam_dir / "sujet.pdf") == pages["sujet"]
+    assert pages["sujet"] >= copies and pages["corrige"] >= copies
+
+
 @needs_latex
 def test_measuring_a_prompt_does_not_step_counters(exam, course):
     # The prompt is typeset once to measure it, then for real: equation numbers must
@@ -455,7 +576,7 @@ def test_corrige_source_without_a_known_sujet_count_has_no_pages_line(exam, cour
     assert "sujet comporte" not in tex
     corrige = build_tex(exam, course, "corrige", sujet_pages=7)
     assert "Le sujet comporte 7 pages." in corrige and "Ce sujet" not in corrige
-    assert r"\pageref{bodyend}" in build_tex(exam, course, "sujet")
+    assert r"\pageref{LastPage}" in build_tex(exam, course, "sujet")
 
 
 def test_corrige_pages_line_names_the_exam_paper_in_english(exam, course_dir):
@@ -669,7 +790,7 @@ def test_cli_render_writes_the_hints_sheet(exam, course_dir):
     assert "Code 1.2 (9 pt.) : Soustraire à chaque durée" in text
     assert "fake card" not in text  # the reference card goes with the paper and the correction
     assert [s for s in ("en divisant par", "TEST101 ch", "Diviser par", "étiquettes des deux axes") if s in text] == []
-    assert pages_stated(exam / "indices.pdf") == len(PdfReader(exam / "sujet.pdf").pages) - 2
+    assert pages_stated(exam / "indices.pdf") == len(PdfReader(exam / "sujet.pdf").pages)  # card included
     corrige = flat(pdf_text(exam / "corrige.pdf"))
     assert "Barème :" in corrige and "les étiquettes des deux axes 2 pt." in corrige
 
