@@ -656,6 +656,16 @@ def test_render_scene_runs_manim_on_the_scene_s_file(tmp_path, monkeypatch):
     assert (tmp_path / "render" / "c.mp4").read_bytes() == b"from scenes_b"
 
 
+def test_a_scene_file_that_shadows_a_module_names_the_clash():
+    from pydantic import ValidationError
+
+    from forge.video.spec import VideoSpec
+
+    scene = {"id": "a", "cls": "A", "narration": "Un.", "file": "numpy.py"}
+    with pytest.raises(ValidationError, match="numpy"):
+        VideoSpec.model_validate({"title": "T", "scenes": [scene]})
+
+
 def test_a_scene_moved_to_another_file_renders_again(tmp_path):
     from forge.video.render import RenderRecord, is_stale
 
@@ -682,7 +692,8 @@ def test_render_with_a_missing_scenes_file_says_so_in_one_line(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize("name", ["sub/scenes.py", "..\\scenes.py", "/tmp/scenes.py", "..",
-                                  "scenes.txt", ""])
+                                  "scenes.txt", "", "my scenes.py", "C:x.py", "1st.py",
+                                  "manim.py", "random.py", "numpy.py", "forge.py"])
 def test_a_scene_file_is_a_python_file_of_the_project_folder(name):
     from pydantic import ValidationError
 
@@ -691,8 +702,9 @@ def test_a_scene_file_is_a_python_file_of_the_project_folder(name):
     scene = {"id": "a", "cls": "A", "narration": "Un.", "file": name}
     with pytest.raises(ValidationError, match="file"):
         VideoSpec.model_validate({"title": "T", "scenes": [scene]})
-    scene["file"] = "scenes_b.py"
-    assert VideoSpec.model_validate({"title": "T", "scenes": [scene]}).scenes[0].file == "scenes_b.py"
+    for good in ("scenes_b.py", "common.py", "_part2.py"):
+        scene["file"] = good
+        assert VideoSpec.model_validate({"title": "T", "scenes": [scene]}).scenes[0].file == good
     del scene["file"]
     assert VideoSpec.model_validate({"title": "T", "scenes": [scene]}).scenes[0].file == "scenes.py"
 

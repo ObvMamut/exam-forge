@@ -2,15 +2,40 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 
 from forge.video.setup import DEFAULT_VOICE
+
+
+# A scene file's name: manim imports it as a module, from the project folder.
+_SCENE_FILE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\.py")
+
+
+def _hidden_module(stem: str, project: Path) -> str | None:
+    """Where the module ``stem`` lives that a scene file ``<stem>.py`` would hide from
+    the scenes (manim puts the project folder first on their import path): None when
+    there is none, or when it is that very file of the project folder."""
+    if stem in sys.stdlib_module_names or stem in sys.builtin_module_names:
+        return "the standard library"
+    try:
+        found = importlib.util.find_spec(stem)
+    except (ImportError, ValueError):
+        return None
+    if found is None:
+        return None
+    if found.has_location and found.origin:
+        if Path(found.origin).resolve() == project / f"{stem}.py":
+            return None
+        return found.origin
+    return next(iter(found.submodule_search_locations or []), stem)
 
 
 class VideoScene(BaseModel):
@@ -24,9 +49,14 @@ class VideoScene(BaseModel):
 
     @field_validator("file")
     @classmethod
-    def _file_of_the_project(cls, name: str) -> str:
-        if "/" in name or "\\" in name or not name.endswith(".py") or name.startswith("."):
-            raise ValueError(f"file is a .py file name of the project folder, without a path: {name!r}")
+    def _file_of_the_project(cls, name: str, info: ValidationInfo) -> str:
+        if not _SCENE_FILE.fullmatch(name):
+            raise ValueError(f"file is a Python module name ending in .py, of the project "
+                             f"folder, without a path: {name!r}")
+        project = Path((info.context or {}).get("project") or Path.cwd()).resolve()
+        if (clash := _hidden_module(name[:-3], project)) is not None:
+            raise ValueError(f"file {name!r} would hide the module {name[:-3]!r} ({clash}) "
+                             f"from the scenes that import it: pick another name")
         return name
 
 
@@ -77,7 +107,7 @@ class VideoSpec(BaseModel):
 
 def load_spec(project: Path) -> VideoSpec:
     data = yaml.safe_load((project / "video.yaml").read_text(encoding="utf-8"))
-    return VideoSpec.model_validate(data)
+    return VideoSpec.model_validate(data, context={"project": project})
 
 
 # --- text --------------------------------------------------------------------
