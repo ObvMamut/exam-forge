@@ -56,6 +56,12 @@ class EngineInfo:
     needs_reference: bool  # clones a reference recording rather than a named voice
     speed_control: bool  # honours --speed
     licence: str
+    # Names what the worker makes of a text: part of every clip's cache key. Bump it
+    # whenever the worker's output for the same text, voice, seed and speed would change
+    # (a new default such as OmniVoice's decoding steps, another model, a pinned package
+    # that sounds different), so the clips made before are made again. Empty for the
+    # transcriber and for an engine from FORGE_TTS_ENGINE_PATH.
+    revision: str = ""
 
 
 # torch and torchaudio are pinned as a pair: torchaudio 2.11.1 declares torch>=2.11 but
@@ -71,6 +77,7 @@ ENGINES: dict[str, EngineInfo] = {
         needs_reference=False,
         speed_control=True,
         licence="GPL-3.0-or-later",
+        revision="piper-1",
     ),
     "omnivoice": EngineInfo(
         name="omnivoice",
@@ -80,6 +87,7 @@ ENGINES: dict[str, EngineInfo] = {
         needs_reference=True,
         speed_control=True,
         licence="code Apache-2.0; weights (k2-fsa/OmniVoice) CC BY-NC: non-commercial use only",
+        revision="omnivoice-16steps-1",
     ),
     "qwen3": EngineInfo(
         name="qwen3",
@@ -89,6 +97,7 @@ ENGINES: dict[str, EngineInfo] = {
         needs_reference=True,
         speed_control=False,
         licence="code Apache-2.0; weights (Qwen/Qwen3-TTS-12Hz-0.6B-Base) Apache-2.0",
+        revision="qwen3-1",
     ),
     "xtts": EngineInfo(
         name="xtts",
@@ -100,6 +109,7 @@ ENGINES: dict[str, EngineInfo] = {
         speed_control=True,
         licence="code MPL-2.0; weights (coqui/XTTS-v2) Coqui Public Model License 1.0.0: "
         "non-commercial use only",
+        revision="xtts-1",
     ),
     "pocket": EngineInfo(
         name="pocket",
@@ -109,6 +119,7 @@ ENGINES: dict[str, EngineInfo] = {
         needs_reference=False,
         speed_control=False,
         licence="code MIT; weights (kyutai/pocket-tts-without-voice-cloning) CC BY 4.0",
+        revision="pocket-1",
     ),
 }
 
