@@ -131,14 +131,17 @@ never list one that says a different word or number. In other languages digits a
 compared as digits: write such a number in digits in the narration and give its spoken
 form in `pronunciation:`.
 
-`/exam-forge:video` picks the voice once per course, from the course's language:
-`fr_FR-siwis-medium` for French, `en_US-lessac-medium` for English, and a medium
-[piper voice](https://huggingface.co/rhasspy/piper-voices) of the language otherwise. It
-runs `forge setup-video --voice <voice>`, writes the engine, voice, speed and language
-into `videos/voice.yaml`, and copies them into each video's `video.yaml`, so that every
-video of a course sounds the same; `videos/pronunciation.yaml` and the role colours of
-`videos/video_style.yaml` are shared the same way. `forge setup-video` alone fetches the
-French voice.
+`/exam-forge:video` settles the voice once per course with you: the engine and voice
+(see [Voice engines](#voice-engines)), its `speed`, and the language. It runs `forge
+setup-video --engine <engine> --voice <voice>`, writes them into `videos/voice.yaml` with
+the overall pace measured on the first video (`# overall pace: N words per minute`,
+sentence pauses included), and copies them into each video's `video.yaml`, so that every
+video of a course sounds the same. Word budgets follow from that pace (15 to 20 minutes:
+15×N to 20×N words); `speed` is never changed afterwards. `videos/pronunciation.yaml`
+(the engine's reading traps, added when the check shows a misread term) and the role
+colours and decimal separator of `videos/video_style.yaml` are shared the same way.
+`forge setup-video` alone fetches piper's French voice. The skill has been proven end to
+end with `piper` and `fr_FR-siwis-medium` at `speed: 0.8` (152 words per minute overall).
 
 ## Voice engines
 
