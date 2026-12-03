@@ -9,7 +9,13 @@ where ``omnivoice`` is installed, and so never imports ``forge``.
   the model plans for each sentence.
 - ``--lang`` is the language code (``fr``); without it the model reads in its
   language-agnostic mode.
-- ``--num-step`` is the number of decoding steps (the model's own default, 32).
+- ``--num-step`` is the number of decoding steps: 16 by default, half the model's own 32.
+  Measured on an RTX 3050 Laptop (4 GB) with voice cml-fr-296-m at speed 1.1, on eight
+  test sentences x three seeds: 16 steps take 0.28 s of GPU per second of audio against
+  0.54 at 32; all 24 takes passed the transcript check (22 of 24 at 32), and the paired
+  differences in the naturalness predictors were within noise (UTMOS22 -0.04, 95 %
+  interval -0.13 to +0.04; NISQA-TTS -0.02, -0.16 to +0.12; DNSMOS -0.00, -0.05 to
+  +0.05).
 - A take that comes out empty or silent (OmniVoice does this now and then on a one-word
   sentence) is written as half a second of silence and reported with ``"empty": true``:
   the transcript check fails it and the next seed is tried.
@@ -33,7 +39,7 @@ os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 _HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path = [p for p in sys.path if os.path.realpath(p or os.curdir) != _HERE]
 
-NUM_STEP = 32
+NUM_STEP = 16  # see --num-step in the docstring
 SILENT = 1e-3  # peak below -60 dBFS: nothing was said
 
 

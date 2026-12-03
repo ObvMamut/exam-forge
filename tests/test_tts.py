@@ -860,7 +860,16 @@ def test_omnivoice_worker_passes_speed_steps_and_transcript(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert ["load", "k2-fsa/OmniVoice", "cpu", "float32"] in calls
     assert ["prompt", str(voice), "Texte de référence."] in calls
-    assert ["generate", "Bonjour.", None, 32, 1.2] in calls  # no --lang: language-agnostic
+    # 16 steps by default (measured: half the time of the model's 32, within noise on quality);
+    # no --lang: the model's language-agnostic mode.
+    assert ["generate", "Bonjour.", None, 16, 1.2] in calls
+    proc, calls = _engine_stub_run(
+        tmp_path, "omnivoice.py",
+        ["--voice", str(voice), "--seed", "1", "--speed", "1", "--lang", "fr", "--num-step", "32"],
+        [{"text": "Bonjour.", "out": str(tmp_path / "a.wav")}],
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert ["generate", "Bonjour.", "fr", 32, 1.0] in calls
 
 
 def test_qwen3_worker_loads_the_local_snapshot(tmp_path):
