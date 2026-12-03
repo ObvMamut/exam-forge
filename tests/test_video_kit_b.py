@@ -1146,3 +1146,105 @@ def test_a_kit_scene_renders(module, tmp_path):
     )
     videos = list((tmp_path / "media").glob("videos/scenes/*/Demo.mp4"))
     assert videos and videos[0].stat().st_size > 0
+
+
+# --- parts the narration names later (hide flags and reveals) ------------------------
+
+
+def _seen(mobject) -> float:
+    """The most opaque fill or stroke among the parts of ``mobject``."""
+    return max(max(m.get_fill_opacity(), m.get_stroke_opacity() if m.get_stroke_width() > 0 else 0)
+               for m in mobject.family_members_with_points())
+
+
+def test_knn_query_hidden_until_revealed():
+    points = np.random.default_rng(0).normal(size=(10, 2)).round(2)
+    shown = classif.KnnPlot(points, [0, 1] * 5, (0.1, 0.2))
+    knn = classif.KnnPlot(points, [0, 1] * 5, (0.1, 0.2), show_query=False)
+    assert (knn.width, knn.height) == pytest.approx((shown.width, shown.height))
+    _play(knn)
+    assert _seen(knn.query_dot) == 0
+    _play(knn, knn.reveal_query(), fade_in=False)
+    assert _seen(knn.query_dot) == pytest.approx(1.0)
+
+
+def test_logistic_curve_and_half_line_hidden_until_revealed():
+    shown = classif.LogisticCurve(-3, 2, (-1, 4))
+    logit = classif.LogisticCurve(-3, 2, (-1, 4), show_curve=False, show_half=False)
+    assert (logit.width, logit.height) == pytest.approx((shown.width, shown.height))
+    _play(logit)
+    assert _seen(logit.curve) == 0 and _seen(logit.half) == 0
+    _play(logit, logit.reveal_curve(), fade_in=False)
+    assert _seen(logit.curve) == pytest.approx(1.0) and _seen(logit.half) == 0
+    _play(logit, logit.reveal_half(), fade_in=False)
+    assert _seen(logit.half) == pytest.approx(_seen(shown.half))
+
+
+def test_logistic_curve_takes_the_role_of_its_curve():
+    assert _colour(classif.LogisticCurve(-3, 2, (-1, 4)).curve) == ManimColor(ROLES["model"])
+    logit = classif.LogisticCurve(-3, 2, (-1, 4), role="class1")
+    _play(logit, logit.b.animate.set_value(3).build())
+    assert _colour(logit.curve) == ManimColor(ROLES["class1"])
+    with pytest.raises(KeyError, match="nope"):
+        classif.LogisticCurve(-3, 2, (-1, 4), role="nope")
+
+
+def test_two_densities_posterior_hidden_until_revealed():
+    """Laid out as with the posterior; hidden, the threshold and its value stop at the
+    densities' plot, and come down with the posterior's."""
+    shown = classif.TwoDensities(0, 1, 2, 1.2, pi0=0.6, posterior=True)
+    two = classif.TwoDensities(0, 1, 2, 1.2, pi0=0.6, posterior=True, show_posterior=False)
+    assert (two.width, two.height) == pytest.approx((shown.width, shown.height))
+    # As built, before any update: a still frame (self.add, then wait) runs no updater.
+    built_bottom = two.axes.c2p(0, 0)[1]
+    assert built_bottom - 0.6 < two.label.get_top()[1] < built_bottom
+    _play(two)
+    assert _seen(two.posterior_panel) == 0 and _seen(two.posterior_dot) == 0
+    top_bottom = two.axes.c2p(0, 0)[1]
+    assert two.marker.get_bottom()[1] == pytest.approx(top_bottom, abs=0.02)
+    assert two.label.get_top()[1] < top_bottom and two.label.get_top()[1] > top_bottom - 0.6
+    _play(two, two.reveal_posterior(), fade_in=False)
+    assert _seen(two.posterior_panel) == pytest.approx(_seen(shown.posterior_panel))
+    assert _seen(two.posterior_dot) > 0.9
+    low_bottom = two.posterior_plane.c2p(0, 0)[1]
+    assert two.marker.get_bottom()[1] == pytest.approx(low_bottom, abs=0.02)
+    assert two.label.get_top()[1] < low_bottom
+    with pytest.raises(ValueError, match="posterior=True"):
+        classif.TwoDensities(0, 1, 2, 1, show_posterior=False).reveal_posterior()
+
+
+def test_split_shuffle_first_split_without_its_error_dot():
+    """The first test set comes without its error, which ``record_error()`` (or the
+    next reshuffle) brings in, so that it can come in the sentence naming it."""
+    split = classif.SplitShuffle(12, 4, errors=[0.25, 0.5, 0.0])
+    rng = np.random.default_rng(9)
+    _play(split, split.reshuffle(rng))
+    assert split.test.sum() == 4
+    assert len(split.chart) == 1 and not split.chart.family_members_with_points()
+    assert _opacity(split.readout) == 0
+    _play(split, split.record_error(), fade_in=False)
+    assert len(split.chart) == 2 and _number(split.readout) == pytest.approx(0.25)
+    with pytest.raises(ValueError, match="recorded"):
+        split.record_error()
+    asked = classif.SplitShuffle(12, 4, errors=[0.25, 0.5])
+    _play(asked, asked.reshuffle(np.random.default_rng(9), record=True))
+    assert len(asked.chart) == 2 and _number(asked.readout) == pytest.approx(0.25)
+
+
+# --- ConfusionTable orientation -------------------------------------------------------
+
+
+def test_confusion_table_with_the_prediction_in_rows():
+    table = classif.ConfusionTable(np.zeros((2, 2), int), rows="predicted")
+    assert table.row_title.tex_string == r"\hat Y" and table.col_title.tex_string == "Y"
+    anim = table.fill([(1, 0), (1, 1), (0, 0)])
+    # A token takes its true class's colour, whatever the orientation.
+    assert [_colour(t) for t in table.tokens][:3] == [
+        ManimColor(ROLES["class1"]), ManimColor(ROLES["class1"]), ManimColor(ROLES["class0"])]
+    _play(table, anim, table.error_rate())
+    # Rows: the prediction; columns: the true class.
+    assert table.counts.tolist() == [[1, 1], [0, 1]]
+    assert [[c.number.get_value() for c in row] for row in table.cells] == [[1, 1], [0, 1]]
+    assert _number(table.readout) == pytest.approx(1 / 3)
+    with pytest.raises(ValueError, match="rows"):
+        classif.ConfusionTable(np.zeros((2, 2), int), rows="columns")
