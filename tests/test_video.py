@@ -261,6 +261,20 @@ def test_speed_and_length_scale_together_is_an_error():
         VideoSpec.model_validate({"title": "T", "speed": 1.0, "length_scale": 1.25})
 
 
+def test_opposites_are_groups_of_two_words_or_more():
+    from pydantic import ValidationError
+
+    from forge.video.spec import VideoSpec
+
+    spec = VideoSpec.model_validate({"title": "T", "opposites": [[" survie", "décès "], ["a", "b", "c"]]})
+    assert spec.opposites == [["survie", "décès"], ["a", "b", "c"]]
+    assert VideoSpec.model_validate({"title": "T"}).opposites == []
+    for bad, message in (([["survie"]], "two words or more"), ([["survie", " "]], "none empty"),
+                         ([["Test", "test"]], "a word twice"), (["survie"], "list")):
+        with pytest.raises(ValidationError, match=message):
+            VideoSpec.model_validate({"title": "T", "opposites": bad})
+
+
 def test_old_video_yaml_loads(tmp_path):
     from forge.video.spec import load_spec
 
