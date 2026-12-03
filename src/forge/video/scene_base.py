@@ -18,8 +18,8 @@ and no budget: ``at`` does not wait, every beat (``beat(0, ...)`` too) lasts
 ``DEFAULT_BEAT``.
 
 A layout check runs in ``at``, ``beat`` and ``finish``: text outside or cut by
-the camera frame (after a zoom or pan, only text centred in the view), and
-text overlapping text. Its findings and late cues are printed once, at the end
+the camera frame (after a zoom or pan, a formula part by part, and other text
+only when centred in the view), and text overlapping text. Its findings and late cues are printed once, at the end
 of the scene, to stderr: one line per finding, starting ``LAYOUT <id>`` or
 ``LATE <id>``.
 """
@@ -32,7 +32,7 @@ from itertools import combinations
 from pathlib import Path
 
 from manim import (
-    DL, UR, Animation, DecimalNumber, MarkupText, Mobject, MovingCameraScene,
+    DL, UR, Animation, DecimalNumber, MarkupText, MathTex, Mobject, MovingCameraScene,
     SingleStringMathTex, Text, config,
 )
 
@@ -109,30 +109,53 @@ def late_by(cue: float, now: float, frame_rate: float) -> float:
 # --- layout geometry (pure) ---------------------------------------------------------
 
 
+def _against_frame(box: Box, frame: Box, margin: float) -> str | None:
+    """"outside", "cut" (across the frame edge or in the ``margin`` band inside it) or None."""
+    x0, y0, x1, y1 = box
+    fx0, fy0, fx1, fy1 = frame
+    if x1 <= fx0 or x0 >= fx1 or y1 <= fy0 or y0 >= fy1:
+        return "outside"
+    if x0 < fx0 + margin or y0 < fy0 + margin or x1 > fx1 - margin or y1 > fy1 - margin:
+        return "cut"
+    return None
+
+
 def layout_issues(
     texts: list[tuple[str, Box]], frame: Box, margin: float = 0.0,
     min_overlap: float = MIN_OVERLAP, moved: bool = False,
+    parts: list[list[tuple[str, Box]] | None] | None = None,
 ) -> list[str]:
     """Texts outside or cut by the frame edge, and pairs of texts that overlap.
 
     At the default camera frame every text must be fully inside. Once the
     camera has zoomed or panned (``moved``), only texts whose centre is inside
     ``frame`` count: one centred outside is off screen on purpose, as around a
-    zoomed region. ``margin`` is the band inside the frame edge that counts as
+    zoomed region. A text given with its ``parts`` (one list per text, None
+    for none: the parts of a formula) is then checked part by part instead:
+    a part across the frame edge is cut, a part wholly outside is off screen
+    on purpose. ``margin`` is the band inside the frame edge that counts as
     the edge.
     """
     fx0, fy0, fx1, fy1 = frame
-    shown = [
-        (label, box) for label, box in texts
-        if not moved
-        or (fx0 < (box[0] + box[2]) / 2 < fx1 and fy0 < (box[1] + box[3]) / 2 < fy1)
+    parts = parts or [None] * len(texts)
+    in_view = [
+        not moved or (fx0 < (box[0] + box[2]) / 2 < fx1 and fy0 < (box[1] + box[3]) / 2 < fy1)
+        for _, box in texts
     ]
+    shown = [text for text, seen in zip(texts, in_view) if seen]
     issues = []
-    for label, (x0, y0, x1, y1) in shown:
-        if x1 <= fx0 or x0 >= fx1 or y1 <= fy0 or y0 >= fy1:
-            issues.append(f"text outside the frame: '{label}'")
-        elif x0 < fx0 + margin or y0 < fy0 + margin or x1 > fx1 - margin or y1 > fy1 - margin:
-            issues.append(f"text cut by the frame edge: '{label}'")
+    for (label, box), pieces, seen in zip(texts, parts, in_view):
+        if moved and pieces:
+            issues += [
+                f"text cut by the frame edge: '{part}'" for part, part_box in pieces
+                if _against_frame(part_box, frame, margin) == "cut"
+            ]
+        elif seen:
+            where = _against_frame(box, frame, margin)
+            if where == "outside":
+                issues.append(f"text outside the frame: '{label}'")
+            elif where == "cut":
+                issues.append(f"text cut by the frame edge: '{label}'")
     for (la, a), (lb, b) in combinations(shown, 2):
         ix = min(a[2], b[2]) - max(a[0], b[0])
         iy = min(a[3], b[3]) - max(a[1], b[1])
@@ -148,6 +171,10 @@ def _label(m: Mobject) -> str:
         s = getattr(m, "tex_string", None) or getattr(m, "text", None) or type(m).__name__
     s = " ".join(str(s).split())
     return s if len(s) <= 40 else s[:37] + "..."
+
+
+def _box(m: Mobject) -> Box:
+    return (*m.get_corner(DL)[:2], *m.get_corner(UR)[:2])
 
 
 def _visible(m: Mobject) -> bool:
@@ -269,6 +296,8 @@ class Lesson(MovingCameraScene):
 
         The frame is the camera's current one, so after a zoom the check
         follows the zoomed view, where text centred outside the view is
+        cropped on purpose, and a formula (``MathTex``, ``Tex``) is checked
+        part by part: a part across the edge is cut, a part beyond it is
         cropped on purpose (see ``layout_issues``). Mobjects removed by the
         last animation are no longer in the scene and are not checked.
         """
@@ -278,13 +307,17 @@ class Lesson(MovingCameraScene):
         moved = max(
             abs(cx), abs(cy), abs(w - config.frame_width), abs(h - config.frame_height)
         ) > FRAME_TOLERANCE
-        boxes = [
-            (_label(t), (*t.get_corner(DL)[:2], *t.get_corner(UR)[:2]))
-            for t in self._texts()
+        texts = self._texts()
+        boxes = [(_label(t), _box(t)) for t in texts]
+        parts = [
+            [(_label(p), _box(p)) for p in t.submobjects if _visible(p)]
+            if moved and isinstance(t, MathTex) else None
+            for t in texts
         ]
         margin = EDGE_MARGIN * w / config.frame_width
         for what in layout_issues(
-            boxes, (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2), margin, moved=moved
+            boxes, (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2), margin, moved=moved,
+            parts=parts,
         ):
             self._note("LAYOUT", what)
 

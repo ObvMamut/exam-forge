@@ -9,6 +9,10 @@ the animation of the next step::
     self.beat(1, FadeIn(block))
     self.beat(2, block.to_quantile(0.975))
 
+A block that plots exposes its coordinate system as ``axes``, with ``c2p(x, y)``
+and ``p2c(point)``, so that a scene can place its own marks on it (``plane`` is
+the same object); a block with two plots names the other one.
+
 The private helpers here (``_Plane``, ``_Readout``, ``_graph``, ...) are shared
 with ``kit.estimation`` and ``kit.classif``.
 """
@@ -26,7 +30,7 @@ from manim import (
     rate_functions,
 )
 
-from forge.video.style import BODY, ROLES, SMALL, tex
+from forge.video.style import BODY, ROLES, SMALL, _digit_bottom, number, tex
 
 __all__ = ["CdfTrace", "DensityArea", "DiscreteLaw", "JointTable", "LikelihoodCurve"]
 
@@ -59,10 +63,10 @@ def _log(p: float) -> float:
 
 
 def _decimal(value: float, decimals: int, size: float = SMALL, color=None) -> DecimalNumber:
-    """A number as the kit shows it: no thousands separator (it differs by language)."""
+    """A number as the kit shows it: the course's decimal separator (``style.number``),
+    no thousands separator (it differs by language)."""
     kwargs = {} if color is None else {"color": color}
-    return DecimalNumber(value, num_decimal_places=decimals, font_size=size,
-                         group_with_commas=False, **kwargs)
+    return number(value, decimals, font_size=size, group_with_commas=False, **kwargs)
 
 
 class _Plane(VGroup):
@@ -109,15 +113,24 @@ class _Plane(VGroup):
             self.axes.y_axis.set_stroke(opacity=0)
             self.add(Line(self.c2p(0, self.y0), self.c2p(0, self.y1), color=muted, stroke_width=2))
 
+    def _frame(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The scene point of (x0, y0) and the scene vectors of one unit along x and y."""
+        o = self.axes.c2p(0, 0)
+        return o, self.axes.c2p(1, 0) - o, self.axes.c2p(0, 1) - o
+
     def c2p(self, x, y) -> np.ndarray:
         """Scene point(s) of data coordinates; arrays give one point per row."""
-        o = self.axes.c2p(0, 0)
-        ex = self.axes.c2p(1, 0) - o
-        ey = self.axes.c2p(0, 1) - o
+        o, ex, ey = self._frame()
         return (
             o + np.multiply.outer(np.asarray(x, float) - self.x0, ex)
             + np.multiply.outer(np.asarray(y, float) - self.y0, ey)
         )
+
+    def p2c(self, point) -> np.ndarray:
+        """Data coordinates (x, y) of a scene point."""
+        o, ex, ey = self._frame()
+        dx, dy = np.linalg.solve(np.column_stack([ex[:2], ey[:2]]), np.asarray(point, float)[:2] - o[:2])
+        return np.array([self.x0 + dx, self.y0 + dy])
 
     def zoom(self) -> float:
         """How much the plot has been scaled since it was built."""
@@ -257,7 +270,8 @@ class _Readout(VGroup):
         if label:
             ref = tex(label, "=", "0", font_size=size)
             ref[0].set_color(color)
-            self.number.align_to(ref[2], LEFT).align_to(ref[2], DOWN)
+            self.number.align_to(ref[2], LEFT)
+            self.number.shift((ref[2].get_bottom()[1] - _digit_bottom(self.number)) * UP)
             ref.remove(ref[2])
             self.label = ref
             self.add(ref)
@@ -300,9 +314,9 @@ def _strip(readouts: Sequence[_Readout], anchor, buff: float = 0.7) -> VGroup:
     Left-aligned so that a number growing a digit grows into free space.
     """
     row = VGroup(*readouts).arrange(RIGHT, buff=buff)
-    base = row[0].number.get_bottom()[1]
+    base = _digit_bottom(row[0].number)
     for r in readouts:
-        r.shift((base - r.number.get_bottom()[1]) * UP)
+        r.shift((base - _digit_bottom(r.number)) * UP)
     return row.next_to(anchor, UP, buff=0.3).align_to(anchor, LEFT)
 
 
@@ -449,7 +463,7 @@ class DensityArea(VGroup):
         density = _values(pdf, self._xs)
         self._cdf = _cumulative(self._xs, density)
         top = float(y_max) if y_max is not None else 1.1 * float(density.max())
-        self.plane = _Plane((x0, x1), (0, top), width, height - _STRIP - _BELOW)
+        self.axes = self.plane = _Plane((x0, x1), (0, top), width, height - _STRIP - _BELOW)
         self.curve = _polyline(self.plane, self._xs[::8], density[::8], model)
 
         if interval is None:
@@ -486,9 +500,9 @@ class DensityArea(VGroup):
         plane = self.plane
         ends = sorted((self.lo.get_value(), self.hi.get_value()))
         feet = [plane.c2p(plane.clip_x(x), plane.y0) for x in ends]
-        for number, x, foot in zip(labels, ends, feet):
-            number.set_value(x)
-            number.next_to(foot, DOWN, buff=0.15)
+        for label, x, foot in zip(labels, ends, feet):
+            label.set_value(x)
+            label.next_to(foot, DOWN, buff=0.15)
         left, right = labels
         if left.get_right()[0] + 0.12 > right.get_left()[0]:
             left.shift((feet[0][0] - 0.05 - left.get_right()[0]) * RIGHT)
@@ -531,6 +545,7 @@ class CdfTrace(VGroup):
     ``y_max`` (top of the density plot), ``width``, ``height`` (default 6.3, so
     that each of the two plots is 2.3 tall).
 
+    Plots: ``axes`` (also ``density_plane``) above, ``cdf_plane`` below.
     Tracker: ``t``. Methods: ``cdf(x)``, ``trace(to=None)`` (slides ``t`` to
     ``to``, by default the end of the range), ``to_quantile(u)``.
 
@@ -555,6 +570,7 @@ class CdfTrace(VGroup):
         h = (height - _STRIP - _BELOW - gap) / 2
         self.density_plane = _Plane((x0, x1), (0, top), width, h)
         self.cdf_plane = _Plane((x0, x1), (0, 1.1), width, h)
+        self.axes = self.density_plane  # the main (upper) plot
         self.cdf_plane.next_to(self.density_plane, DOWN, buff=gap)
         self.t = ValueTracker(x0 if t is None else float(t))
         up, low = self.density_plane, self.cdf_plane
@@ -658,12 +674,12 @@ class DiscreteLaw(VGroup):
         self.values, self.probs = values, probs
         self.mean = float(values @ probs)
         self.counts = np.zeros(len(values), dtype=int)
-        model, param, data = ROLES["model"], ROLES["param"], ROLES["data"]
+        param, data = ROLES["param"], ROLES["data"]
 
         spacing = float(np.diff(np.sort(values)).min()) if len(values) > 1 else 1.0
         self._spacing = spacing
         top = float(y_max) if y_max is not None else 1.25 * float(probs.max())
-        self.plane = plane = _Plane(
+        self.axes = self.plane = plane = _Plane(
             (values.min() - 0.7 * spacing, values.max() + 0.7 * spacing), (0, top),
             width, height - _STRIP - _BELOW)
 
@@ -970,6 +986,8 @@ class LikelihoodCurve(VGroup):
     plot), ``density_max`` (top of the data plot), ``width``, ``height``
     (default 6 with the data plot, 4.5 without).
 
+    Plots: ``axes`` (also ``plane``), the likelihood; with ``pdf``, ``data_plane``
+    on the left.
     Tracker: ``theta``. Attribute: ``theta_hat`` (the grid maximiser). Method:
     ``to_max()``.
 
@@ -1011,7 +1029,7 @@ class LikelihoodCurve(VGroup):
             y_range = (lo, hi + pad)
         plot_h = height - _STRIP - _BELOW
         w = width if pdf is None else 0.54 * width
-        self.plane = plane = _Plane((t0, t1), y_range, w, plot_h)
+        self.axes = self.plane = plane = _Plane((t0, t1), y_range, w, plot_h)
         self.curve = _pieces(plane, grid, ll, model)
         self.theta = ValueTracker((t0 + t1) / 2 if theta is None else float(theta))
 

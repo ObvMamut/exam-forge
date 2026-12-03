@@ -9,12 +9,15 @@ A colour stands for one kind of object across a course's videos: the role table
     roles:
       data: BLUE_D          # a manim colour name
       class2: "#49A88F"     # or a hex colour
+    decimal: ","            # the decimal separator: "." (the default) or ","
 
-``apply_style()`` sets the background, the LaTeX template and the role table;
-``tex``, ``text`` and ``table`` build formulas, text and tables in LaTeX.
-``Lesson`` calls it, so a scene file need not. Read ``ROLES[...]`` when a
-mobject is built, not in a default argument: the course file is merged in place
-when the scene starts.
+``apply_style()`` sets the background, the LaTeX template, the role table and
+the decimal separator ``DECIMAL``; ``tex``, ``text`` and ``table`` build
+formulas, text and tables in LaTeX, ``number`` a number that can change and
+``fmt`` the TeX of a fixed one, both with the course's separator. ``Lesson``
+calls it, so a scene file need not. Read ``ROLES[...]`` (and ``DECIMAL``) when
+a mobject is built, not in a default argument: the course file is merged in
+place when the scene starts.
 
     eq = tex(r"\\hat\\theta = \\bar x", roles={r"\\hat\\theta": "param", r"\\bar x": "data"})
     dots = VGroup(*(Dot(p, color=ROLES["data"]) for p in points))
@@ -29,15 +32,15 @@ from pathlib import Path
 import yaml
 from manim import (
     BLUE, GREEN, GREY, MAROON, PURPLE, RED, TEAL, YELLOW,
-    ManimColor, MathTex, Table, Tex, TexTemplate, config,
+    DecimalNumber, ManimColor, MathTex, Table, Tex, TexTemplate, config,
 )
 from manim.utils.color import manim_colors
 from pydantic import BaseModel, ConfigDict, field_validator
 
 __all__ = [
-    "BG", "BLUE", "BODY", "GREEN", "GREY", "MAROON", "PURPLE", "RED", "ROLES",
-    "ROLES_DEFAULT", "SMALL", "TEAL", "YELLOW", "apply_style", "isolate",
-    "load_roles", "table", "tex", "text",
+    "BG", "BLUE", "BODY", "DECIMAL", "GREEN", "GREY", "MAROON", "PURPLE", "RED", "ROLES",
+    "ROLES_DEFAULT", "SMALL", "TEAL", "YELLOW", "apply_style", "fmt", "isolate",
+    "load_roles", "number", "table", "tex", "text",
 ]
 
 # A very dark neutral grey rather than manim's pure black: anti-aliased glyph
@@ -69,6 +72,10 @@ ROLES_DEFAULT: dict[str, str] = {
 }
 ROLES: dict[str, str] = dict(ROLES_DEFAULT)
 
+# The decimal separator of every number the kit prints: "." or "," (the course's
+# ``decimal``, set by ``apply_style``). With "," numbers have no thousands separator.
+DECIMAL = "."
+
 # T1 + lmodern: accented letters are real glyphs, and text-mode < > print as
 # < > (the default OT1 encoding prints them as ¡ ¿).
 _PREAMBLE = "\\usepackage[T1]{fontenc}\n\\usepackage{lmodern}"
@@ -80,11 +87,19 @@ class _CourseStyle(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     roles: dict[str, str] = {}
+    decimal: str = "."
 
     @field_validator("roles")
     @classmethod
     def _colours(cls, roles: dict[str, str]) -> dict[str, str]:
         return {role: _hex(value) for role, value in roles.items()}
+
+    @field_validator("decimal")
+    @classmethod
+    def _separator(cls, decimal: str) -> str:
+        if decimal not in (".", ","):
+            raise ValueError(f'decimal is "." or ",", not {decimal!r}')
+        return decimal
 
 
 def _hex(value: str) -> str:
@@ -96,33 +111,78 @@ def _hex(value: str) -> str:
     raise ValueError(f"{value!r} is neither #RRGGBB nor a manim colour name such as BLUE_D")
 
 
+def _course_style(project: Path) -> _CourseStyle:
+    """``<project>/../video_style.yaml``, or the defaults when there is none."""
+    path = project.resolve().parent / "video_style.yaml"
+    if not path.exists():
+        return _CourseStyle()
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    try:
+        return _CourseStyle.model_validate(data)
+    except ValueError as e:  # pydantic's ValidationError; name the file
+        raise ValueError(f"{path}: {e}") from e
+
+
 def load_roles(project: Path) -> dict[str, str]:
     """The default roles, merged with ``<project>/../video_style.yaml`` when present."""
-    path = project.resolve().parent / "video_style.yaml"
-    roles = dict(ROLES_DEFAULT)
-    if path.exists():
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        try:
-            roles.update(_CourseStyle.model_validate(data).roles)
-        except ValueError as e:  # pydantic's ValidationError; name the file
-            raise ValueError(f"{path}: {e}") from e
-    return roles
+    return {**ROLES_DEFAULT, **_course_style(project).roles}
 
 
 def apply_style() -> None:
-    """Background, LaTeX template and the course's role colours.
+    """Background, LaTeX template, the course's role colours and decimal separator.
 
     Idempotent. Uses the working directory as the video project, as the
     pipeline runs manim there. manim's own ``Table`` keeps its Pango cells
     (old scenes put ``%`` or ``_`` in them); ``table()`` builds LaTeX ones.
     """
+    global DECIMAL
     config.background_color = BG
     template = TexTemplate()
     template.add_to_preamble(_PREAMBLE)
     config.tex_template = template
-    roles = load_roles(Path.cwd())
+    course = _course_style(Path.cwd())
     ROLES.clear()
-    ROLES.update(roles)
+    ROLES.update({**ROLES_DEFAULT, **course.roles})
+    DECIMAL = course.decimal
+
+
+def fmt(value: float, places: int) -> str:
+    """``value`` rounded to ``places`` decimals, as TeX with the separator ``DECIMAL``:
+    ``1.42``, or ``1{,}42`` (the braces keep TeX from spacing a comma as punctuation).
+    No thousands separator."""
+    out = f"{value:.{places}f}"
+    if out.startswith("-") and float(out) == 0:
+        out = out[1:]  # not "-0.00"
+    return out.replace(".", "{,}") if DECIMAL == "," else out
+
+
+class _Number(DecimalNumber):
+    """A ``DecimalNumber`` whose decimal separator is ``separator``."""
+
+    def __init__(self, *args, separator: str = ".", **kwargs):
+        self.separator = separator  # before DecimalNumber draws the digits
+        super().__init__(*args, **kwargs)
+
+    def _get_num_string(self, number: float) -> str:
+        out = super()._get_num_string(number)
+        return out.replace(".", ",") if self.separator == "," else out
+
+
+def _digit_bottom(n: DecimalNumber) -> float:
+    """The bottom of ``n``'s first digit: the line to align numbers on, since a decimal
+    comma hangs below the digits."""
+    digit = next((m for m in n.submobjects if getattr(m, "tex_string", "")[:1].isdigit()), n)
+    return float(digit.get_bottom()[1])
+
+
+def number(value: float, places: int = 2, **kwargs) -> DecimalNumber:
+    """A ``DecimalNumber`` of ``value`` with ``places`` decimals and the separator
+    ``DECIMAL`` (read now), for a number that changes: ``set_value`` and updaters work
+    as on any ``DecimalNumber``. Other keywords go to ``DecimalNumber``; with a comma
+    there is no thousands separator."""
+    if DECIMAL == ",":
+        kwargs["group_with_commas"] = False
+    return _Number(value, num_decimal_places=places, separator=DECIMAL, **kwargs)
 
 
 # Control words that take the next token or group as their one argument:
@@ -136,14 +196,35 @@ _ONE_ARGUMENT = frozenset("""
     mathcal mathbb mathfrak mathscr mathnormal operatorname text textrm textbf
     textit textsf texttt textnormal mbox sqrt cancel bcancel xcancel boxed
 """.split())
-# Control words with two arguments: an unbraced first argument cannot be cut
-# out, so such an occurrence is not isolated.
+# Control words with two arguments: an unbraced argument cannot be cut out, so
+# such an occurrence is not isolated.
 _TWO_ARGUMENTS = frozenset(
     "frac dfrac tfrac cfrac binom dbinom tbinom overset underset stackrel".split()
 )
 _WORD_BEFORE = re.compile(r"\\([A-Za-z]+)\s*\Z")
 _WORD_BRACE_BEFORE = re.compile(r"\\([A-Za-z]+)\s*\{\s*\Z")
 _BRACE_AFTER = re.compile(r"\s*\}")
+
+
+def _after_first_argument(tex: str) -> bool:
+    """Whether ``tex`` ends with a two-argument control word and its first argument, so
+    that what follows is the second argument: ``\\frac x``, ``\\frac{a}``, ``\\binom\\alpha``."""
+    head = tex.rstrip()
+    if head.endswith("}"):  # a braced argument: back to its opening brace
+        depth = 0
+        for i in range(len(head) - 1, -1, -1):
+            depth += {"}": 1, "{": -1}.get(head[i], 0)
+            if depth == 0:
+                head = head[:i]
+                break
+        else:
+            return False
+    elif word := re.search(r"\\[A-Za-z]+\Z", head):
+        head = head[:word.start()]
+    else:
+        head = head[:-1]
+    word = _WORD_BEFORE.search(head)
+    return word is not None and word[1] in _TWO_ARGUMENTS
 
 
 def _inside_control_word(tex: str, start: int, end: int) -> bool:
@@ -168,7 +249,7 @@ def _split(tex: str, substrings: list[str]) -> tuple[list[tuple[str, str | None]
     """Fragments of ``tex``, each with the substring it isolates (or None).
 
     Also returns the substrings seen only where they cannot be isolated: as a
-    subscript or superscript, or as the unbraced first argument of ``\\frac``.
+    subscript or superscript, or as an unbraced argument of ``\\frac``.
     """
     ordered = sorted({s for s in substrings if s}, key=len, reverse=True)
     out: list[tuple[str, str | None]] = []
@@ -185,7 +266,12 @@ def _split(tex: str, substrings: list[str]) -> tuple[list[tuple[str, str | None]
             continue
         begin, end = pos, pos + len(hit)
         word = _WORD_BEFORE.search(tex, start, begin)
-        if tex[start:begin].rstrip().endswith(("_", "^")) or (word and word[1] in _TWO_ARGUMENTS):
+        before = tex[:begin].rstrip()
+        if (
+            tex[start:begin].rstrip().endswith(("_", "^"))
+            or (word and word[1] in _TWO_ARGUMENTS)
+            or (not before.endswith("{") and _after_first_argument(before))
+        ):
             kept.add(hit)  # stays inside its neighbour part
             pos = end
             continue
@@ -212,8 +298,9 @@ def isolate(tex: str, substrings: list[str]) -> list[str]:
     The longest substring wins at a position. A match inside a control word
     (``x`` in ``\\exp``) is skipped. An accent or font command right before a
     match goes with it (``\\bar x``, ``\\hat{\\theta}``), since LaTeX needs its
-    argument in the same part. A match right after ``_`` or ``^``, or as the
-    unbraced first argument of ``\\frac``, stays in its neighbour fragment.
+    argument in the same part. A match right after ``_`` or ``^``, or as an
+    unbraced argument of ``\\frac`` (first or second), stays in its neighbour
+    fragment.
     Fragments are trimmed and empty ones dropped, so ``"a = b"`` and
     ``"a", "=", "b"`` give the same parts.
     """

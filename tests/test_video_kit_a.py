@@ -437,6 +437,17 @@ def test_gradient_curve_escape_rolls_along_the_curve_to_the_edge():
     assert isinstance(curve.step(), Wait)
 
 
+def test_gradient_curve_steps_built_in_advance_fade_only_the_escaping_one():
+    curve = GradientCurve(lambda x: x**2, lambda x: 2 * x, 2.0, 1.2, (-3, 3))
+    inside, out = curve.step(), curve.step()  # both built before either plays
+    assert curve.escaped
+    _play(inside)
+    assert curve.axes.p2c(curve.point.get_center()) == pytest.approx((-2.8, 7.84), abs=1e-6)
+    assert curve.point.get_fill_opacity() == 1
+    _play(out)
+    assert curve.point.get_fill_opacity() == 0
+
+
 def _bowl(x, y):
     return x**2 + 4 * y**2
 

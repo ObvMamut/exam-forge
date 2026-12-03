@@ -162,6 +162,9 @@ def check(project: Path) -> int:
     project = project.resolve()
     spec = load_spec(project)
     path = project / "scenes.py"
+    if not path.exists():
+        print(f"no scenes.py in {project}: write the scenes before checking them", file=sys.stderr)
+        return 1
     try:
         found = analyse(path.read_text(encoding="utf-8"))
     except SyntaxError as e:

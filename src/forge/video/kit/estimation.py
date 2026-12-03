@@ -103,7 +103,7 @@ class SamplingDistribution(VGroup):
             lo, hi = min(lo, self.truth), max(hi, self.truth)
         pad = 0.06 * (hi - lo) if hi > lo else 1.0
         # y runs from 0 to 1, the plot's height; a brick is 1 / levels of it.
-        self.plane = plane = _Plane((lo - pad, hi + pad), (0, 1), width, height - 1.4)
+        self.axes = self.plane = plane = _Plane((lo - pad, hi + pad), (0, 1), width, height - 1.4)
         param, hl = ROLES["param"], ROLES["highlight"]
         self._added = 0
 
@@ -270,7 +270,7 @@ class MonteCarloDarts(VGroup):
 
         # Equal units on both axes, so that a circle stays round.
         side = min(height / (y1 - y0), 0.58 * width / (x1 - x0))
-        self.plane = plane = _Plane((x0, x1), (y0, y1), (x1 - x0) * side, (y1 - y0) * side,
+        self.axes = self.plane = plane = _Plane((x0, x1), (y0, y1), (x1 - x0) * side, (y1 - y0) * side,
                                     y_axis=True, at_zero=False)
         frame = Polygon(plane.c2p(x0, y0), plane.c2p(x1, y0), plane.c2p(x1, y1), plane.c2p(x0, y1),
                         color=ROLES["muted"], stroke_width=2)
@@ -360,7 +360,7 @@ class MonteCarloMean(VGroup):
             lo = min(0.0, float(curve.min()), float(self.g_u.min()))
             hi = max(0.0, float(curve.max()), float(self.g_u.max()))
             y_range = (lo, hi + 0.12 * (hi - lo or 1.0))
-        self.plane = plane = _Plane((a, b), y_range, width, height - 1.15)
+        self.axes = self.plane = plane = _Plane((a, b), y_range, width, height - 1.15)
         hl, param = ROLES["highlight"], ROLES["param"]
 
         self.sticks = _Arrivals(self._pose)

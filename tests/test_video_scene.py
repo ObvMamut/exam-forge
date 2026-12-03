@@ -147,6 +147,58 @@ def test_layout_ignores_text_centred_outside_a_moved_frame():
     ]
 
 
+def test_layout_checks_a_formula_part_by_part_after_a_zoom():
+    sb = _scene_base()
+    zoomed = (0.0, 0.0, 4.0, 2.25)
+
+    def formula(b_box):
+        whole = ("a = b", (2.0, 1.0, b_box[2], 1.4))
+        parts = [("a", (2.0, 1.0, 2.6, 1.4)), ("=", (2.9, 1.0, 3.5, 1.4)), ("b", b_box)]
+        return [whole], [parts]
+
+    # The edge (x = 4) falls between "=" and "b": "b" is cropped on purpose.
+    texts, parts = formula((4.3, 1.0, 5.0, 1.4))
+    assert sb.layout_issues(texts, zoomed, margin=0.05, moved=True, parts=parts) == []
+    # The edge runs through "b": that part is cut, and named.
+    texts, parts = formula((3.8, 1.0, 4.4, 1.4))
+    assert sb.layout_issues(texts, zoomed, margin=0.05, moved=True, parts=parts) == [
+        "text cut by the frame edge: 'b'"
+    ]
+    # Centred outside the view, a formula with a part across the edge is still cut there.
+    texts, parts = formula((3.8, 1.0, 9.0, 1.4))
+    assert sb.layout_issues(texts, zoomed, margin=0.05, moved=True, parts=parts) == [
+        "text cut by the frame edge: 'b'"
+    ]
+    # At the default frame the formula is checked whole, as before.
+    texts, parts = [("a = b", (6.0, 0.0, 7.5, 0.5))], [[("a", (6.0, 0.0, 6.4, 0.5)),
+                                                        ("b", (7.1, 0.0, 7.5, 0.5))]]
+    assert sb.layout_issues(texts, FRAME, parts=parts) == ["text cut by the frame edge: 'a = b'"]
+
+
+def test_lesson_checks_a_zoomed_formula_part_by_part(styled, monkeypatch):
+    sb = _scene_base()
+    from manim import RIGHT, config
+
+    monkeypatch.delenv("FORGE_SCENE_ID", raising=False)
+    config.dry_run = True
+    scene = sb.Lesson()
+    eq = styled.tex(r"\hat\theta = \bar x + 1", "+", r"\bar y")
+    scene.add(eq)
+    frame = scene.camera.frame
+    frame.scale(0.3)
+    # The right edge of the view between "+" and the last part, the formula's
+    # centre inside the view: the whole formula would be cut.
+    gap = (eq[1].get_right()[0] + eq[2].get_left()[0]) / 2
+    frame.move_to(eq.get_center()).set_x(gap - frame.width / 2)
+    assert frame.get_left()[0] < eq.get_center()[0] < frame.get_right()[0]
+    scene.check_layout()
+    assert scene._findings == {}
+    # The edge through the last part: it is cut, and named.
+    frame.shift((eq[2].get_center()[0] - gap) * RIGHT)
+    scene.check_layout()
+    assert list(scene._findings) == [r"text cut by the frame edge: '\bar y'"]
+
+
 def test_layout_margin_counts_as_edge():
     sb = _scene_base()
     texts = [("near edge", (5.0, 0.0, 6.95, 0.5))]
@@ -218,6 +270,14 @@ def test_isolate_leaves_sub_and_superscripts_with_their_base():
     assert style.isolate("x_i", ["i"]) == ["x_i"]
     assert style.isolate("e^x + x", ["x"]) == ["e^x +", "x"]
     assert style.isolate(r"\frac x2", ["x"]) == [r"\frac x2"]
+    # So does an unbraced second argument, after any first one.
+    assert style.isolate(r"\frac x y", ["y"]) == [r"\frac x y"]
+    assert style.isolate(r"\frac12", ["2"]) == [r"\frac12"]
+    assert style.isolate(r"\frac{a} y + y", ["y"]) == [r"\frac{a} y +", "y"]
+    assert style.isolate(r"\binom\alpha\beta", [r"\beta"]) == [r"\binom\alpha\beta"]
+    # After a whole \frac{1}{n}, or after a one-argument accent, it is isolated.
+    assert style.isolate(r"\frac{1}{n} y", ["y"]) == [r"\frac{1}{n}", "y"]
+    assert style.isolate(r"\hat x y", ["y"]) == [r"\hat x", "y"]
 
 
 def test_load_roles_merges_the_course_file(tmp_path):
@@ -324,6 +384,7 @@ def test_tex_colours_role_parts_and_keeps_them_matchable(styled):
     ([r"\bar x = \frac{1}{n}\sum x_i"], {"x": "data"}, {r"\bar x": "data", "x": "data"}),
     ([r"\hat\theta = 2"], {r"\theta": "param"}, {r"\hat\theta": "param"}),
     (["x_i"], {"i": "data"}, {}),
+    ([r"\frac x y + y"], {"y": "data"}, {"y": "data"}),
 ])
 def test_tex_compiles_accents_and_scripts(styled, parts, roles, coloured):
     from manim import ManimColor, TransformMatchingTex
@@ -379,11 +440,14 @@ def test_lesson_reads_its_cues(restore_style, timed_project, monkeypatch):
 # --- render: staleness ---------------------------------------------------------------
 
 
-def _rendered(project: Path, scene_id: str, timing: SceneTiming) -> None:
+def _rendered(project: Path, scene_id: str, timing: SceneTiming, quality: str = "m") -> None:
+    from forge.video.render import RenderRecord
+
     (project / "scenes.py").write_text("# scenes\n")
     (project / "render").mkdir(exist_ok=True)
     (project / "render" / f"{scene_id}.mp4").write_bytes(b"x")
-    (project / "render" / f"{scene_id}.json").write_text(timing.model_dump_json())
+    record = RenderRecord(quality=quality, timing=timing)
+    (project / "render" / f"{scene_id}.json").write_text(record.model_dump_json())
     old = 1_000_000_000
     os.utime(project / "scenes.py", ns=(old, old))
 
@@ -392,16 +456,27 @@ def test_fresh_render_is_not_stale(tmp_path):
     from forge.video.render import is_stale
 
     _rendered(tmp_path, "a", TIMING)
-    assert not is_stale(tmp_path, "a", TIMING)
+    assert not is_stale(tmp_path, "a", TIMING, "m")
 
 
 def test_missing_render_or_dump_is_stale(tmp_path):
     from forge.video.render import is_stale
 
     _rendered(tmp_path, "a", TIMING)
-    assert is_stale(tmp_path, "b", TIMING)
+    assert is_stale(tmp_path, "b", TIMING, "m")
     (tmp_path / "render" / "a.json").unlink()
-    assert is_stale(tmp_path, "a", TIMING)
+    assert is_stale(tmp_path, "a", TIMING, "m")
+
+
+def test_changed_quality_or_an_old_record_makes_a_render_stale(tmp_path):
+    from forge.video.render import is_stale
+
+    _rendered(tmp_path, "a", TIMING, quality="l")
+    assert not is_stale(tmp_path, "a", TIMING, "l")
+    assert is_stale(tmp_path, "a", TIMING, "h")
+    # A record from before the quality was recorded: the timing alone.
+    (tmp_path / "render" / "a.json").write_text(TIMING.model_dump_json())
+    assert is_stale(tmp_path, "a", TIMING, "l")
 
 
 def test_newer_scenes_py_or_style_makes_a_render_stale(tmp_path):
@@ -411,11 +486,11 @@ def test_newer_scenes_py_or_style_makes_a_render_stale(tmp_path):
     project.mkdir()
     _rendered(project, "a", TIMING)
     (tmp_path / "video_style.yaml").write_text("roles: {}\n")
-    assert is_stale(project, "a", TIMING)
+    assert is_stale(project, "a", TIMING, "m")
     os.utime(tmp_path / "video_style.yaml", ns=(1, 1))
-    assert not is_stale(project, "a", TIMING)
+    assert not is_stale(project, "a", TIMING, "m")
     os.utime(project / "scenes.py")
-    assert is_stale(project, "a", TIMING)
+    assert is_stale(project, "a", TIMING, "m")
 
 
 def test_changed_timing_makes_only_that_scene_stale(tmp_path):
@@ -423,11 +498,10 @@ def test_changed_timing_makes_only_that_scene_stale(tmp_path):
 
     other = SceneTiming(duration=2.0, sentences=[SentenceTiming(text="X.", start=0, end=1)])
     _rendered(tmp_path, "a", TIMING)
-    (tmp_path / "render" / "b.mp4").write_bytes(b"x")
-    (tmp_path / "render" / "b.json").write_text(other.model_dump_json())
+    _rendered(tmp_path, "b", other)
     edited = TIMING.model_copy(update={"duration": 6.5})
-    assert is_stale(tmp_path, "a", edited)
-    assert not is_stale(tmp_path, "b", other)
+    assert is_stale(tmp_path, "a", edited, "m")
+    assert not is_stale(tmp_path, "b", other, "m")
 
 
 def test_default_jobs_is_half_the_cpus_capped(monkeypatch):
@@ -453,9 +527,48 @@ def test_render_jobs_reaches_render(tmp_path, monkeypatch):
     from forge.video import pipeline
 
     seen = []
-    monkeypatch.setattr(pipeline, "render", lambda d, scene, jobs: seen.append(jobs) or 0)
+    monkeypatch.setattr(pipeline, "render",
+                        lambda d, scene, jobs, force: seen.append((scene, jobs, force)) or 0)
     assert main(["video", "render", str(tmp_path), "--jobs", "3"]) == 0
-    assert seen == [3]
+    assert main(["video", "render", str(tmp_path), "--scene", "a", "--force"]) == 0
+    assert seen == [(None, 3, False), ("a", None, True)]
+
+
+def test_force_renders_fresh_scenes(tmp_path, monkeypatch, capsys):
+    from forge.video import render
+
+    (tmp_path / "video.yaml").write_text(
+        "title: T\nquality: l\nscenes:\n"
+        "  - id: a\n    cls: A\n    narration: Un. Deux. Trois.\n"
+        "  - id: b\n    cls: B\n    narration: Un. Deux. Trois.\n"
+    )
+    write_timings(tmp_path, Timings(scenes={"a": TIMING, "b": TIMING}))
+    for scene in ("a", "b"):
+        _rendered(tmp_path, scene, TIMING, quality="l")
+    done = []
+
+    class Pool:  # runs in this process, so the stub below is seen
+        def __init__(self, max_workers):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def submit(self, fn, *args):
+            from concurrent.futures import Future
+
+            future = Future()
+            future.set_result(fn(*args))
+            return future
+
+    monkeypatch.setattr(render, "ProcessPoolExecutor", Pool)
+    monkeypatch.setattr(render, "render_scene", lambda p, spec, s, t: done.append(s.id) or [])
+    assert render.render(tmp_path) == 0 and done == []
+    assert render.render(tmp_path, only="b", force=True) == 0 and done == ["b"]
+    assert render.render(tmp_path, force=True) == 0 and sorted(done[1:]) == ["a", "b"]
 
 
 def test_render_without_timing_for_a_scene_names_tts(tmp_path, capsys):
@@ -472,12 +585,14 @@ def test_render_without_timing_for_a_scene_names_tts(tmp_path, capsys):
 # --- frames --------------------------------------------------------------------------
 
 
-def test_frame_times_before_each_sentence_end_and_the_last_frame():
+def test_frame_times_one_frame_before_each_next_sentence_then_the_last_frame():
     from forge.video.frames import frame_times
 
-    assert frame_times(TIMING, length=6.0) == pytest.approx([1.1, 3.4, 4.9, 5.9])
-    # A render shorter than the narration: no seek past the end.
-    assert frame_times(TIMING, length=4.0) == pytest.approx([1.1, 3.4, 3.9, 3.9])
+    # Sentences start at 0, 1.6 and 4.0 s; at 15 fps a frame lasts 1/15 s.
+    assert frame_times(TIMING, length=6.0, fps=15) == pytest.approx([23 / 15, 59 / 15, 89 / 15])
+    # A render shorter than the narration: no seek past its last frame.
+    assert frame_times(TIMING, length=4.0, fps=15) == pytest.approx([23 / 15, 59 / 15, 59 / 15])
+    assert frame_times(TIMING, length=1.0, fps=30) == pytest.approx([29 / 30] * 3)
 
 
 def _clip(path: Path, seconds: float) -> None:
@@ -487,6 +602,24 @@ def _clip(path: Path, seconds: float) -> None:
          "-pix_fmt", "yuv420p", str(path)],
         check=True,
     )
+
+
+def _numbered_clip(path: Path, seconds: float) -> None:
+    """A 10 fps clip whose frame n is a flat grey of value 4n (give or take 1)."""
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+         f"color=black:s=320x180:r=10:d={seconds},format=gray,geq=lum='4*N'",
+         "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv420p", str(path)],
+        check=True,
+    )
+
+
+def _frame_number(png: Path) -> int:
+    grey = subprocess.run(
+        ["ffmpeg", "-loglevel", "error", "-i", str(png), "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+        check=True, capture_output=True,
+    ).stdout
+    return round(grey[len(grey) // 2] / 4)
 
 
 def _size(path: Path) -> tuple[int, int]:
@@ -500,35 +633,68 @@ def _size(path: Path) -> tuple[int, int]:
 
 
 @needs_ffmpeg
-def test_contact_sheet_tiles_four_columns_of_640px(tmp_path):
+def test_contact_sheet_tiles_three_columns_of_960px(tmp_path):
     from forge.video.frames import GAP, contact_sheet
 
     clip = tmp_path / "a.mp4"
     _clip(clip, 3)
     out = tmp_path / "sheet.png"
     contact_sheet(clip, [0.2, 0.9, 1.5, 2.1, 2.8], out)
-    # 5 frames: 4 columns, 2 rows of 640x360 tiles.
-    assert _size(out) == (4 * 640 + 3 * GAP, 2 * 360 + GAP)
+    # 5 frames: 3 columns, 2 rows of 960x540 tiles.
+    assert _size(out) == (3 * 960 + 2 * GAP, 2 * 540 + GAP)
     contact_sheet(clip, [0.2, 2.8], out)
-    assert _size(out) == (2 * 640 + GAP, 360)
+    assert _size(out) == (2 * 960 + GAP, 540)
+
+
+def _frames_project(tmp_path: Path) -> Path:
+    (tmp_path / "video.yaml").write_text(
+        "title: T\nscenes:\n"
+        "  - id: a\n    cls: A\n    narration: Un. Deux. Trois.\n"
+        "  - id: b\n    cls: B\n    narration: Un. Deux. Trois.\n"
+    )
+    write_timings(tmp_path, Timings(scenes={"a": TIMING, "b": TIMING}))
+    (tmp_path / "render").mkdir()
+    for scene in ("a", "b"):
+        _numbered_clip(tmp_path / "render" / f"{scene}.mp4", 6)
+    return tmp_path
 
 
 @needs_ffmpeg
-def test_frames_writes_one_sheet_per_scene_and_skips_fresh_ones(tmp_path):
+def test_frames_writes_one_tile_per_sentence_and_skips_fresh_sheets(tmp_path):
     from forge.video.frames import GAP, frames
 
-    (tmp_path / "video.yaml").write_text(
-        "title: T\nscenes:\n  - id: a\n    cls: A\n    narration: Un. Deux. Trois.\n"
-    )
-    write_timings(tmp_path, Timings(scenes={"a": TIMING}))
-    (tmp_path / "render").mkdir()
-    _clip(tmp_path / "render" / "a.mp4", 6)
-    assert frames(tmp_path) == 0
-    sheet = tmp_path / "frames" / "a.png"
-    assert _size(sheet) == (4 * 640 + 3 * GAP, 360)
+    project = _frames_project(tmp_path)
+    assert frames(project) == 0
+    sheet = project / "frames" / "a.png"
+    assert _size(sheet) == (3 * 960 + 2 * GAP, 540)
+    assert (project / "frames" / "b.png").exists()
+    assert not (project / "frames" / "a").exists()  # full frames only with --full
     before = sheet.stat().st_mtime_ns
-    assert frames(tmp_path) == 0
+    assert frames(project) == 0
     assert sheet.stat().st_mtime_ns == before
+
+
+@needs_ffmpeg
+def test_frames_full_writes_each_tile_at_full_size_for_one_scene(tmp_path, capsys):
+    from forge.cli import main
+
+    project = _frames_project(tmp_path)
+    assert main(["video", "frames", str(project), "--scene", "a", "--full"]) == 0
+    assert (project / "frames" / "a.png").exists() and not (project / "frames" / "b.png").exists()
+    tiles = sorted((project / "frames" / "a").iterdir())
+    assert [p.name for p in tiles] == ["00.png", "01.png", "02.png"]
+    assert all(_size(p) == (320, 180) for p in tiles)
+    # At 10 fps: the frame before sentences 1 (1.6 s) and 2 (4.0 s) start, then the last.
+    assert [_frame_number(p) for p in tiles] == [15, 39, 59]
+    # A fresh sheet without its full frames gets them; fresh ones are left alone.
+    (project / "frames" / "a" / "01.png").unlink()
+    assert main(["video", "frames", str(project), "--scene", "a", "--full"]) == 0
+    assert (project / "frames" / "a" / "01.png").exists()
+    before = (project / "frames" / "a" / "00.png").stat().st_mtime_ns
+    assert main(["video", "frames", str(project), "--scene", "a", "--full"]) == 0
+    assert (project / "frames" / "a" / "00.png").stat().st_mtime_ns == before
+    assert main(["video", "frames", str(project), "--scene", "c"]) == 1
+    assert "no scene 'c'" in capsys.readouterr().err
 
 
 # --- slow: real renders ----------------------------------------------------------------
@@ -620,7 +786,9 @@ def test_render_in_parallel_reports_failures_and_warnings(tmp_path, capsys):
     assert "LAYOUT good" not in out and "LATE good" not in out
     for scene in ("good", "crowded"):
         assert _duration(project / "render" / f"{scene}.mp4") == pytest.approx(6.0, abs=0.15)
-        assert json.loads((project / "render" / f"{scene}.json").read_text()) == TIMING.model_dump()
+        assert json.loads((project / "render" / f"{scene}.json").read_text()) == {
+            "quality": "l", "timing": TIMING.model_dump(),
+        }
     assert not (project / "render" / "broken.mp4").exists()
     # A fresh scene is not rendered again.
     assert render(project, only="good") == 0

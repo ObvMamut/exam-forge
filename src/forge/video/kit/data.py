@@ -1,5 +1,8 @@
 """Pictures of a data set: a histogram, a box plot, grouped bars of a two-way table.
 
+A block that plots exposes its coordinate system as ``axes``, with ``c2p(x, y)``
+and ``p2c(point)``, so that a scene can place its own marks on it.
+
 The private helpers at the top (round axis ranges, chart axes, readouts, group
 colours) are shared with the regression, clustering and optim blocks.
 """
@@ -10,13 +13,13 @@ from collections.abc import Callable, Sequence
 
 import numpy as np
 from manim import (
-    DOWN, LEFT, RIGHT, UP, Animation, AnimationGroup, Axes, Create, DashedLine, DecimalNumber,
-    Dot, FadeIn, LaggedStart, Line, MoveToTarget, NumberLine, Rectangle, Square, Succession,
-    Transform, VGroup, rate_functions,
+    DOWN, LEFT, RIGHT, UP, Animation, AnimationGroup, Axes, Create, DashedLine, Dot, FadeIn,
+    LaggedStart, Line, MoveToTarget, NumberLine, Rectangle, Square, Succession, Transform, VGroup,
+    rate_functions,
 )
 from manim.utils.color import manim_colors
 
-from forge.video.style import BODY, ROLES, SMALL, tex, text
+from forge.video.style import BODY, ROLES, SMALL, _digit_bottom, fmt, number, tex, text
 
 __all__ = ["Boxplot", "ContingencyBars", "Histogram"]
 
@@ -53,6 +56,21 @@ def _digits(scale: float) -> int:
     return int(np.clip(2 - np.floor(np.log10(scale)), 0, 4))
 
 
+def _numbers(line: NumberLine, places: int) -> VGroup:
+    """The numbers of ``line``'s ticks, as ``NumberLine.add_numbers`` places them, but
+    set by ``fmt`` (the course's decimal separator); added to ``line`` as ``numbers``."""
+    numbers = VGroup()
+    for x in line.get_tick_range():
+        label = tex(fmt(x, places), font_size=line.font_size, color=ROLES["muted"])
+        label.next_to(line.number_to_point(x), line.label_direction, buff=line.line_to_number_buff)
+        if x < 0 and line.label_direction[0] == 0:  # centred on the digits, not the sign
+            label.shift(label[0][0].width * LEFT / 2)
+        numbers.add(label)
+    line.add(numbers)
+    line.numbers = numbers
+    return numbers
+
+
 def _axes(
     x_range: Sequence[float], y_range: Sequence[float], width: float, height: float,
     *, numbers: bool = True,
@@ -65,15 +83,10 @@ def _axes(
     to the edge.
     """
     muted = ROLES["muted"]
-
-    def config(r: Sequence[float]) -> dict:
-        return {"decimal_number_config": {"num_decimal_places": _places(r[2]), "color": muted}}
-
     axes = Axes(
         x_range=x_range, y_range=y_range, x_length=width, y_length=height,
         axis_config={"color": muted, "include_tip": False, "stroke_width": 2, "font_size": SMALL,
                      "numbers_to_exclude": []},
-        x_axis_config=config(x_range), y_axis_config=config(y_range),
     )
     ox, oy = Axes._origin_shift(x_range[:2]), Axes._origin_shift(y_range[:2])
     offsets = (
@@ -92,7 +105,7 @@ def _axes(
         shown.exclude_origin_tick = False
         shown.add_ticks()
         if numbers:
-            shown.add_numbers()
+            _numbers(shown, _places(shown.x_range[2]))
     return axes
 
 
@@ -132,11 +145,12 @@ def _readout(label: str, value: Callable[[], float], places: int, colour: str) -
     formula = tex(label, "=", "0", font_size=BODY)
     formula[0].set_color(colour)
     zero = formula[-1]
-    number = DecimalNumber(value(), num_decimal_places=places, font_size=BODY, color=colour)
-    number.move_to(zero, aligned_edge=DOWN + LEFT)
+    shown = number(value(), places, font_size=BODY, color=colour)
+    shown.move_to(zero, aligned_edge=LEFT)
+    shown.shift((zero.get_bottom()[1] - _digit_bottom(shown)) * UP)
     formula.remove(zero)
-    number.add_updater(lambda m: m.set_value(value()))
-    return VGroup(formula, number)
+    shown.add_updater(lambda m: m.set_value(value()))
+    return VGroup(formula, shown)
 
 
 class _CrossFade(Animation):
@@ -401,6 +415,21 @@ def _axis_label(axes: Axes, label: str, side: str) -> VGroup:
 # --- box plot ------------------------------------------------------------------------
 
 
+class _LineAxes:
+    """A number line as a coordinate system: x along the line, y up from it, in the
+    line's own unit, so that ``c2p``/``p2c`` read as on the other blocks' axes."""
+
+    def __init__(self, line: NumberLine):
+        self.line = line
+
+    def c2p(self, x: float, y: float = 0.0) -> np.ndarray:
+        return self.line.n2p(x) + y * self.line.get_unit_size() * UP
+
+    def p2c(self, point) -> np.ndarray:
+        x = self.line.p2n(point)
+        return np.array([x, (np.asarray(point, float) - self.line.n2p(x))[1] / self.line.get_unit_size()])
+
+
 class Boxplot(VGroup):
     r"""A horizontal box plot over a number line, built from the data points.
 
@@ -414,8 +443,9 @@ class Boxplot(VGroup):
     ``label`` (LaTeX text under the line, none by default).
 
     Attributes: ``five`` (min, Q1, median, Q3, max), ``line`` (the
-    ``NumberLine``), ``box``, ``median``, ``whiskers``, ``summary`` (the three).
-    The block starts as the bare number line.
+    ``NumberLine``), ``axes`` (``c2p(x, y=0)``: x on the line, y up from it in
+    the line's unit; ``p2c``), ``box``, ``median``, ``whiskers``, ``summary``
+    (the three). The block starts as the bare number line.
 
     Methods, each returning the animation:
 
@@ -448,10 +478,10 @@ class Boxplot(VGroup):
         x_range = _nice_range(self.five[0], self.five[-1], 6)
         muted = ROLES["muted"]
         self.line = NumberLine(
-            x_range, length=width, color=muted, include_tip=False, stroke_width=2,
-            font_size=SMALL, include_numbers=True,
-            decimal_number_config={"num_decimal_places": _places(x_range[2]), "color": muted},
+            x_range, length=width, color=muted, include_tip=False, stroke_width=2, font_size=SMALL,
         )
+        _numbers(self.line, _places(x_range[2]))
+        self.axes = _LineAxes(self.line)
         self.add(self.line)
         if label:
             self.add(text(label, SMALL, color=muted).next_to(self.line, DOWN, buff=0.15)
@@ -613,8 +643,8 @@ class ContingencyBars(VGroup):
         for v in values:
             p = self.axes.c2p(0, v / top)
             mark = Line(p, p + 0.12 * LEFT, color=muted, stroke_width=2)
-            number = DecimalNumber(v, num_decimal_places=places, font_size=SMALL, color=muted)
-            ticks.add(VGroup(mark, number.next_to(mark, LEFT, buff=0.1)))
+            label = tex(fmt(v, places), font_size=SMALL, color=muted)
+            ticks.add(VGroup(mark, label.next_to(mark, LEFT, buff=0.1)))
         return ticks
 
     def _labelling(self) -> tuple[VGroup, VGroup]:

@@ -30,7 +30,7 @@ from forge.video.engines import run_worker, transcribe
 from forge.video.qc import check_clip, speaking_rate, tokens
 from forge.video.setup import voice_paths
 from forge.video.spec import (
-    SceneTiming, SentenceTiming, Timings, VideoSpec, load_spec, split_sentences,
+    SceneTiming, SentenceTiming, Timings, VideoSpec, load_spec, read_timings, split_sentences,
     write_timings,
 )
 from forge.video.util import _ffmpeg, _fresh, _partial, _write_if_changed
@@ -47,7 +47,7 @@ _FADE = "afade=t=in:d=0.01"
 @dataclass(frozen=True)
 class _Sentence:
     scene: str
-    number: int  # 1-based, within its scene
+    index: int  # 0-based within its scene, as Lesson cues count
     text: str  # as written: subtitles and timings
     spoken: str  # as sent to the engine
     key: str
@@ -273,9 +273,9 @@ def tts(project: Path, qc: bool = True) -> int:
         return 1
     sentences = []
     for scene in spec.scenes:
-        for number, text in enumerate(split_sentences(scene.narration), 1):
+        for index, text in enumerate(split_sentences(scene.narration)):
             spoken = spoken_text(text, spec.pronunciation)
-            sentences.append(_Sentence(scene.id, number, text, spoken, clip_key(spec, spoken)))
+            sentences.append(_Sentence(scene.id, index, text, spoken, clip_key(spec, spoken)))
     written = {s.text for s in sentences}
     for entry in spec.qc_accept:
         if entry.text.strip() not in written:
@@ -306,7 +306,7 @@ def tts(project: Path, qc: bool = True) -> int:
         if failed:
             print(
                 f"tts: {len(failed)} clip(s) failed the transcript check {TRIES} times and "
-                f"are not cached (last takes in {clips.raw}):",
+                "are not cached (sentence indices start at 0, as Lesson cues count):",
                 file=sys.stderr,
             )
             entries = {}
@@ -314,15 +314,17 @@ def tts(project: Path, qc: bool = True) -> int:
                 if s.key in failed:
                     heard, reason = failed[s.key]
                     print(
-                        f"  scene {s.scene}, sentence {s.number}: expected \"{s.text}\" "
-                        f"heard \"{heard}\" ({reason})",
+                        f"  scene {s.scene}, sentence {s.index}: {reason}\n"
+                        f"    expected: \"{s.text}\"\n"
+                        f"    heard:    \"{heard}\"\n"
+                        f"    last take, for a person to listen to: {clips.take(s.key)}",
                         file=sys.stderr,
                     )
                     entries[s.text] = heard
             print(
                 "tts: qc_accept is for a take that says its sentence right but that the "
                 "transcriber wrote another way (digits, symbols), never for a different word "
-                "or number. Listen to the last take; if it is right, add to video.yaml:\n"
+                "or number. For a take a person has found right, add to video.yaml:\n"
                 "qc_accept:",
                 file=sys.stderr,
             )
@@ -335,7 +337,25 @@ def tts(project: Path, qc: bool = True) -> int:
             return 1
     _build_scenes(project, spec, sentences, clips)
     (project / "durations.json").unlink(missing_ok=True)
+    _summary(project, spec)
     return 0
+
+
+_WORD = re.compile(r"\S*\w\S*")
+
+
+def _summary(project: Path, spec: VideoSpec) -> None:
+    """One line per scene, ``<id>  <seconds>s  <words> words``, then the total and the
+    pace in words per minute: words of the written narration, seconds from timings.json."""
+    durations = read_timings(project).scenes
+    total_s, total_words = 0.0, 0
+    for scene in spec.scenes:
+        seconds, words = durations[scene.id].duration, len(_WORD.findall(scene.narration))
+        print(f"{scene.id}  {seconds:.1f}s  {words} words")
+        total_s += seconds
+        total_words += words
+    pace = 60 * total_words / total_s if total_s else 0.0
+    print(f"total  {total_s:.1f}s  {total_words} words  {pace:.0f} words per minute")
 
 
 def _build_scenes(project: Path, spec: VideoSpec, sentences: list[_Sentence], clips: _Clips) -> None:
