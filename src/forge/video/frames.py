@@ -17,7 +17,7 @@ import tempfile
 from pathlib import Path
 
 from forge.video.render import scenes_timed
-from forge.video.spec import SceneTiming, load_spec, read_timings
+from forge.video.spec import SceneTiming, load_spec, pick_scenes, read_timings
 from forge.video.util import _ffmpeg, _fresh, _partial, _probe
 
 COLUMNS = 3
@@ -79,15 +79,14 @@ def contact_sheet(video: Path, times: list[float], out: Path, full: Path | None 
                 _partial(dest).replace(dest)
 
 
-def frames(project: Path, only: str | None = None, full: bool = False) -> int:
+def frames(project: Path, only: str | list[str] | None = None, full: bool = False) -> int:
     """Write the contact sheet of each rendered scene (or of ``only``) that is older
     than its render; with ``full``, its full-resolution frames too. A sheet rewritten
     without ``full`` deletes the full-resolution frames of the earlier render."""
     project = project.resolve()
     spec = load_spec(project)
-    scenes = [s for s in spec.scenes if only in (None, s.id)]
-    if only and not scenes:
-        print(f"no scene {only!r} in video.yaml", file=sys.stderr)
+    scenes = pick_scenes(spec, only)
+    if scenes is None:
         return 1
     timings = scenes_timed(project, scenes, read_timings(project))
     if timings is None:

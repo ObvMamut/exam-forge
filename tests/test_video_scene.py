@@ -532,7 +532,18 @@ def test_render_jobs_reaches_render(tmp_path, monkeypatch):
                         lambda d, scene, jobs, force: seen.append((scene, jobs, force)) or 0)
     assert main(["video", "render", str(tmp_path), "--jobs", "3"]) == 0
     assert main(["video", "render", str(tmp_path), "--scene", "a", "--force"]) == 0
-    assert seen == [(None, 3, False), ("a", None, True)]
+    assert main(["video", "render", str(tmp_path), "--scene", "a", "--scene", "b"]) == 0
+    assert seen == [(None, 3, False), (["a"], None, True), (["a", "b"], None, False)]
+
+
+def test_render_and_frames_take_several_scenes(tmp_path, monkeypatch, capsys):
+    from forge.video.render import render
+
+    done = _two_files(tmp_path, monkeypatch)
+    assert render(tmp_path, ["c", "a"], force=True) == 0
+    assert sorted(done) == ["a:scenes.py", "c:scenes_b.py"]
+    assert render(tmp_path, ["a", "zz", "yy"]) == 1
+    assert capsys.readouterr().err.splitlines() == ["no scene 'zz', 'yy' in video.yaml"]
 
 
 def test_force_renders_fresh_scenes(tmp_path, monkeypatch, capsys):

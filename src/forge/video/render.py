@@ -25,7 +25,7 @@ from pathlib import Path
 from pydantic import BaseModel, ValidationError
 
 from forge.video.spec import (
-    SceneTiming, Timings, VideoScene, VideoSpec, load_spec, read_timings,
+    SceneTiming, Timings, VideoScene, VideoSpec, load_spec, pick_scenes, read_timings,
 )
 from forge.video.util import _fresh, _partial
 
@@ -143,7 +143,8 @@ def render_scene(
 
 
 def render(
-    project: Path, only: str | None = None, jobs: int | None = None, force: bool = False,
+    project: Path, only: str | list[str] | None = None, jobs: int | None = None,
+    force: bool = False,
 ) -> int:
     """Render the stale scenes (with ``force``, every scene), ``jobs`` at a time; 1 when
     any scene failed.
@@ -153,9 +154,8 @@ def render(
     """
     project = project.resolve()
     spec = load_spec(project)
-    scenes = [s for s in spec.scenes if only in (None, s.id)]
-    if only and not scenes:
-        print(f"no scene {only!r} in video.yaml", file=sys.stderr)
+    scenes = pick_scenes(spec, only)
+    if scenes is None:
         return 1
     timed = scenes_timed(project, scenes, read_timings(project))
     if timed is None:

@@ -117,6 +117,19 @@ def load_spec(project: Path) -> VideoSpec:
 _SENTENCE_END = re.compile(r"(?<=[.!?…])\s+")
 
 
+def pick_scenes(spec: VideoSpec, only: str | list[str] | None) -> list[VideoScene] | None:
+    """The scenes ``only`` names (one id or several; None: every scene), in the
+    order of ``video.yaml``; None, after naming them, when an id names no scene."""
+    if only is None:
+        return list(spec.scenes)
+    wanted = [only] if isinstance(only, str) else list(only)
+    unknown = [i for i in wanted if i not in {s.id for s in spec.scenes}]
+    if unknown:
+        print(f"no scene {', '.join(map(repr, unknown))} in video.yaml", file=sys.stderr)
+        return None
+    return [s for s in spec.scenes if s.id in wanted]
+
+
 def split_sentences(text: str) -> list[str]:
     return [s for s in _SENTENCE_END.split(text.strip()) if s]
 

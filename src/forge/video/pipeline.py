@@ -65,7 +65,8 @@ def register(sub: argparse._SubParsersAction) -> None:
                    help="skip the transcript check of new clips")
     r = add("render", "render scenes with manim",
             lambda a: render(a.dir, a.scene, a.jobs, a.force))
-    r.add_argument("--scene", help="render only this scene id")
+    r.add_argument("--scene", action="append",
+                   help="render only this scene id (repeat for several)")
     r.add_argument("--force", action="store_true",
                    help="render even the scenes whose render is up to date")
     r.add_argument("--jobs", type=_jobs,
@@ -74,11 +75,12 @@ def register(sub: argparse._SubParsersAction) -> None:
         lambda a: assemble(a.dir))
     f = add("frames", "contact sheet of each scene: one frame per sentence, before the next starts",
             lambda a: frames(a.dir, a.scene, a.full))
-    f.add_argument("--scene", help="only this scene id")
+    f.add_argument("--scene", action="append", help="only this scene id (repeat for several)")
     f.add_argument("--full", action="store_true",
                    help="also write each frame at full resolution as frames/<id>/NN.png")
-    add("check", "list static scenes, play counts and the total duration",
-        lambda a: check(a.dir))
+    c = add("check", "list static scenes, play counts and the total duration",
+            lambda a: check(a.dir, a.scene))
+    c.add_argument("--scene", action="append", help="only this scene id (repeat for several)")
     add("build", "run tts, render, assemble and frames", lambda a: build(a.dir))
     kitdoc.register(steps)
     register_voice_test(steps)
