@@ -93,8 +93,10 @@ def _check_widgets(lecture: Lecture, widgets_dir: Path | Traversable) -> dict[st
             raise LectureError(f"widget {name!r}: {name}.json is malformed ({exc})") from exc
         missing = [key for key in required if key not in step.params]
         if missing:
+            # a gallery written before forge wrote the defaults into it (params {}) is rewritten
+            hint = " (a gallery from an older forge: run forge lecture gallery again)" if lecture.slug == GALLERY_SLUG else ""
             raise LectureError(
-                f"step {index}: widget {name!r} is missing required params: {', '.join(missing)}"
+                f"step {index}: widget {name!r} is missing required params: {', '.join(missing)}{hint}"
             )
         if name not in used:
             source = widgets_dir.joinpath(f"{name}.js")
@@ -270,6 +272,9 @@ def widget_defaults(widgets_dir: Path) -> dict[str, dict]:
     return json.loads(proc.stdout)
 
 
+GALLERY_SLUG = "widget-gallery"
+
+
 def build_gallery(out_dir: Path, widgets_dir: Path | None = None, lang: str = "en") -> Path:
     """Build a lecture showing every widget with its defaults; return ``<out_dir>/index.html``.
 
@@ -296,7 +301,7 @@ def build_gallery(out_dir: Path, widgets_dir: Path | None = None, lang: str = "e
         )
     lecture = {
         "chapter": 0,
-        "slug": "widget-gallery",
+        "slug": GALLERY_SLUG,
         "title": title,
         "lang": lang,
         "source_note": note,

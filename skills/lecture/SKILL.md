@@ -292,7 +292,7 @@ the next kept page. Every slide ref of the lecture uses these forms: titles, exa
   the correction expects (value with unit, code, sentence). Code in fenced blocks.
 - **Summary:** a compact formula sheet (Markdown table or list), equation numbers or
   slide refs (a table's page column as above), plus the three most common exam traps.
-  A summary taller than the screen becomes two steps.
+  A summary over two screens tall becomes two steps (section 3, "Fit the page").
 
 **Conventions that differ between sources** (rows or columns of a table, a sign, a
 denominator n or n − 1, a parameterisation): show both, say which one the slides use,
@@ -374,13 +374,46 @@ step can be entirely invisible. Budget:
   for each derivation line and each `$$…$$`.
 - **Code: at most 70 characters per line.** Put long comments on their own line and
   break long expressions inside parentheses.
-- **Viz captions: at most 2 lines**, saying what Space and → do. The page scales the
-  widget's drawing down to keep the widget and up to 4 caption lines on screen, but
-  every line of caption is drawing lost. What to notice goes in the `text` step before
+- **Viz captions: at most 2 lines**, saying what Space and → do. To keep the widget on
+  screen the page shrinks its drawing, never below 0.75 of its size nor below 10 px of
+  text; from 1100 px of width it puts the widget's controls beside the drawing and the
+  caption under the drawing or under the controls. What still does not fit scrolls.
+  Every line of caption is drawing lost: what to notice goes in the `text` step before
   the viz.
-- **One screen per step.** `forge lecture check` warns, per step, how far content runs
-  below the fold at 1280×900 and which element. Split a tall example or exam step in
-  two (the data and the first moves; the rest), a long summary into two tables.
+- **One screen per step; more than two is an error to fix.** A step between one and
+  two screens tall scrolls: → (↓, Space, the next button) first scrolls the rest into
+  view, with a ↓ cue at the bottom edge and after the step counter, then moves on.
+  `forge lecture check` counts those steps in a NOTE per screen size. Over two screens
+  it prints a WARNING per step and size, with how far content runs below the fold and
+  the first element below it. Split a step when it is **over two screens tall** at
+  1280×900 or at 1024×700, **or when a result and its use would fall on different
+  screens** (a value worked out at the top and used at the bottom, a table and the
+  question that reads it). Below two screens and with the result next to its use,
+  leave it: the scroll and its cue do the work.
+
+  How to split, so that each part reads on its own:
+
+  - **Text**: at a paragraph between two ideas, never inside a paragraph. Each part
+    keeps the step's `kind`; the second's title says what it adds ("Variance: the
+    computation" after "Variance: the definition"), not "(continued)".
+  - **A list**: by groups of items that belong together, each group its own step with
+    the sentence that introduces it repeated in short. A numbered list goes on with its
+    numbers (`4.` starts the second part at 4).
+  - **Code**: at a function or a block, never inside one; at most about 25 lines a
+    step. The second part's text names what it uses from the first ("`knn` from the
+    previous step").
+  - **A derivation**: two `derivation` steps, cut after a line that closes a move. The
+    second's first line restates the equation the first ended on, its `why_md`
+    "previous step", so every line it adds has its starting point on screen.
+  - **A summary table**: by rows, into two tables with the same header, each its own
+    `summary` step titled for its rows ("Discrete laws", "Continuous laws"); a table
+    too wide for the column splits by columns, the first column (the names) kept in
+    both.
+  - **An exam step**: the first part keeps the statement and data with the first
+    questions and their solution moves. The second part's `prompt_md` holds **one line
+    recalling the item and the result reached**, then the remaining questions with the
+    data they need: `*2024 final, Q2 (continued).* From (a), $\hat p = 0.32$.` and
+    then (b) and (c). Its `source` is the same item; its `steps_md` go on from there.
 
 ## 4. Widgets
 
@@ -510,24 +543,34 @@ page OK
 - `links`: no `http`, no network `src`/`href`, no `$$` inside a paragraph, and an
   `index.html` built from this `lecture.json`.
 - `page`: a headless Chromium (`CHROME=<path>` to choose one) steps through the page with
-  →, presses Space on each viz step, saves a screenshot of every state in `--shots`
-  (`s12-2.png` = step 12, fragment 2; `-space` after Space), and fails on too-wide
-  formulas, tables or code, KaTeX and widget errors, console errors. At 1280×900 it
-  measures two defects per step and prints each as a warning, not a failure:
+  → at 1280×900 and at 1024×700 (`--size WxH`, repeatable, to choose others), presses
+  Space on each viz step, saves a screenshot of every state in `--shots`, one folder per
+  size (`1280x900/s12-2.png` = step 12, fragment 2; `-down1` after the first scroll of
+  a tall step; `-space` after Space), and fails on too-wide formulas, tables or code,
+  KaTeX errors, widget errors the `widgets` check did not give, console errors, and a
+  step with content below the screen's edge but no ↓ cue. It prints NOTE lines (the
+  sizes measured; per size, the steps between one and two screens tall, which scroll)
+  and, per step and size, three defects as warnings, not failures:
 
   ```text
-  WARNING: step 23: content 140 px below the fold at 1280×900 (solution step 4 of 5)
-  WARNING: step 9: label "Q3 5" crosses the drawing's right edge by 13 px
+  NOTE: measured at 1280×900 and 1024×700
+  NOTE: at 1024×700, 12 steps between one and two screens tall scroll with the ↓ cue: 3, 5, 8, …
+  WARNING: step 23: content 940 px below the fold at 1280×900 (solution step 4 of 5), more than two screens: split it
+  WARNING: step 9: label "Q3 5" crosses the drawing's right edge by 13 px at 1024×700
+  WARNING: step 9: widget text "0.25" is 8.6 px on screen at 1024×700 (under 10 px)
   ```
 
 A failing check prints `<check>: <problem>` lines instead of its OK line and the command
 exits 1. **Done means all five lines OK, and every WARNING fixed or explained in
-`NOTES.md`** (section 6: the step, and why the content stays below the fold). A step
-below the fold is fixed by splitting it (section 3, "Fit the page"); a clipped widget
-label by shorter labels or other params, else reported.
+`NOTES.md`** (section 6: the step, and why it stays). A step over two screens is fixed
+by splitting it (section 3, "Fit the page"); a clipped widget label by shorter labels or
+other params; widget text under 10 px by a shorter caption or fewer controls shown, else
+reported. The NOTE lines need no fix.
 
-Then **look at the screenshots**: at least the last state of every formula, derivation,
-table, code and exam step, and every viz step before and after Space. Check that the
+Then **look at the screenshots** in `1280x900/`: at least the last state of every formula,
+derivation, table, code and exam step, every viz step before and after Space, and the
+`-down` states of the steps that scroll; in `1024x700/`, every viz step and the steps a
+WARNING names. Check that the
 widget draws and moves, its labels are readable and in the chapter's notation, and the
 caption matches what it shows. Fix, rebuild and re-check until the lines are OK and the
 screenshots look right.
@@ -575,7 +618,7 @@ not cover.
 | `$` in a `title` or exam `source` | Plain text; Unicode symbols |
 | Code lines longer than 70 characters | Comment on its own line, break inside parentheses |
 | Viz caption of 8 lines, instructions at the end | What Space and → do, at most 2 lines; the explanation in a text step before |
-| A step that runs below the fold | Split it; `forge lecture check` names the step and the element |
+| A step over two screens tall, or a result split from its use | Split it (section 3, "Fit the page"); `forge lecture check` names the step and the element |
 | A widget printing p, X or ŷ where the chapter writes u, Y or ỹ | `labels` in the chapter's notation, every symbol introduced before the viz step |
 | Official solution copied with its bug | Fix it and say what was wrong |
 | Reference code taken from a `statement` lab doc | `solution`, then `student` docs |

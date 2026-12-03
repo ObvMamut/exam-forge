@@ -281,6 +281,23 @@ def test_a_step_taller_than_the_screen_scrolls_before_the_next_step(tmp_path):
 
 @needs_browser
 @pytest.mark.browser
+def test_the_gallery_forge_writes_builds_and_passes_the_check(tmp_path, capsys):
+    make_course(tmp_path)
+    people = tmp_path / "people.txt"
+    people.write_text("Jane Example\n", encoding="utf-8")
+    d = tmp_path / "lectures" / "00-widgets"
+    assert main(["lecture", "gallery", str(d), "--lang", "fr"]) == 0
+    assert main(["lecture", "build", str(d)]) == 0  # its lecture.json rebuilds as it is
+    capsys.readouterr()
+    code = main(["lecture", "check", str(d), "--people", str(people)])
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[:5] == ["widgets OK", "sources OK", "refs OK", "links OK", "page OK"]
+    assert [line for line in lines if line.startswith("WARNING")] == []
+    assert code == 0
+
+
+@needs_browser
+@pytest.mark.browser
 def test_cli_check_fails_on_a_problem(tmp_path, capsys):
     make_course(tmp_path)
     people = tmp_path / "people.txt"
