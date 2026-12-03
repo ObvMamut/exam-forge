@@ -143,14 +143,19 @@ compared as digits: write such a number in digits in the narration and give its 
 form in `pronunciation:`.
 
 `/exam-forge:video` settles the voice once per course with you: the engine and voice
-(see [Voice engines](#voice-engines)), its `speed`, and the language. It runs `forge
-setup-video --engine <engine> --voice <voice>`, writes them into `videos/voice.yaml` with
-the overall pace measured on the first video (`# overall pace: N words per minute`,
-sentence pauses included), and copies them into each video's `video.yaml`, so that every
-video of a course sounds the same. Word budgets follow from that pace (15 to 20 minutes:
-15×N to 20×N words); `speed` is never changed afterwards. `videos/pronunciation.yaml`
-(the engine's reading traps, added when the check shows a misread term) and the role
-colours and decimal separator of `videos/video_style.yaml` are shared the same way.
+(see [Voice engines](#voice-engines)), its `speed` (chosen by ear on the `forge video
+voice-test` page; 1.0 for an engine without pace control), and the language. It runs
+`forge setup-video --engine <engine> --voice <voice>` and writes them into
+`videos/voice.yaml`. On the course's first video, before planning it, it voices four
+representative scenes in a throwaway project and records the `overall pace` line that
+`forge video tts` prints (sentence pauses included) as `# overall pace: N words per
+minute`. Word budgets follow from that pace (15 to 20 minutes: 15×N to 20×N words): the
+narration is trimmed or extended to fit, and `speed` is never changed afterwards. Each
+video's `video.yaml` copies the voice, so that every video of a course sounds the same;
+`videos/pronunciation.yaml` (the engine's reading traps, added when the check shows a
+misread term) and the role colours and decimal separator of `videos/video_style.yaml`
+are shared the same way. A video's scenes can live in several files (`file:` per scene),
+sharing one `common.py`, so that several authors write a long video's parts at once.
 `forge setup-video` alone fetches piper's French voice. The skill has been proven end to
 end with `piper` and `fr_FR-siwis-medium` at `speed: 0.8` (152 words per minute overall).
 
