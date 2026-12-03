@@ -33,7 +33,8 @@ class PageInfo:
 
     ``overlay_of`` is the next page's number when this page is an earlier build of it
     (a slide shown again with more on it); ``needs_transcription`` flags a page whose
-    content is an image that ``pdftotext`` cannot read.
+    content is an image that ``pdftotext`` cannot read. A page that needs transcription
+    is never an overlay: its text says nothing of its picture.
     """
 
     page: int
@@ -123,11 +124,12 @@ def _page_flags(pdf: Path, texts: list[str]) -> list[tuple[int | None, bool]]:
     images = _largest_images(pdf)
     flags: list[tuple[int | None, bool]] = []
     for page, own in enumerate(lines, start=1):
-        following = lines[page] if page < len(lines) else []
-        overlay_of = page + 1 if _is_build_of(own, following) else None
         chars = sum(len("".join(ln.split())) for ln in own)
         covered = images.get(page, 0.0) / areas[page]
         needs = chars < TRANSCRIBE_MAX_CHARS and covered >= TRANSCRIBE_MIN_IMAGE
+        # Two picture slides under one title have the same text and different pictures.
+        following = lines[page] if page < len(lines) else []
+        overlay_of = page + 1 if not needs and _is_build_of(own, following) else None
         flags.append((overlay_of, needs))
     return flags
 

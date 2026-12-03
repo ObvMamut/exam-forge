@@ -182,11 +182,14 @@ needs_poppler = pytest.mark.skipif(
 FOOTER = "STAT101 - Basic Statistics"
 
 
-def _deck(path: Path, pages: list[list[str]], images: dict[int, float] | None = None) -> Path:
-    """A slide-sized PDF: each page's lines from the top and a numbered footer.
+def _deck(
+    path: Path, pages: list[list[str]], images: dict[int, float] | None = None, numbered: bool = True
+) -> Path:
+    """A slide-sized PDF: each page's lines from the top and a footer, numbered by default.
 
     ``images`` maps a page number to the share of the page height filled by a picture
-    as wide as 90 % of the page, under the lines (an image page "with a caption").
+    as wide as 90 % of the page, under the lines (an image page "with a caption"). Each
+    page's picture is different.
     """
     images = images or {}
     with PdfPages(path) as pdf:
@@ -198,7 +201,7 @@ def _deck(path: Path, pages: list[list[str]], images: dict[int, float] | None = 
                 ax.imshow(np.random.default_rng(n).random((60, 80)), aspect="auto")
             for i, line in enumerate(lines):
                 fig.text(0.05, 0.92 - 0.07 * i, line, fontsize=7)
-            fig.text(0.05, 0.01, f"{FOOTER}   {n} / {len(pages)}", fontsize=6)
+            fig.text(0.05, 0.01, f"{FOOTER}   {n} / {len(pages)}" if numbered else FOOTER, fontsize=6)
             pdf.savefig(fig)
     return path
 
@@ -261,6 +264,27 @@ def test_pages_overlay_and_transcription_boundaries(tmp_path):
     assert [i.overlay_of for i in infos] == [2, None, None, None, None, None, None]
     # The footer (26 more characters) is left out of the count.
     assert [i.needs_transcription for i in infos] == [False] * 4 + [True, False, False]
+
+
+@needs_poppler
+def test_picture_pages_with_the_same_text_are_never_overlays(tmp_path):
+    """A proof over two picture slides under one title: same text, different pictures."""
+    pdf = _deck(tmp_path / "deck.pdf", [[CAPTION], [CAPTION]], images={1: 0.6, 2: 0.6}, numbered=False)
+    infos = pdf_pages(pdf, tmp_path / "pages")
+    assert infos[0].path.read_text(encoding="utf-8") == infos[1].path.read_text(encoding="utf-8")
+    assert [(i.overlay_of, i.needs_transcription) for i in infos] == [(None, True), (None, True)]
+
+    course = _slides_course(tmp_path, pdf)
+    _transcript(course, 1, "first half of the proof\n")
+    _transcript(course, 2, "second half of the proof\n")
+    split(load_manifest(course))
+    text = (course / "sources" / "docs" / "deck01.txt").read_text(encoding="utf-8")
+    assert [ln for ln in text.splitlines() if ln.startswith("--- page ")] == [
+        "--- page 1 ---",
+        "--- page 2 ---",
+    ]
+    assert text.count(TRANSCRIPT_HEADING) == 2
+    assert text.index("first half") < text.index("--- page 2 ---") < text.index("second half")
 
 
 def _slides_course(tmp_path: Path, pdf: Path, kind: str = "slides", pages: list[int] | None = None) -> Path:

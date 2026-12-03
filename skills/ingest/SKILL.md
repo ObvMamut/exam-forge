@@ -70,7 +70,8 @@ non-empty lines). Two flags end a line when they apply; they matter for slide de
 
 - `| overlay_of: pMMM`: the page is an earlier build of page MMM (same first line, every
   line of it also on MMM), as Beamer `\pause` produces. `forge split` drops it from a
-  `slides` doc: page MMM repeats it.
+  `slides` doc: page MMM repeats it. A page flagged `needs_transcription` is never an
+  overlay: two picture slides can share their title and show different pictures.
 - `| needs_transcription`: fewer than 200 characters of text besides the running header
   and footer, and one image covering at least 40 % of the page. Usually a proof pasted
   as a picture, which `pdftotext` cannot read: step 4b transcribes it.
@@ -217,8 +218,7 @@ doc, list the pages to transcribe:
 grep needs_transcription <course>/sources/pages/<stem>/index.md
 ```
 
-Skip a page that is also marked `overlay_of`: split drops it, and its content is on the
-next page. For each other page N:
+For each page N it lists:
 
 1. Render it, then read the PNG:
 
@@ -468,7 +468,6 @@ per chapter, and on a re-run what changed against `blueprint.prev.json`.
 | Theme points from a paper on another scale used as printed | Rescale to the format's total |
 | Old blueprint overwritten on a re-run | Step 0 first |
 | A deck cut into one doc per section | One `slides` doc per deck, the whole file |
-| An overlay page transcribed | Skip pages marked `overlay_of`: split drops them |
 | A transcribed equation trusted as read | Re-derive every line; re-read at `-r 200` where one does not follow |
 | An exam pattern made `source: "slides"` because this year's slides skip it | It stays an exam pattern, with `in_slides: false` |
 | A topic missing from the slides listed as out of scope | Only explicit markers ("out of syllabus", "if time allows") |
