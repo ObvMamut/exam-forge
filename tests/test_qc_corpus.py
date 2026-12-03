@@ -1,7 +1,9 @@
 """The transcript check against a corpus of written sentences and what a recogniser heard.
 
 ``fixtures/qc_corpus.tsv`` holds, per row, the narration's language, the sentence as
-written, the text heard, whether the clip must pass (PASS) or fail (FAIL), and a note.
+written, the text heard, whether the clip must pass (PASS) or fail (FAIL), a note, and
+the ``pronunciation`` entries the sentence is synthesised with (JSON, often empty): the
+clip is checked as ``forge video tts`` checks it, against the written and the spoken form.
 A FAIL row whose note says "(numbers)" must fail on its numbers. A row whose note starts
 with "known gap" is a pair the rules still get wrong: it is expected to fail its verdict
 (strictly, so a fix shows up), and ``qc_accept`` in video.yaml is the way out for it.
@@ -12,6 +14,7 @@ The property tests spell numbers with their own small speller, independent of qc
 from __future__ import annotations
 
 import csv
+import json
 import random
 import re
 from decimal import Decimal
@@ -20,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from forge.video import qc
+from forge.video.tts import spoken_text
 
 CORPUS = Path(__file__).parent / "fixtures" / "qc_corpus.tsv"
 _NO_RATE = dict(rate=1.0, median_rate=0.0)
@@ -27,10 +31,21 @@ _NO_RATE = dict(rate=1.0, median_rate=0.0)
 
 def _rows() -> list[dict[str, str]]:
     with CORPUS.open(encoding="utf-8", newline="") as f:
-        return list(csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE))
+        return list(csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE, restval=""))
 
 
 ROWS = _rows()
+
+
+def _check(row: dict[str, str], heard: str | None = None, max_wer: float = 0.2):
+    """``check_clip`` on the row as ``forge video tts`` runs it."""
+    rules = json.loads(row["pronunciation"] or "{}")
+    lang = row["lang"]
+    return qc.check_clip(
+        [row["expected"], spoken_text(row["expected"], rules)],
+        row["heard"] if heard is None else heard, lang, max_wer=max_wer,
+        spelt=qc.spelt_letters(rules, lang), **_NO_RATE,
+    )
 
 
 def _param(row: dict[str, str]):
@@ -44,13 +59,15 @@ def test_corpus_is_large_and_well_formed():
     assert len(ROWS) >= 180
     assert {row["verdict"] for row in ROWS} == {"PASS", "FAIL"}
     assert {row["lang"] for row in ROWS} == {"fr", "en"}
-    keys = [(row["lang"], row["expected"], row["heard"]) for row in ROWS]
+    keys = [(row["lang"], row["expected"], row["heard"], row["pronunciation"]) for row in ROWS]
     assert len(keys) == len(set(keys))
+    for row in ROWS:
+        assert isinstance(json.loads(row["pronunciation"] or "{}"), dict)
 
 
 @pytest.mark.parametrize("row", [_param(row) for row in ROWS])
 def test_corpus_verdict(row):
-    _, reason = qc.check_clip([row["expected"]], row["heard"], row["lang"], max_wer=0.2, **_NO_RATE)
+    _, reason = _check(row)
     assert (reason is None) == (row["verdict"] == "PASS"), reason
 
 
@@ -58,7 +75,7 @@ def test_corpus_verdict(row):
     _param(row) for row in ROWS if row["verdict"] == "FAIL" and "(numbers)" in row["note"]
 ])
 def test_corpus_wrong_numbers_fail_on_numbers(row):
-    _, reason = qc.check_clip([row["expected"]], row["heard"], row["lang"], max_wer=0.2, **_NO_RATE)
+    _, reason = _check(row)
     assert reason is not None and reason.startswith("numbers differ: expected "), reason
 
 
@@ -80,9 +97,7 @@ def test_changing_one_number_of_a_heard_sentence_fails():
             run = m.group()
             other = str(int(run) + rng.randint(1, 8)).zfill(len(run))
             heard = row["heard"][:m.start()] + other + row["heard"][m.end():]
-            _, reason = qc.check_clip(
-                [row["expected"]], heard, row["lang"], max_wer=0.2, **_NO_RATE
-            )
+            _, reason = _check(row, heard)
             assert reason is not None and reason.startswith("numbers differ"), (row, heard)
             checked += 1
     assert checked > 200

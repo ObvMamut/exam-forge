@@ -9,9 +9,9 @@
     audio/<id>.wav          scene audio: its clips, the pauses, the closing pause
     timings.json            sentence times per scene (``forge.video.spec.Timings``)
 
-A clip's key hashes everything that changes its sound, so a narration edit
-synthesises only the sentences it touched, and a scene's audio is rewritten only
-when its clips or pauses change.
+A clip's key hashes everything that changes its sound (``clip_key``), so a narration
+edit synthesises only the sentences it touched, and a scene's audio is rewritten only
+when its clips or pauses change. A take with no sound is never cached, checked or not.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from forge.video.engines import engine_info, run_worker, transcribe
-from forge.video.qc import check_clip, speaking_rate, tokens
+from forge.video.qc import check_clip, speaking_rate, spelt_letters, tokens
 from forge.video.setup import voice_paths
 from forge.video.spec import (
     SceneTiming, SentenceTiming, Timings, VideoSpec, load_spec, read_timings, split_sentences,
@@ -68,7 +68,10 @@ def spoken_text(sentence: str, pronunciation: dict[str, str]) -> str:
 
 
 def clip_key(spec: VideoSpec, spoken: str) -> str:
-    raw = f"{spec.engine}|{spec.voice}|{spec.seed}|{spec.speed}|{spoken}"
+    """The cache key of a clip: the engine and its ``revision`` (what its worker makes
+    of a text), the voice, seed, speed, the language it reads in, and the spoken text."""
+    revision, lang = engine_info(spec.engine).revision, spoken_language(spec) or ""
+    raw = f"{spec.engine}|{revision}|{spec.voice}|{spec.seed}|{spec.speed}|{lang}|{spoken}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
 
@@ -84,6 +87,12 @@ def finish_clip(raw: Path, out: Path) -> None:
 def _frames(wav: Path) -> int:
     with wave.open(str(wav), "rb") as w:
         return w.getnframes()
+
+
+def _silent(wav: Path) -> bool:
+    """Whether a finished take holds no sound: no frames, or only zero samples."""
+    with wave.open(str(wav), "rb") as w:
+        return not any(w.readframes(w.getnframes()))
 
 
 def worker_voice(engine: str, voice: str) -> str | None:
@@ -198,10 +207,20 @@ class _Clips:
         self.take(s.key).replace(self.path(s.key))
         (self.raw / f"{s.key}.wav").unlink(missing_ok=True)
 
-    def unchecked(self, s: _Sentence) -> None:
-        """Make ``s`` without the check: its record, if any, no longer applies."""
-        self.records.pop(s.key, None)
-        self.accept(s)
+    def unchecked(self, todo: list[_Sentence]) -> list[_Sentence]:
+        """Make ``todo`` without the transcript check, but never a silent take: one is
+        made again with the next seed; returns the sentences silent at every try. A
+        clip made so has no record: the next checked run checks it."""
+        for attempt in range(TRIES):
+            if not todo:
+                break
+            self.make(todo, self.spec.seed + attempt)
+            for s in todo:
+                if not _silent(self.take(s.key)):
+                    self.records.pop(s.key, None)
+                    self.accept(s)
+            todo = [s for s in todo if not self.path(s.key).exists()]
+        return todo
 
     def checked(
         self, new: list[_Sentence], unchecked: list[_Sentence], checked: list[_Sentence]
@@ -229,6 +248,7 @@ class _Clips:
         rates += [rate(s, self.take(s.key)) for s in todo]
         positive = [r for r in rates if r > 0]
         median_rate = statistics.median(positive) if positive else 0.0
+        spelt = spelt_letters(self.spec.pronunciation, lang)
         failed: dict[str, tuple[str, str, float]] = {}
         for attempt in range(TRIES):
             seed = self.spec.seed + attempt
@@ -243,8 +263,12 @@ class _Clips:
                     lang=lang, max_wer=self.spec.qc_max_wer,
                     rate=rate(s, self.take(s.key)), median_rate=median_rate,
                 )
-                error, reason = check_clip([s.text, s.spoken], text, **checks)
-                listed = reason is not None and self.listed(s, text, lang)
+                silent = _silent(self.take(s.key))  # whatever the transcriber made of it
+                if silent:
+                    error, reason = 1.0, "the take is silent"
+                else:
+                    error, reason = check_clip([s.text, s.spoken], text, spelt=spelt, **checks)
+                listed = reason is not None and not silent and self.listed(s, text, lang)
                 if listed:  # the comparison no longer counts; the speaking rate does
                     _, reason = check_clip([text], text, **checks)
                 if reason is None:
@@ -312,11 +336,18 @@ def tts(project: Path, qc: bool = True) -> int:
             "the next run without --no-qc checks them",
             file=sys.stderr,
         )
-        if new:
-            clips.make(new, spec.seed)
-            for s in new:
-                clips.unchecked(s)
-            clips.save_records()
+        silent = clips.unchecked(new)
+        clips.save_records()
+        if silent:
+            print(
+                f"tts: {len(silent)} clip(s) came out silent {TRIES} times (the engine wrote no "
+                "sound) and are not cached; reword the sentence or try another seed:",
+                file=sys.stderr,
+            )
+            for s in sentences:
+                if s in silent:
+                    print(f"  scene {s.scene}, sentence {s.index}: \"{s.text}\"", file=sys.stderr)
+            return 1
     elif new or not all(clips.passed(s.key) for s in cached):
         unchecked = [s for s in cached if not clips.passed(s.key)]
         checked = [s for s in cached if clips.passed(s.key)]
@@ -363,17 +394,23 @@ _WORD = re.compile(r"\S*\w\S*")
 
 
 def _summary(project: Path, spec: VideoSpec) -> None:
-    """One line per scene, ``<id>  <seconds>s  <words> words``, then the total and the
-    pace in words per minute: words of the written narration, seconds from timings.json."""
+    """One line per scene, ``<id>  <seconds>s  <words> words``, then the total and two
+    paces in words per minute: spoken (over the sentences' own time, pauses excluded)
+    and overall (over the whole duration, pauses included; a lecture's length is
+    budgeted from this one). Words of the written narration, seconds from timings.json."""
     durations = read_timings(project).scenes
-    total_s, total_words = 0.0, 0
+    total_s, speech_s, total_words = 0.0, 0.0, 0
     for scene in spec.scenes:
-        seconds, words = durations[scene.id].duration, len(_WORD.findall(scene.narration))
-        print(f"{scene.id}  {seconds:.1f}s  {words} words")
-        total_s += seconds
+        timing, words = durations[scene.id], len(_WORD.findall(scene.narration))
+        print(f"{scene.id}  {timing.duration:.1f}s  {words} words")
+        total_s += timing.duration
+        speech_s += sum(s.end - s.start for s in timing.sentences)
         total_words += words
-    pace = 60 * total_words / total_s if total_s else 0.0
-    print(f"total  {total_s:.1f}s  {total_words} words  {pace:.0f} words per minute")
+    print(f"total  {total_s:.1f}s  {total_words} words, {speech_s:.1f}s of speech")
+    spoken = 60 * total_words / speech_s if speech_s else 0.0
+    overall = 60 * total_words / total_s if total_s else 0.0
+    print(f"spoken pace  {spoken:.0f} words per minute (speech only, pauses excluded)")
+    print(f"overall pace  {overall:.0f} words per minute (whole duration, pauses included)")
 
 
 def _build_scenes(project: Path, spec: VideoSpec, sentences: list[_Sentence], clips: _Clips) -> None:

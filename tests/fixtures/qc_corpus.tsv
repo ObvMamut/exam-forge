@@ -1,4 +1,4 @@
-lang	expected	heard	verdict	note
+lang	expected	heard	verdict	note	pronunciation
 fr	n moins un	n-1	PASS	must pass: a minus between letter and digit
 fr	n moins un	n - 1	PASS	must pass: a minus between letter and digit
 fr	n moins un	n − 1	PASS	must pass: a minus between letter and digit
@@ -120,9 +120,9 @@ fr	Soit sigma deux la variance.	Soit σ² la variance.	FAIL	probe rr3/p.py (numb
 fr	Soit sigma carré la variance.	Soit σ² la variance.	PASS	probe rr3/p.py
 fr	Soit sigma deux la variance.	Soit sigma 2 la variance.	PASS	probe rr3/p.py
 fr	Il a vingt et un ans.	Il a 21 ans.	PASS	probe rr3/p.py
-fr	Il a vingt et un ans.	Il a 20 et 1 ans.	FAIL	probe rr3/p.py
+fr	Il a vingt et un ans.	Il a 20 et 1 ans.	PASS	probe rr3/p.py; split number: 20 et 1 is vingt et un (task 3c)
 fr	Il a soixante-dix ans.	Il a 70 ans.	PASS	probe rr3/p.py
-fr	Il a soixante-dix ans.	Il a 60 10 ans.	FAIL	probe rr3/p.py
+fr	Il a soixante-dix ans.	Il a 60 10 ans.	PASS	probe rr3/p.py; split number: 60 10 is soixante-dix (task 3c)
 fr	Il a soixante-dix ans.	Il a 60 et 10 ans.	FAIL	probe rr3/p.py
 fr	Il y a mille observations.	Il y a 1 000 observations.	PASS	probe rr3/p.py
 fr	Il y a mille observations.	Il y a 1000 observations.	PASS	probe rr3/p.py
@@ -566,7 +566,7 @@ en	Two thirds of the sample.	Two quarters of the sample.	FAIL	english (numbers):
 en	It is negative three.	It is -3.	PASS	english: negative is a minus
 en	About two point five million people.	About 2.5 million people.	PASS	english: decimal millions
 fr	Calculons la probabilité que X soit inférieur à deux pour une loi de Poisson de paramètre trois.	Calculons la probabilité que X soit supérieur à 2 pour une loi de Poisson de paramètre 3.	FAIL	known gap: one relation word swapped in seventeen is within max_wer; only numbers and signs are compared exactly
-fr	Nous comparons un réseau ResNet cinquante et un modèle GPT quatre.	Nous comparons un réseau ResNet-50 et un modèle GPT-4.	PASS	known gap: cinquante et un reads 51, as French writes it; qc_accept
+fr	Nous comparons un réseau ResNet cinquante et un modèle GPT quatre.	Nous comparons un réseau ResNet-50 et un modèle GPT-4.	PASS	split number: 50 et un reads 51 like cinquante et un (task 3c; a gap before)
 fr	Le nombre pi vaut environ trois virgule cent quarante et un.	Le nombre pi vaut environ 3.141.	PASS	known gap: in French 1.000-style digits are thousands (kept from before), so 3.141 is 3141; qc_accept
 en	The year nineteen ninety.	The year 1990.	PASS	known gap: English spoken years are not read (the brief does not require them); qc_accept
 fr	La moyenne de l'échantillon vaut douze virgule cinq.	La moyenne de l'échantillon vaut 12,5.	PASS	review
@@ -865,3 +865,82 @@ en	Take x squared.	Take x to the power of 2.	PASS	rule 2: squared is to the powe
 en	Take x to the power two.	Take x 2.	FAIL	rule 2 (numbers): bare digit for a power
 fr	On régresse y t sur y t moins un dans ce modèle autorégressif simple d'ordre un.	On régresse yt sur yt-1 dans ce modèle autorégressif simple d'ordre 1.	PASS	rule 1: an indexed variable before a glued dash
 fr	On régresse y t sur y t moins un dans ce modèle autorégressif simple d'ordre un.	On régresse yt sur yt dans ce modèle autorégressif simple d'ordre 1.	FAIL	rule 1 (numbers): dropped moins un
+fr	On a mesuré vingt et un essais pour chaque modèle.	On a mesuré 20 et 1 essais pour chaque modèle.	PASS	split number: 20 et 1 is vingt et un (task 6 transcript)
+fr	On a mesuré vingt et un essais pour chaque modèle.	On a mesuré 20 et un essais pour chaque modèle.	PASS	split number: 20 et un
+fr	On a mesuré vingt et un essais pour chaque modèle.	On a mesuré vingt et 1 essais pour chaque modèle.	PASS	split number: vingt et 1
+fr	On a mesuré vingt et un essais pour chaque modèle.	On a mesuré 20 et 2 essais pour chaque modèle.	FAIL	split number (numbers): 20 et 2 is never 22
+fr	On a mesuré vingt-deux essais pour chaque modèle.	On a mesuré 20 et 2 essais pour chaque modèle.	FAIL	split number (numbers): et only joins un and onze
+fr	On a mesuré vingt et un essais pour chaque modèle.	On a mesuré 20 essais pour chaque modèle.	FAIL	split number (numbers): dropped et un
+fr	On a mesuré vingt et un essais pour chaque modèle.	On a mesuré 30 et 1 essais pour chaque modèle.	FAIL	split number (numbers): 31 for 21
+fr	Le groupe compte trente et un étudiants cette année.	Le groupe compte 30 et 1 étudiants cette année.	PASS	split number: 30 et 1
+fr	Le groupe compte quarante et une étudiantes cette année.	Le groupe compte 40 et 1 étudiantes cette année.	PASS	split number: 40 et 1 for quarante et une
+fr	Le groupe compte cinquante et un étudiants cette année.	Le groupe compte 50 et 1 étudiants cette année.	PASS	split number: 50 et 1
+fr	Le groupe compte soixante et un étudiants cette année.	Le groupe compte 60 et 1 étudiants cette année.	PASS	split number: 60 et 1
+fr	Le groupe compte soixante et onze étudiants cette année.	Le groupe compte 60 et 11 étudiants cette année.	PASS	split number: 60 et 11
+fr	Le groupe compte soixante et onze étudiants cette année.	Le groupe compte 60 et 12 étudiants cette année.	FAIL	split number (numbers): et only before un and onze
+fr	Le groupe compte soixante et onze étudiants cette année.	Le groupe compte 71 étudiants cette année.	PASS	split number: the usual spelling still passes
+fr	Les valeurs observées sont vingt et un, dans ce tableau.	Les valeurs observées sont 20 et 1, dans ce tableau.	PASS	split number: 20 et 1 reads 21 on both sides
+fr	Les deux valeurs observées sont 20 et 1 dans ce tableau.	Les deux valeurs observées sont 20 et 1 dans ce tableau.	PASS	split number: an enumeration written alike compares equal to itself
+fr	Les deux valeurs observées sont vingt, et un, dans ce tableau.	Les deux valeurs observées sont 20 et 1 dans ce tableau.	FAIL	split number (numbers): commas keep an enumeration apart; heard without them it is 21
+fr	La note maximale est quatre-vingts sur cent dans ce barème.	La note maximale est 4 20 sur 100 dans ce barème.	PASS	split number: 4 20 is quatre-vingts
+fr	La note maximale est quatre-vingts sur cent dans ce barème.	La note maximale est quatre 20 sur 100 dans ce barème.	PASS	split number: quatre 20
+fr	La note maximale est quatre-vingts sur cent dans ce barème.	La note maximale est 4 20 sur 10 dans ce barème.	FAIL	split number (numbers): wrong denominator
+fr	La note maximale est quatre-vingts sur cent dans ce barème.	La note maximale est 5 20 sur 100 dans ce barème.	FAIL	split number (numbers): cinq vingt is not a number
+fr	La note maximale est quatre-vingt-dix sur cent dans ce barème.	La note maximale est 4 20 10 sur 100 dans ce barème.	PASS	split number: 4 20 10 is quatre-vingt-dix
+fr	La note maximale est quatre-vingt-dix sur cent dans ce barème.	La note maximale est 4 20 sur 100 dans ce barème.	FAIL	split number (numbers): 80 for 90
+fr	La note maximale est quatre-vingt-un sur cent dans ce barème.	La note maximale est 4 20 1 sur 100 dans ce barème.	PASS	split number: 4 20 1 is quatre-vingt-un
+fr	La note maximale est quatre-vingt-dix-sept sur cent dans ce barème.	La note maximale est 4 20 17 sur 100 dans ce barème.	PASS	split number: 4 20 17 is quatre-vingt-dix-sept
+fr	La note maximale est quatre-vingt-dix-sept sur cent dans ce barème.	La note maximale est 4 20 10 7 sur 100 dans ce barème.	PASS	split number: 4 20 10 7
+fr	La température moyenne vaut soixante-dix degrés dans ce four.	La température moyenne vaut 60 10 degrés dans ce four.	PASS	split number: 60 10 is soixante-dix
+fr	La température moyenne vaut soixante-dix-huit degrés dans ce four.	La température moyenne vaut 60 18 degrés dans ce four.	PASS	split number: 60 18 is soixante-dix-huit
+fr	La température moyenne vaut soixante-dix degrés dans ce four.	La température moyenne vaut 60 degrés dans ce four.	FAIL	split number (numbers): dropped dix
+fr	La température moyenne vaut soixante-dix degrés dans ce four.	La température moyenne vaut 60 20 degrés dans ce four.	FAIL	split number (numbers): soixante vingt is not a number
+fr	La température moyenne vaut vingt-sept degrés dans ce four.	La température moyenne vaut 20 7 degrés dans ce four.	PASS	split number: 20 7 is vingt-sept
+fr	La température moyenne vaut vingt-sept degrés dans ce four.	La température moyenne vaut 20 17 degrés dans ce four.	FAIL	split number (numbers): vingt dix-sept is not a number
+fr	Le jeu de données contient mille deux cents lignes.	Le jeu de données contient 1000 200 lignes.	PASS	split number: 1000 200 is mille deux cents
+fr	Le jeu de données contient mille deux cents lignes.	Le jeu de données contient mille 200 lignes.	PASS	split number: mille 200
+fr	Le jeu de données contient mille deux cents lignes.	Le jeu de données contient 1000 300 lignes.	FAIL	split number (numbers): 1300 for 1200
+fr	Le jeu de données contient mille deux cent cinquante lignes.	Le jeu de données contient 1000 250 lignes.	PASS	split number: 1000 250
+fr	Le jeu de données contient deux mille lignes au total.	Le jeu de données contient 2 1000 lignes au total.	PASS	split number: 2 1000 is deux mille
+fr	Le jeu de données contient deux mille lignes au total.	Le jeu de données contient 3 1000 lignes au total.	FAIL	split number (numbers): 3000 for 2000
+fr	Le jeu de données contient cent vingt lignes au total.	Le jeu de données contient 100 20 lignes au total.	PASS	split number: 100 20 is cent vingt
+fr	Le jeu de données contient cent vingt-cinq lignes au total.	Le jeu de données contient 100 25 lignes au total.	PASS	split number: 100 25 is cent vingt-cinq
+fr	Le jeu de données contient cent vingt lignes au total.	Le jeu de données contient 100 lignes au total.	FAIL	split number (numbers): dropped vingt
+fr	Le jeu de données contient cent vingt et une lignes au total.	Le jeu de données contient 100 20 et 1 lignes au total.	PASS	split number: 100 20 et 1
+fr	On a dix puissance trois observations dans ce fichier.	On a 10 3 observations dans ce fichier.	FAIL	split number (numbers): dix trois is not a number (and a power was said)
+fr	On compare les groupes trois et quatre de cette étude.	On compare les groupes 3 et 4 de cette étude.	PASS	split number: 3 et 4 stays two numbers
+fr	On compare les groupes trois et un de cette étude.	On compare les groupes 3 et 1 de cette étude.	PASS	split number: trois et un stays two numbers
+fr	On compare les groupes vingt et un de cette étude.	On compare les groupes 20 et 2 de cette étude.	FAIL	split number (numbers): 22 is not 21
+fr	Les tailles valent deux, vingt et cent dans ce plan.	Les tailles valent 2, 20 et 100 dans ce plan.	PASS	split number: commas keep 2, 20, 100 apart
+fr	Les tailles valent deux vingt dans ce plan.	Les tailles valent 2 20 dans ce plan.	PASS	split number: deux vingt is two numbers on both sides
+fr	Le coefficient vaut un virgule vingt et un dans ce modèle.	Le coefficient vaut 1,21 dans ce modèle.	PASS	split number: decimal part said as vingt et un
+fr	Le coefficient vaut un virgule vingt et un dans ce modèle.	Le coefficient vaut 1,2 et 1 dans ce modèle.	FAIL	split number (numbers): 1,2 et 1 is 1,2 then 1
+fr	Le coefficient vaut un virgule vingt et un dans ce modèle.	Le coefficient vaut 1 virgule 20 et 1 dans ce modèle.	PASS	split number: virgule then 20 et 1
+fr	Le coefficient vaut un virgule vingt et un dans ce modèle.	Le coefficient vaut 1,20 et 1 dans ce modèle.	PASS	known gap: digits after the decimal comma are one group, not continued by et 1; qc_accept
+fr	Le coefficient vaut zéro virgule quatre-vingt-dix dans ce modèle.	Le coefficient vaut 0,90 dans ce modèle.	PASS	split number: decimal part quatre-vingt-dix
+fr	Le coefficient vaut zéro virgule quatre-vingt-dix dans ce modèle.	Le coefficient vaut 0 virgule 4 20 10 dans ce modèle.	PASS	split number: decimal part written 4 20 10
+fr	Le coefficient vaut zéro virgule soixante et onze dans ce modèle.	Le coefficient vaut 0,71 dans ce modèle.	PASS	split number: decimal soixante et onze
+fr	Le coefficient vaut zéro virgule soixante et onze dans ce modèle.	Le coefficient vaut 0,61 dans ce modèle.	FAIL	split number (numbers): 0,61 for 0,71
+fr	On classe ce point avec les k-nn.	On classe ce point avec les KNN.	PASS	spelt: letters glued	{"k-nn": "ka-ène-ène"}
+fr	On classe ce point avec les k-nn.	On classe ce point avec les K N N.	PASS	spelt: letters spaced	{"k-nn": "ka-ène-ène"}
+fr	On classe ce point avec les k-nn.	On classe ce point avec les k.n.n.	PASS	spelt: letters dotted	{"k-nn": "ka-ène-ène"}
+fr	On classe ce point avec les k-nn.	On classe ce point avec les knn.	PASS	spelt: lowercase	{"k-nn": "ka-ène-ène"}
+fr	On classe ce point avec les k-nn.	On classe ce point avec les K-NN.	PASS	spelt: as written	{"k-nn": "ka-ène-ène"}
+fr	Avec les k-nn.	Avec les KMN.	FAIL	spelt: another letter (a short sentence: heard exactly)	{"k-nn": "ka-ène-ène"}
+fr	On classe ce point avec les k-nn.	On classe ce point avec les K N M.	FAIL	spelt: another letter, spaced	{"k-nn": "ka-ène-ène"}
+fr	Avec les k-nn.	Avec les canines.	FAIL	spelt: a word, not the letters	{"k-nn": "ka-ène-ène"}
+fr	Les k-nn.	Les KNN.	PASS	spelt: short sentence heard exactly once the letters are one word	{"k-nn": "ka-ène-ène"}
+fr	Les k-nn.	Les KMN.	FAIL	spelt: short sentence, another letter	{"k-nn": "ka-ène-ène"}
+fr	Les k-nn.	Les KNN.	FAIL	spelt (no entry): without the entry, KNN is one word for two	
+fr	Les observations sont i.i.d.	Les observations sont IID.	PASS	spelt: i.i.d. heard IID	{"i.i.d.": "i, i, dé"}
+fr	Les observations sont i.i.d.	Les observations sont I.I.D.	PASS	spelt: dotted capitals	{"i.i.d.": "i, i, dé"}
+fr	Les observations sont i.i.d.	Les observations sont i i d.	PASS	spelt: spaced	{"i.i.d.": "i, i, dé"}
+fr	Les observations sont i.i.d.	Les observations sont idées.	FAIL	spelt: a word, not the letters	{"i.i.d.": "i, i, dé"}
+fr	Les observations sont i.i.d.	Les observations sont IIT.	FAIL	spelt: another letter	{"i.i.d.": "i, i, dé"}
+fr	Les observations sont i.i.d., et on estime les k-nn.	Les observations sont IID, et on estime les K.N.N.	PASS	spelt: two entries in one sentence	{"i.i.d.": "i, i, dé", "k-nn": "ka-ène-ène"}
+fr	On compare la ACP et les k-nn.	On compare la ACP et les KNN.	PASS	spelt: another abbreviation left alone	{"k-nn": "ka-ène-ène"}
+en	The draws are i.i.d. here.	The draws are IID here.	PASS	spelt: english	{"i.i.d.": "eye eye dee"}
+en	The draws are i.i.d. here.	The draws are I I D here.	PASS	spelt: english, spaced	{"i.i.d.": "eye eye dee"}
+en	The draws are i.i.d.	The draws are IIT.	FAIL	spelt: english, another letter	{"i.i.d.": "eye eye dee"}
+en	We fit a k-NN model.	We fit a KNN model.	PASS	spelt: english k-NN	{"k-NN": "kay en en"}
+en	We fit a k-NN model.	We fit a K NN model.	PASS	spelt: english, letters apart	{"k-NN": "kay en en"}

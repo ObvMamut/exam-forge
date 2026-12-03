@@ -98,6 +98,7 @@ def check_clip(
     max_wer: float,
     rate: float,
     median_rate: float,
+    spelt: Sequence[str] = (),
 ) -> tuple[float, str | None]:
     """Check a clip; return its WER and why it fails (None when it passes).
 
@@ -107,9 +108,13 @@ def check_clip(
     the WER), when its WER is above ``max_wer``, when a sentence of at most three tokens
     is not heard exactly, or when its speaking ``rate`` is outside 0.5x-1.8x
     ``median_rate`` (a ``median_rate`` of 0, with no clip measured, skips that rule).
+
+    ``spelt`` holds the letters the narration spells out (``spelt_letters``): in every
+    text, the words that spell one of them, glued, spaced or dotted ("KNN", "K N N",
+    "k.n.n.", the written "k-nn"), are one word.
     """
-    got = tokens(heard, lang)
-    said = [tokens(text, lang) for text in expected]
+    got = _spelt(tokens(heard, lang), spelt)
+    said = [_spelt(tokens(text, lang), spelt) for text in expected]
     closest = min(said, key=lambda s: (_numbers(s) != _numbers(got), wer(s, got)))
     error = wer(closest, got)
     if _numbers(closest) != _numbers(got):
@@ -124,6 +129,52 @@ def check_clip(
     if median_rate > 0 and not 0.5 * median_rate <= rate <= 1.8 * median_rate:
         return error, f"speaking rate {rate / median_rate:.2f}x the median (0.5x-1.8x allowed)"
     return error, None
+
+
+def letter_names(spoken: str, lang: str) -> str | None:
+    """The letters ``spoken`` spells, when it is only letter names, two at least ("ka-ène-
+    ène": "knn"; "i, i, dé": "iid"; "eye eye dee": "iid"); None otherwise."""
+    language = _LANGUAGES.get(lang)
+    found = tokens(spoken, lang) if language else []
+    if any(token.kind != "word" for token in found):
+        return None
+    words, letters, i = [token.word for token in found], "", 0
+    while i < len(words):
+        two = " ".join(words[i:i + 2])
+        if i + 1 < len(words) and two in language.letters:
+            letters, i = letters + language.letters[two], i + 2
+        elif words[i] in language.letters or len(words[i]) == 1:
+            letters, i = letters + language.letters.get(words[i], words[i]), i + 1
+        else:
+            return None
+    return letters if len(letters) >= 2 else None
+
+
+def spelt_letters(pronunciation: dict[str, str], lang: str) -> list[str]:
+    """The letters spelt by the ``pronunciation`` entries whose spoken form is letter
+    names (``k-nn: ka-ène-ène`` spells "knn"), for ``check_clip``'s ``spelt``."""
+    return [letters for value in pronunciation.values() if (letters := letter_names(value, lang))]
+
+
+def _spelt(found: list[Token], spelt: Sequence[str]) -> list[Token]:
+    """``found`` with each run of words that spells one of ``spelt`` made one word."""
+    if not spelt:
+        return found
+    out: list[Token] = []
+    i = 0
+    while i < len(found):
+        for letters in spelt:
+            joined, j = "", i
+            while j < len(found) and found[j].kind == "word" and len(joined) < len(letters):
+                joined, j = joined + found[j].word, j + 1
+            if joined == letters:
+                out.append(_word(letters))
+                i = j
+                break
+        else:
+            out.append(found[i])
+            i += 1
+    return out
 
 
 def _numbers(found: list[Token]) -> list[Token]:
@@ -181,6 +232,10 @@ class _Language:
     ordinals: dict[str, str]  # irregular ordinals: their cardinal word
     denominators: dict[str, int]  # fraction words that are not ordinals
     least_denominator: int  # the smallest ordinal that is a fraction after a cardinal
+    # Values the transcriber may write in digits inside a compound number it writes apart
+    # ("20 et 1", "4 20"): the number word each stands for.
+    apart: dict[int, str]
+    letters: dict[str, str]  # letter names, one or two words: "ka" is k, "i grec" y
 
     @functools.cached_property
     def vocabulary(self) -> frozenset[str]:
@@ -273,6 +328,22 @@ _FRENCH = _Language(
         "demi": 2, "demie": 2, "demis": 2, "demies": 2, "tiers": 3, "quart": 4, "quarts": 4,
     },
     least_denominator=5,
+    apart={
+        **{n: word for n, word in enumerate(
+            "zero un deux trois quatre cinq six sept huit neuf dix onze douze treize "
+            "quatorze quinze seize".split()
+        )},
+        20: "vingt", 30: "trente", 40: "quarante", 50: "cinquante", 60: "soixante",
+        100: "cent", 1000: "mille",
+    },
+    letters={
+        "a": "a", "be": "b", "ce": "c", "de": "d", "e": "e", "eu": "e", "ef": "f", "effe": "f",
+        "ge": "g", "ache": "h", "i": "i", "ji": "j", "ka": "k", "el": "l", "elle": "l",
+        "em": "m", "emme": "m", "en": "n", "ene": "n", "enne": "n", "o": "o", "pe": "p",
+        "ku": "q", "qu": "q", "er": "r", "erre": "r", "es": "s", "esse": "s", "te": "t",
+        "u": "u", "ve": "v", "double ve": "w", "ix": "x", "ixe": "x", "iks": "x",
+        "i grec": "y", "igrec": "y", "zed": "z", "zede": "z",
+    },
 )
 
 _ENGLISH = _Language(
@@ -337,6 +408,16 @@ _ENGLISH = _Language(
     },
     denominators={"half": 2, "halves": 2, "quarter": 4, "quarters": 4},
     least_denominator=3,
+    apart={},
+    letters={
+        "a": "a", "ay": "a", "bee": "b", "be": "b", "cee": "c", "see": "c", "sea": "c",
+        "dee": "d", "ee": "e", "ef": "f", "eff": "f", "gee": "g", "aitch": "h", "haitch": "h",
+        "i": "i", "eye": "i", "jay": "j", "kay": "k", "el": "l", "ell": "l", "em": "m",
+        "en": "n", "o": "o", "oh": "o", "pee": "p", "cue": "q", "queue": "q", "ar": "r",
+        "es": "s", "ess": "s", "tee": "t", "u": "u", "you": "u", "vee": "v",
+        "double u": "w", "double you": "w", "ex": "x", "why": "y", "wye": "y", "zed": "z",
+        "zee": "z",
+    },
 )
 
 _LANGUAGES = {"fr": _FRENCH, "en": _ENGLISH}
@@ -605,7 +686,11 @@ class _Reader:
         self.items = items
         self.lang = lang
         self.language = _LANGUAGES[lang]
-        self.bases = [self._base(item.word) if item.kind == "word" else None for item in items]
+        self.bases = [
+            self._base(item.word) if item.kind == "word"
+            else self._apart(item) if item.kind == "digits" else None
+            for item in items
+        ]
 
     # The item at ``i``: its word, the number word it stands for, whether it is an ordinal.
 
@@ -625,6 +710,25 @@ class _Reader:
         if not count or self.ordinal(count[1] - 1) or self.base(count[1]) not in scale:
             return False
         return not (self.ordinal(count[1]) and self.word(count[1]).endswith("s"))
+
+    def _apart(self, item: _Item) -> tuple[str, bool] | None:
+        """The number word digits stand for inside a number written apart ("20" in
+        "20 et 1" is "vingt"), in a language whose transcriber writes them so."""
+        value = item.value
+        if value == value.to_integral_value() and int(value) in self.language.apart:
+            return self.language.apart[int(value)], False
+        return None
+
+    def written(self, k: int, limit: int) -> tuple[int, int] | None:
+        """Digits at ``k`` that complete a number written apart, below ``limit``: the
+        "200" of "1000 200" (mille deux cents), the "17" of "4 20 17"."""
+        item = self.items[k] if k < len(self.items) else None
+        if not (self.language.apart and item and item.kind == "digits"):
+            return None
+        value = item.value
+        if value == value.to_integral_value() and 0 < value < limit:
+            return int(value), k + 1
+        return None
 
     def _base(self, word: str) -> tuple[str, bool] | None:
         """The number word ``word`` is ("dix-neuvième": "neuf", True), if any."""
@@ -675,13 +779,13 @@ class _Reader:
             return value, j
         # "vingt et un", "soixante et onze"
         k = j + 1 if self.word(j) == "et" and self.base(j + 1) in ("un", "une", "onze") else j
-        rest = self.below_20(k)
+        rest = self.below_20(k) or self.written(k, most + 1)
         if rest and 0 < rest[0] <= most and (k == j or rest[0] in (1, 11)):
             return value + rest[0], rest[1]
         return value, j
 
     def _plus(
-        self, value: int, j: int, part, scale: frozenset[str]
+        self, value: int, j: int, part, scale: frozenset[str], limit: int
     ) -> tuple[int, int]:
         """``value`` plus the number ``part`` reads at ``j`` (after "and" in English,
         unless that number is followed by the same ``scale``: "one hundred and two
@@ -689,7 +793,7 @@ class _Reader:
         if self.ordinal(j - 1):
             return value, j
         k = j + 1 if self.lang == "en" and self.word(j) == "and" else j
-        rest = part(k)
+        rest = part(k) or self.written(k, limit)
         if rest and not (k > j and self.base(rest[1]) in scale):
             return value + rest[0], rest[1]
         return value, j
@@ -708,7 +812,7 @@ class _Reader:
             ):
                 return count
             value, j = count[0] * 100, count[1] + 1
-        return self._plus(value, j, self.below_100, hundred)
+        return self._plus(value, j, self.below_100, hundred, 100)
 
     def below_million(self, i: int) -> tuple[int, int] | None:
         thousand = self.language.thousand
@@ -721,7 +825,7 @@ class _Reader:
             if not self.multiplies(count, thousand) or count[0] < (2 if self.lang == "fr" else 1):
                 return count
             value, j = count[0] * 1000, count[1] + 1
-        return self._plus(value, j, self.below_1000, thousand)
+        return self._plus(value, j, self.below_1000, thousand, 1000)
 
     def cardinal(self, i: int) -> tuple[int, int] | None:
         """The number whose words start at ``i``: "deux millions cinq cent mille"."""
@@ -737,7 +841,7 @@ class _Reader:
                 if self.ordinal(j - 1):
                     return total, j
         if j > i:
-            return self._plus(total, j, self.below_million, frozenset(self.language.scales))
+            return self._plus(total, j, self.below_million, frozenset(self.language.scales), 10**6)
         return self.below_million(i)
 
     # Numbers: cardinals with a decimal part or a scale, fractions, ordinals.
@@ -756,10 +860,10 @@ class _Reader:
         item = self.items[i]
         if item.kind == "ordinal":
             return item.value, i + 1, True
-        if item.kind == "digits":
+        found = self.cardinal(i) if item.kind == "word" or self.bases[i] else None
+        if item.kind == "digits" and not (found and found[1] > i + 1):
             value, end, scalable = item.value, i + 1, True
-        else:
-            found = self.cardinal(i)
+        else:  # words, or digits written apart: "20 et 1", "4 20 10"
             if found is None:
                 return None
             value, end, scalable = Decimal(found[0]), found[1], False
@@ -777,11 +881,11 @@ class _Reader:
 
     def decimal_part(self, k: int) -> tuple[str, int] | None:
         """Digits of a decimal part at ``k``: a cardinal said as one number ("quarante-
-        cinq": "45") or a digit ("quatre", "cinq"), or digits."""
-        if k < len(self.items) and self.items[k].kind == "digits":
+        cinq": "45") or a digit ("quatre", "cinq"), or digits ("45", "4 20 10")."""
+        found = self.below_1000(k) if k < len(self.items) else None
+        if k < len(self.items) and self.items[k].kind == "digits" and not (found and found[1] > k + 1):
             value = self.items[k].value
             return (str(value), k + 1) if value == value.to_integral_value() else None
-        found = self.below_1000(k)
         if found and not self.ordinal(found[1] - 1):
             return str(found[0]), found[1]
         return None
