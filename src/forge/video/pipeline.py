@@ -9,7 +9,7 @@ left alone.
     render/<id>.mp4     silent manim render  (render)
     build/<id>.mp4      muxed, padded scene  (assemble)
     lecture.mp4/.srt    final output         (assemble)
-    frames/<id>_*.png   mid / end stills     (frames)
+    frames/<id>.png     sentence-end frames  (frames)
 """
 
 from __future__ import annotations
@@ -18,13 +18,14 @@ import argparse
 from pathlib import Path
 
 from forge.video.assemble import assemble, srt_cues
+from forge.video.check import check
 from forge.video.frames import frames
 from forge.video.render import render, render_scene
 from forge.video.spec import VideoScene, VideoSpec, load_spec, split_sentences
 from forge.video.tts import tts
 
 __all__ = [
-    "VideoScene", "VideoSpec", "assemble", "build", "frames", "load_spec",
+    "VideoScene", "VideoSpec", "assemble", "build", "check", "frames", "load_spec",
     "register", "render", "render_scene", "split_sentences", "srt_cues", "tts",
 ]
 
@@ -35,6 +36,13 @@ def build(project: Path) -> int:
         if (code := step(project)) != 0:
             return code
     return 0
+
+
+def _jobs(text: str) -> int:
+    n = int(text)
+    if n < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return n
 
 
 def register(sub: argparse._SubParsersAction) -> None:
@@ -48,9 +56,15 @@ def register(sub: argparse._SubParsersAction) -> None:
         return p
 
     add("tts", "synthesize narration with piper", lambda a: tts(a.dir))
-    r = add("render", "render scenes with manim", lambda a: render(a.dir, a.scene))
+    r = add("render", "render scenes with manim",
+            lambda a: render(a.dir, a.scene, a.jobs))
     r.add_argument("--scene", help="render only this scene id")
+    r.add_argument("--jobs", type=_jobs,
+                   help="scenes rendered at once (default: half the CPUs, at most 8)")
     add("assemble", "mux, pad and concatenate into lecture.mp4/.srt",
         lambda a: assemble(a.dir))
-    add("frames", "extract mid and end stills", lambda a: frames(a.dir))
+    add("frames", "contact sheet of each scene's sentence-end frames",
+        lambda a: frames(a.dir))
+    add("check", "list static scenes, play counts and the total duration",
+        lambda a: check(a.dir))
     add("build", "run tts, render, assemble and frames", lambda a: build(a.dir))

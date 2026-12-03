@@ -1,0 +1,642 @@
+"""Tests for the scene base class, the style module, per-scene rendering and frames.
+
+Fast tests need no rendering: cue arithmetic and layout geometry are pure
+functions, ``tex`` only compiles LaTeX, and frames are cut from lavfi clips.
+Slow tests render real scenes with manim; run them with ``-m slow``.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from forge.video.spec import SceneTiming, SentenceTiming, Timings, write_timings
+
+needs_ffmpeg = pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="needs ffmpeg and ffprobe",
+)
+needs_manim_stack = pytest.mark.skipif(
+    importlib.util.find_spec("manim") is None
+    or shutil.which("dvisvgm") is None
+    or shutil.which("ffmpeg") is None,
+    reason="needs manim, dvisvgm and ffmpeg",
+)
+
+TIMING = SceneTiming(duration=6.0, sentences=[
+    SentenceTiming(text="Un.", start=0.0, end=1.2),
+    SentenceTiming(text="Deux.", start=1.6, end=3.5),
+    SentenceTiming(text="Trois.", start=4.0, end=5.0),
+])
+
+
+def _scene_base():
+    pytest.importorskip("manim")
+    from forge.video import scene_base
+
+    return scene_base
+
+
+def _style():
+    pytest.importorskip("manim")
+    from forge.video import style
+
+    return style
+
+
+@pytest.fixture
+def timed_project(tmp_path: Path) -> Path:
+    write_timings(tmp_path, Timings(scenes={"a": TIMING}))
+    return tmp_path
+
+
+# --- cues ----------------------------------------------------------------------
+
+
+def test_cues_are_the_sentence_starts(timed_project):
+    sb = _scene_base()
+    timing = sb.scene_timing(timed_project, "a")
+    assert sb.cues_of(timing) == [0.0, 1.6, 4.0]
+    assert timing.duration == 6.0
+
+
+def test_outside_the_pipeline_one_cue_at_zero(tmp_path):
+    """No FORGE_SCENE_ID: no timings.json needed, a single cue at 0."""
+    sb = _scene_base()
+    assert sb.scene_timing(tmp_path, None) is None
+    assert sb.cues_of(None) == [0.0]
+
+
+def test_a_scene_without_timing_names_the_tts_step(timed_project):
+    sb = _scene_base()
+    with pytest.raises(SystemExit, match="forge video tts"):
+        sb.scene_timing(timed_project, "b")
+    with pytest.raises(SystemExit, match="forge video tts"):
+        sb.scene_timing(timed_project / "nowhere", "a")
+
+
+def test_wait_before_a_cue():
+    sb = _scene_base()
+    assert sb.wait_before(1.6, now=0.5, frame_rate=15) == pytest.approx(1.1)
+    # Less than one frame left, or already past: nothing to wait.
+    assert sb.wait_before(1.6, now=1.56, frame_rate=15) == 0.0
+    assert sb.wait_before(1.6, now=2.0, frame_rate=15) == 0.0
+
+
+def test_run_time_to_a_cue_is_at_least_one_frame():
+    sb = _scene_base()
+    assert sb.run_time_to(4.0, now=1.5, frame_rate=30) == pytest.approx(2.5)
+    assert sb.run_time_to(4.0, now=4.0, frame_rate=30) == pytest.approx(1 / 30)
+    assert sb.run_time_to(4.0, now=5.0, frame_rate=30) == pytest.approx(1 / 30)
+
+
+def test_late_by_allows_one_frame():
+    """manim's clock moves by whole frames, so a cue reached within a frame is on time."""
+    sb = _scene_base()
+    assert sb.late_by(1.6, now=1.6 + 1 / 15, frame_rate=15) == 0.0
+    assert sb.late_by(1.6, now=1.0, frame_rate=15) == 0.0
+    assert sb.late_by(1.6, now=2.1, frame_rate=15) == pytest.approx(0.5)
+
+
+# --- layout ----------------------------------------------------------------------
+
+FRAME = (-7.0, -4.0, 7.0, 4.0)
+
+
+def test_layout_reports_text_cut_by_the_frame_edge():
+    sb = _scene_base()
+    issues = sb.layout_issues([("long line", (-8.0, 0.0, 2.0, 0.5))], FRAME)
+    assert issues == ["text cut by the frame edge: 'long line'"]
+    assert sb.layout_issues([("inside", (-6.0, 0.0, 6.0, 0.5))], FRAME) == []
+
+
+def test_layout_reports_any_text_not_inside_an_unmoved_frame():
+    """At the default camera frame, text off screen is a mistake, wherever its centre."""
+    sb = _scene_base()
+    texts = [
+        ("title", (-3.0, 4.5, 3.0, 5.1)),       # entirely above the frame
+        ("caption", (-8.0, 1.0, -6.6, 1.4)),    # centre outside, corner inside
+        ("label", (1.0, 1.0, 2.0, 1.4)),        # inside
+    ]
+    assert sb.layout_issues(texts, FRAME) == [
+        "text outside the frame: 'title'",
+        "text cut by the frame edge: 'caption'",
+    ]
+
+
+def test_layout_ignores_text_centred_outside_a_moved_frame():
+    """After a zoom or a pan, text around the new view is off screen on purpose."""
+    sb = _scene_base()
+    zoomed = (0.0, 0.0, 4.0, 2.25)
+    texts = [
+        ("title", (-3.0, 3.0, 3.0, 3.6)),       # entirely outside
+        ("caption", (-1.0, 1.0, 0.6, 1.4)),     # centre outside, corner inside
+        ("label", (1.0, 1.0, 2.0, 1.4)),        # inside
+    ]
+    assert sb.layout_issues(texts, zoomed, moved=True) == []
+    # The same label at the zoomed frame's edge is reported.
+    assert sb.layout_issues([("label", (3.0, 1.0, 4.5, 1.4))], zoomed, moved=True) == [
+        "text cut by the frame edge: 'label'"
+    ]
+
+
+def test_layout_margin_counts_as_edge():
+    sb = _scene_base()
+    texts = [("near edge", (5.0, 0.0, 6.95, 0.5))]
+    assert sb.layout_issues(texts, FRAME, margin=0.0) == []
+    assert sb.layout_issues(texts, FRAME, margin=0.1) == [
+        "text cut by the frame edge: 'near edge'"
+    ]
+
+
+def test_layout_reports_overlaps_beyond_tolerance():
+    sb = _scene_base()
+    a = ("a", (0.0, 0.0, 2.0, 1.0))
+    assert sb.layout_issues([a, ("b", (1.0, 0.5, 3.0, 1.5))], FRAME) == [
+        "text overlaps text: 'a' / 'b'"
+    ]
+    # Touching boxes (overlap 0.04) are fine.
+    assert sb.layout_issues([a, ("c", (1.96, 0.0, 3.0, 1.0))], FRAME) == []
+
+
+# --- style -----------------------------------------------------------------------
+
+
+def test_roles_cover_the_contract():
+    style = _style()
+    assert set(style.ROLES) >= {
+        "data", "param", "model", "error", "class0", "class1", "highlight", "muted",
+    }
+    assert all(v.startswith("#") and len(v) == 7 for v in style.ROLES.values())
+    # The six content roles have six different colours, none equal to the highlight.
+    content = [style.ROLES[r] for r in ("data", "param", "model", "error", "class0", "class1")]
+    assert len(set(content + [style.ROLES["highlight"], style.ROLES["muted"]])) == 8
+
+
+def test_palette_is_manims(tmp_path):
+    style = _style()
+    import manim
+
+    for name in ("BLUE", "TEAL", "GREEN", "YELLOW", "RED", "MAROON", "PURPLE", "GREY"):
+        assert getattr(style, name) == getattr(manim, name)
+
+
+def test_isolate_splits_at_role_substrings():
+    style = _style()
+    assert style.isolate(r"\hat\theta = \bar x", [r"\hat\theta", r"\bar x"]) == [
+        r"\hat\theta", "=", r"\bar x",
+    ]
+    # Longest match first, and never inside a control word.
+    assert style.isolate(r"\exp(x_i) + x", ["x", "x_i"]) == [r"\exp(", "x_i", ") +", "x"]
+    assert style.isolate(r"\mu_0 + \mu", [r"\mu"]) == [r"\mu", "_0 +", r"\mu"]
+    assert style.isolate(r"\mul", [r"\mu"]) == [r"\mul"]
+
+
+def test_isolate_keeps_an_accent_with_its_argument():
+    style = _style()
+    assert style.isolate(r"\bar x = \frac{1}{n}\sum x_i", ["x"]) == [
+        r"\bar x", r"= \frac{1}{n}\sum", "x", "_i",
+    ]
+    assert style.isolate(r"\hat\theta = 2", [r"\theta"]) == [r"\hat\theta", "= 2"]
+    assert style.isolate(r"\hat{\theta} + \hat \bar x", [r"\theta", "x"]) == [
+        r"\hat{\theta}", "+", r"\hat \bar x",
+    ]
+    # A symbol is not an accent; a braced first argument of \frac is split inside.
+    assert style.isolate(r"\alpha x", ["x"]) == [r"\alpha", "x"]
+    assert style.isolate(r"\frac{x}{2}", ["x"]) == [r"\frac{", "x", "}{2}"]
+
+
+def test_isolate_leaves_sub_and_superscripts_with_their_base():
+    style = _style()
+    assert style.isolate("x_i", ["i"]) == ["x_i"]
+    assert style.isolate("e^x + x", ["x"]) == ["e^x +", "x"]
+    assert style.isolate(r"\frac x2", ["x"]) == [r"\frac x2"]
+
+
+def test_load_roles_merges_the_course_file(tmp_path):
+    style = _style()
+    project = tmp_path / "videos" / "01-intro"
+    project.mkdir(parents=True)
+    assert style.load_roles(project) == style.ROLES_DEFAULT
+    (tmp_path / "videos" / "video_style.yaml").write_text(
+        "roles:\n  data: BLUE_E\n  param: '#123abc'\n  class2: TEAL_E\n", encoding="utf-8"
+    )
+    roles = style.load_roles(project)
+    assert roles["data"] == "#236B8E"
+    assert roles["param"] == "#123ABC"
+    assert roles["class2"] == "#49A88F"
+    assert roles["error"] == style.ROLES_DEFAULT["error"]
+    # A relative project path resolves before looking one level up.
+    cwd = os.getcwd()
+    try:
+        os.chdir(project)
+        assert style.load_roles(Path(".")) == roles
+    finally:
+        os.chdir(cwd)
+
+
+@pytest.mark.parametrize("text, match", [
+    ("roles:\n  data: bleu\n", "bleu"),
+    ("colours:\n  data: BLUE\n", "colours"),
+])
+def test_load_roles_rejects_bad_files(tmp_path, text, match):
+    style = _style()
+    project = tmp_path / "p"
+    project.mkdir()
+    (tmp_path / "video_style.yaml").write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match=match):
+        style.load_roles(project)
+
+
+@pytest.fixture
+def restore_style():
+    """Global manim config, the role table and Table's defaults, restored after."""
+    style = _style()
+    from manim import tempconfig
+
+    saved = dict(style.ROLES)
+    with tempconfig({}):
+        yield style
+    style.ROLES.clear()
+    style.ROLES.update(saved)
+
+
+@pytest.fixture
+def styled(restore_style, tmp_path, monkeypatch):
+    """apply_style() runs inside ``tmp_path/p``: the course style file is ``tmp_path/video_style.yaml``."""
+    (tmp_path / "p").mkdir()
+    monkeypatch.chdir(tmp_path / "p")
+    return restore_style
+
+
+def test_apply_style(styled, tmp_path):
+    from manim import Table, Tex, config
+
+    (tmp_path / "video_style.yaml").write_text("roles:\n  data: BLUE_E\n")
+    styled.apply_style()
+    assert config.background_color.to_hex() == styled.BG
+    assert r"\usepackage[T1]{fontenc}" in config.tex_template.preamble
+    assert r"\usepackage{lmodern}" in config.tex_template.preamble
+    assert styled.ROLES["data"] == "#236B8E"
+    # manim's own Table keeps its Pango cells: old scenes put % or _ in them.
+    assert not isinstance(Table([["10%", "x_1"]]).get_entries()[0], Tex)
+
+
+def test_table_has_latex_cells_and_labels(styled):
+    from manim import Table, Tex
+
+    styled.apply_style()
+    t = styled.table([["a", "b"], ["1", "2"]], col_labels=["gauche", "droite"],
+                     row_labels=["un", "deux"])
+    assert isinstance(t, Table)
+    assert all(isinstance(e, Tex) for e in t.get_entries())
+    assert {e.tex_string for e in t.get_col_labels()} == {"gauche", "droite"}
+    assert {e.tex_string for e in t.get_row_labels()} == {"un", "deux"}
+
+
+def test_tex_colours_role_parts_and_keeps_them_matchable(styled):
+    from manim import ManimColor, MathTex, TransformMatchingTex
+
+    styled.apply_style()
+    a = styled.tex(r"\hat\theta = \bar x", roles={r"\hat\theta": "param", r"\bar x": "data"})
+    b = styled.tex(r"\hat\theta", "=", r"\frac{1}{n}\sum x_i", roles={r"\hat\theta": "param"})
+    assert isinstance(a, MathTex)
+    assert [p.tex_string for p in a.submobjects] == [r"\hat\theta", "=", r"\bar x"]
+    assert a.tex_to_color_map == {
+        r"\hat\theta": styled.ROLES["param"], r"\bar x": styled.ROLES["data"],
+    }
+    assert a[0].get_color() == ManimColor(styled.ROLES["param"])
+    assert a[2].get_color() == ManimColor(styled.ROLES["data"])
+    assert a[1].get_color() == ManimColor("#FFFFFF")
+    keys = TransformMatchingTex.get_mobject_key
+    shared = {keys(p) for p in a.submobjects} & {keys(p) for p in b.submobjects}
+    assert shared == {r"\hat\theta", "="}
+
+
+@pytest.mark.parametrize("parts, roles, coloured", [
+    ([r"\bar x = \frac{1}{n}\sum x_i"], {"x": "data"}, {r"\bar x": "data", "x": "data"}),
+    ([r"\hat\theta = 2"], {r"\theta": "param"}, {r"\hat\theta": "param"}),
+    (["x_i"], {"i": "data"}, {}),
+])
+def test_tex_compiles_accents_and_scripts(styled, parts, roles, coloured):
+    from manim import ManimColor, TransformMatchingTex
+
+    styled.apply_style()
+    formula = styled.tex(*parts, roles=roles)
+    got = {p.tex_string: p.get_color() for p in formula.submobjects
+           if p.tex_string in formula.tex_to_color_map}
+    assert got == {s: ManimColor(styled.ROLES[r]) for s, r in coloured.items()}
+    for part in coloured:  # the accent and its argument travel as one part
+        other = styled.tex(part, "+ 1", roles={part: "highlight"})
+        key = TransformMatchingTex.get_mobject_key
+        assert key(other[0]) in {key(p) for p in formula.submobjects}
+
+
+def test_tex_rejects_unknown_roles_and_absent_substrings(styled):
+    with pytest.raises(KeyError, match="parameter"):
+        styled.tex("x", roles={"x": "parameter"})
+    with pytest.raises(ValueError, match=r"\\bar y"):
+        styled.tex("x", roles={r"\bar y": "data"})
+    with pytest.raises(ValueError, match="x"):  # only inside a control word
+        styled.tex(r"\exp(1)", roles={"x": "data"})
+
+
+def test_text_is_latex(styled):
+    from manim import Tex
+
+    t = styled.text("Moyenne empirique", styled.SMALL)
+    assert isinstance(t, Tex)
+    assert t.font_size == pytest.approx(styled.SMALL)
+
+
+def test_lesson_reads_its_cues(restore_style, timed_project, monkeypatch):
+    sb = _scene_base()
+    from manim import config
+
+    monkeypatch.chdir(timed_project)
+    monkeypatch.setenv("FORGE_SCENE_ID", "a")
+    config.dry_run = True
+    scene = sb.Lesson()
+    assert scene.cues == [0.0, 1.6, 4.0]
+    assert scene.budget == 6.0
+    assert scene.scene_id == "a"
+    assert scene.camera.background_color.to_hex() == restore_style.BG
+    monkeypatch.delenv("FORGE_SCENE_ID")
+    alone = sb.Lesson()
+    assert (alone.cues, alone.budget, alone.scene_id) == ([0.0], 0.0, "Lesson")
+    # Alone, no cue lies ahead to aim at: a beat lasts DEFAULT_BEAT, even beat(0).
+    assert alone.until(0) == alone.until(3) == sb.DEFAULT_BEAT
+    assert sb.NarratedScene is sb.Lesson
+
+
+# --- render: staleness ---------------------------------------------------------------
+
+
+def _rendered(project: Path, scene_id: str, timing: SceneTiming) -> None:
+    (project / "scenes.py").write_text("# scenes\n")
+    (project / "render").mkdir(exist_ok=True)
+    (project / "render" / f"{scene_id}.mp4").write_bytes(b"x")
+    (project / "render" / f"{scene_id}.json").write_text(timing.model_dump_json())
+    old = 1_000_000_000
+    os.utime(project / "scenes.py", ns=(old, old))
+
+
+def test_fresh_render_is_not_stale(tmp_path):
+    from forge.video.render import is_stale
+
+    _rendered(tmp_path, "a", TIMING)
+    assert not is_stale(tmp_path, "a", TIMING)
+
+
+def test_missing_render_or_dump_is_stale(tmp_path):
+    from forge.video.render import is_stale
+
+    _rendered(tmp_path, "a", TIMING)
+    assert is_stale(tmp_path, "b", TIMING)
+    (tmp_path / "render" / "a.json").unlink()
+    assert is_stale(tmp_path, "a", TIMING)
+
+
+def test_newer_scenes_py_or_style_makes_a_render_stale(tmp_path):
+    from forge.video.render import is_stale
+
+    project = tmp_path / "p"
+    project.mkdir()
+    _rendered(project, "a", TIMING)
+    (tmp_path / "video_style.yaml").write_text("roles: {}\n")
+    assert is_stale(project, "a", TIMING)
+    os.utime(tmp_path / "video_style.yaml", ns=(1, 1))
+    assert not is_stale(project, "a", TIMING)
+    os.utime(project / "scenes.py")
+    assert is_stale(project, "a", TIMING)
+
+
+def test_changed_timing_makes_only_that_scene_stale(tmp_path):
+    from forge.video.render import is_stale
+
+    other = SceneTiming(duration=2.0, sentences=[SentenceTiming(text="X.", start=0, end=1)])
+    _rendered(tmp_path, "a", TIMING)
+    (tmp_path / "render" / "b.mp4").write_bytes(b"x")
+    (tmp_path / "render" / "b.json").write_text(other.model_dump_json())
+    edited = TIMING.model_copy(update={"duration": 6.5})
+    assert is_stale(tmp_path, "a", edited)
+    assert not is_stale(tmp_path, "b", other)
+
+
+def test_default_jobs_is_half_the_cpus_capped(monkeypatch):
+    from forge.video import render
+
+    for cpus, jobs in ((None, 1), (1, 1), (6, 3), (32, 8)):
+        monkeypatch.setattr(render.os, "cpu_count", lambda c=cpus: c)
+        assert render.default_jobs() == jobs
+
+
+@pytest.mark.parametrize("value", ["0", "-2", "two"])
+def test_render_jobs_must_be_a_positive_integer(tmp_path, capsys, value):
+    from forge.cli import main
+
+    with pytest.raises(SystemExit) as exit_:
+        main(["video", "render", str(tmp_path), "--jobs", value])
+    assert exit_.value.code == 2
+    assert "--jobs" in capsys.readouterr().err
+
+
+def test_render_jobs_reaches_render(tmp_path, monkeypatch):
+    from forge.cli import main
+    from forge.video import pipeline
+
+    seen = []
+    monkeypatch.setattr(pipeline, "render", lambda d, scene, jobs: seen.append(jobs) or 0)
+    assert main(["video", "render", str(tmp_path), "--jobs", "3"]) == 0
+    assert seen == [3]
+
+
+def test_render_without_timing_for_a_scene_names_tts(tmp_path, capsys):
+    from forge.video.render import render
+
+    (tmp_path / "video.yaml").write_text(
+        "title: T\nscenes:\n  - id: a\n    cls: A\n    narration: Un.\n"
+    )
+    write_timings(tmp_path, Timings(scenes={}))
+    assert render(tmp_path) == 1
+    assert "forge video tts" in capsys.readouterr().err
+
+
+# --- frames --------------------------------------------------------------------------
+
+
+def test_frame_times_before_each_sentence_end_and_the_last_frame():
+    from forge.video.frames import frame_times
+
+    assert frame_times(TIMING, length=6.0) == pytest.approx([1.1, 3.4, 4.9, 5.9])
+    # A render shorter than the narration: no seek past the end.
+    assert frame_times(TIMING, length=4.0) == pytest.approx([1.1, 3.4, 3.9, 3.9])
+
+
+def _clip(path: Path, seconds: float) -> None:
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+         f"testsrc=size=320x180:rate=15:duration={seconds}",
+         "-pix_fmt", "yuv420p", str(path)],
+        check=True,
+    )
+
+
+def _size(path: Path) -> tuple[int, int]:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+         "stream=width,height", "-of", "csv=p=0", str(path)],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    w, h = out.strip().split(",")
+    return int(w), int(h)
+
+
+@needs_ffmpeg
+def test_contact_sheet_tiles_four_columns_of_640px(tmp_path):
+    from forge.video.frames import GAP, contact_sheet
+
+    clip = tmp_path / "a.mp4"
+    _clip(clip, 3)
+    out = tmp_path / "sheet.png"
+    contact_sheet(clip, [0.2, 0.9, 1.5, 2.1, 2.8], out)
+    # 5 frames: 4 columns, 2 rows of 640x360 tiles.
+    assert _size(out) == (4 * 640 + 3 * GAP, 2 * 360 + GAP)
+    contact_sheet(clip, [0.2, 2.8], out)
+    assert _size(out) == (2 * 640 + GAP, 360)
+
+
+@needs_ffmpeg
+def test_frames_writes_one_sheet_per_scene_and_skips_fresh_ones(tmp_path):
+    from forge.video.frames import GAP, frames
+
+    (tmp_path / "video.yaml").write_text(
+        "title: T\nscenes:\n  - id: a\n    cls: A\n    narration: Un. Deux. Trois.\n"
+    )
+    write_timings(tmp_path, Timings(scenes={"a": TIMING}))
+    (tmp_path / "render").mkdir()
+    _clip(tmp_path / "render" / "a.mp4", 6)
+    assert frames(tmp_path) == 0
+    sheet = tmp_path / "frames" / "a.png"
+    assert _size(sheet) == (4 * 640 + 3 * GAP, 360)
+    before = sheet.stat().st_mtime_ns
+    assert frames(tmp_path) == 0
+    assert sheet.stat().st_mtime_ns == before
+
+
+# --- slow: real renders ----------------------------------------------------------------
+
+_SCENES = textwrap.dedent(
+    """
+    from manim import *
+    from forge.video.scene_base import Lesson, NarratedScene
+    from forge.video.style import ROLES, tex, text
+
+
+    class Good(Lesson):
+        def construct(self):
+            # The zoom crops the title out: on purpose, so not a finding.
+            self.add(text("Titre").to_edge(UP))
+            eq = tex(r"\\hat\\theta = \\bar x", roles={r"\\hat\\theta": "param", r"\\bar x": "data"})
+            self.beat(1, Write(eq))
+            self.at(2)
+            self.play(self.camera.frame.animate.scale(0.5).move_to(eq), run_time=0.5)
+            self.finish()
+
+
+    class Crowded(Lesson):
+        def construct(self):
+            a = text("Premier texte")
+            b = text("Second texte").move_to(a.get_center() + 0.1 * RIGHT)
+            far = text("Une ligne bien trop longue pour tenir dans le cadre de la vid\\\\'eo").scale(2)
+            off = text("Hors champ").move_to(9 * RIGHT)
+            self.play(FadeIn(a), FadeIn(b), FadeIn(far), FadeIn(off), run_time=2.5)
+            self.at(1)
+            self.beat(1, FadeOut(b))
+            self.finish()
+
+
+    class Old(NarratedScene):
+        # An old template scene: its own layout check prints to stdout.
+        def construct(self):
+            print("LAYOUT Old t=0.0: off-frame 'old text'")
+            self.play(FadeIn(Square()), run_time=0.5)
+            self.finish()
+
+
+    class Broken(Lesson):
+        def construct(self):
+            raise RuntimeError("boom in Broken")
+    """
+)
+
+
+def _project(tmp_path: Path, scenes: list[tuple[str, str]]) -> Path:
+    (tmp_path / "video.yaml").write_text(
+        "title: T\nquality: l\nscenes:\n" + "".join(
+            f"  - id: {i}\n    cls: {c}\n    narration: Un. Deux. Trois.\n" for i, c in scenes
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "scenes.py").write_text(_SCENES, encoding="utf-8")
+    write_timings(tmp_path, Timings(scenes={i: TIMING for i, _ in scenes}))
+    return tmp_path
+
+
+def _duration(path: Path) -> float:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "csv=p=0", str(path)],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    return float(out.strip())
+
+
+@pytest.mark.slow
+@needs_manim_stack
+def test_render_in_parallel_reports_failures_and_warnings(tmp_path, capsys):
+    from forge.video.render import render
+
+    project = _project(
+        tmp_path, [("good", "Good"), ("crowded", "Crowded"), ("old", "Old"), ("broken", "Broken")]
+    )
+    assert render(project, jobs=4) == 1
+    captured = capsys.readouterr()
+    out = captured.out + captured.err
+    assert "boom in Broken" in out
+    assert "LAYOUT crowded" in out and "overlaps" in out and "cut by the frame edge" in out
+    assert "LAYOUT crowded t=2.5s: text outside the frame: 'Hors champ'" in out
+    assert "  LAYOUT Old t=0.0: off-frame 'old text'" in out
+    # Cue 1 is at 1.6 s, reached after a 2.5 s play; the beat after it has no time left.
+    assert "LATE crowded t=2.5s: cue 1 (1.6s) reached 0.9s late" in out
+    assert "LATE crowded t=2.5s: beat 1 starts at 2.5s, too late" in out
+    assert "LAYOUT good" not in out and "LATE good" not in out
+    for scene in ("good", "crowded"):
+        assert _duration(project / "render" / f"{scene}.mp4") == pytest.approx(6.0, abs=0.15)
+        assert json.loads((project / "render" / f"{scene}.json").read_text()) == TIMING.model_dump()
+    assert not (project / "render" / "broken.mp4").exists()
+    # A fresh scene is not rendered again.
+    assert render(project, only="good") == 0
+    assert "render: good" not in capsys.readouterr().out
+
+
+@pytest.mark.slow
+@needs_manim_stack
+def test_lesson_renders_alone_with_manim(tmp_path):
+    """Outside the pipeline: no FORGE_SCENE_ID, no timings.json."""
+    from forge.video.util import _run
+    import sys
+
+    (tmp_path / "scenes.py").write_text(_SCENES, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if k != "FORGE_SCENE_ID"}
+    _run([sys.executable, "-m", "manim", "-ql", "--disable_caching", "--progress_bar", "none",
+          "--media_dir", str(tmp_path / "media"), "scenes.py", "Good"],
+         cwd=tmp_path, env=env, capture_output=True)
+    assert list((tmp_path / "media").glob("videos/scenes/*/Good.mp4"))

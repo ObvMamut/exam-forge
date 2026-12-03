@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 from pathlib import Path
 
@@ -39,10 +38,3 @@ def _probe(path: Path) -> float:
         check=True, capture_output=True, text=True,
     ).stdout
     return float(out.strip())
-
-
-def _read_durations(project: Path) -> dict[str, float]:
-    path = project / "durations.json"
-    if not path.exists():
-        raise SystemExit(f"{path} missing: run `forge video tts {project}` first")
-    return json.loads(path.read_text(encoding="utf-8"))

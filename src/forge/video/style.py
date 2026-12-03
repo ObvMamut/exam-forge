@@ -1,0 +1,281 @@
+"""The look of forge videos: a near-black background, LaTeX text, colours by role.
+
+A colour stands for one kind of object across a course's videos: the role table
+``ROLES`` maps ``data``, ``param``, ``model``, ``error``, ``class0``, ``class1``,
+``highlight`` and ``muted`` to a colour. A course overrides or adds roles in
+``video_style.yaml`` next to its video projects (``videos/video_style.yaml`` for
+``videos/NN-slug``)::
+
+    roles:
+      data: BLUE_D          # a manim colour name
+      class2: "#49A88F"     # or a hex colour
+
+``apply_style()`` sets the background, the LaTeX template and the role table;
+``tex``, ``text`` and ``table`` build formulas, text and tables in LaTeX.
+``Lesson`` calls it, so a scene file need not. Read ``ROLES[...]`` when a
+mobject is built, not in a default argument: the course file is merged in place
+when the scene starts.
+
+    eq = tex(r"\\hat\\theta = \\bar x", roles={r"\\hat\\theta": "param", r"\\bar x": "data"})
+    dots = VGroup(*(Dot(p, color=ROLES["data"]) for p in points))
+    label = text("Moyenne empirique", SMALL)
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import yaml
+from manim import (
+    BLUE, GREEN, GREY, MAROON, PURPLE, RED, TEAL, YELLOW,
+    ManimColor, MathTex, Table, Tex, TexTemplate, config,
+)
+from manim.utils.color import manim_colors
+from pydantic import BaseModel, ConfigDict, field_validator
+
+__all__ = [
+    "BG", "BLUE", "BODY", "GREEN", "GREY", "MAROON", "PURPLE", "RED", "ROLES",
+    "ROLES_DEFAULT", "SMALL", "TEAL", "YELLOW", "apply_style", "isolate",
+    "load_roles", "table", "tex", "text",
+]
+
+# A very dark neutral grey rather than manim's pure black: anti-aliased glyph
+# edges against #000 read harsh and the frame looks like a void; a neutral
+# grey keeps the hues true. Light enough to be seen as a surface, dark enough
+# that every role colour keeps a contrast ratio of at least 4.5:1 against it.
+BG = "#161616"
+
+# Font sizes (manim's default is 48). Never go below SMALL: at 720p smaller
+# text blurs.
+BODY = 36
+SMALL = 28
+
+# One colour per role, from manim's 3Blue1Brown palette. The seven roles that
+# carry a hue take seven different hue families; shades are picked so that
+# every pair stays apart in lightness as well as hue. Under a simulation of
+# full deuteranopia and protanopia (Machado et al. 2009) the six content roles
+# stay at least 10 CIEDE2000 units apart, every role at least 8.9; on BG every
+# role has a contrast ratio of 4.6:1 or more.
+ROLES_DEFAULT: dict[str, str] = {
+    "data": manim_colors.BLUE_C.to_hex(),       # observations: points, bars, samples
+    "param": manim_colors.MAROON_B.to_hex(),    # parameters and their values: theta, a, b
+    "model": manim_colors.TEAL_A.to_hex(),      # fitted curves, densities, decision rules
+    "error": manim_colors.RED_C.to_hex(),       # residuals, error areas, misclassified
+    "class0": manim_colors.PURPLE_C.to_hex(),   # first group / class
+    "class1": manim_colors.GREEN_B.to_hex(),    # second group / class
+    "highlight": manim_colors.YELLOW_C.to_hex(),  # what the narration points at now
+    "muted": manim_colors.GREY_C.to_hex(),      # context: axes notes, earlier steps
+}
+ROLES: dict[str, str] = dict(ROLES_DEFAULT)
+
+# T1 + lmodern: accented letters are real glyphs, and text-mode < > print as
+# < > (the default OT1 encoding prints them as ¡ ¿).
+_PREAMBLE = "\\usepackage[T1]{fontenc}\n\\usepackage{lmodern}"
+
+_HEX = re.compile(r"#[0-9A-Fa-f]{6}")
+
+
+class _CourseStyle(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    roles: dict[str, str] = {}
+
+    @field_validator("roles")
+    @classmethod
+    def _colours(cls, roles: dict[str, str]) -> dict[str, str]:
+        return {role: _hex(value) for role, value in roles.items()}
+
+
+def _hex(value: str) -> str:
+    if _HEX.fullmatch(value):
+        return value.upper()
+    colour = getattr(manim_colors, value, None)
+    if isinstance(colour, ManimColor):
+        return colour.to_hex()
+    raise ValueError(f"{value!r} is neither #RRGGBB nor a manim colour name such as BLUE_D")
+
+
+def load_roles(project: Path) -> dict[str, str]:
+    """The default roles, merged with ``<project>/../video_style.yaml`` when present."""
+    path = project.resolve().parent / "video_style.yaml"
+    roles = dict(ROLES_DEFAULT)
+    if path.exists():
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        try:
+            roles.update(_CourseStyle.model_validate(data).roles)
+        except ValueError as e:  # pydantic's ValidationError; name the file
+            raise ValueError(f"{path}: {e}") from e
+    return roles
+
+
+def apply_style() -> None:
+    """Background, LaTeX template and the course's role colours.
+
+    Idempotent. Uses the working directory as the video project, as the
+    pipeline runs manim there. manim's own ``Table`` keeps its Pango cells
+    (old scenes put ``%`` or ``_`` in them); ``table()`` builds LaTeX ones.
+    """
+    config.background_color = BG
+    template = TexTemplate()
+    template.add_to_preamble(_PREAMBLE)
+    config.tex_template = template
+    roles = load_roles(Path.cwd())
+    ROLES.clear()
+    ROLES.update(roles)
+
+
+# Control words that take the next token or group as their one argument:
+# a role substring right after one stays with it (``\bar x``), or LaTeX would
+# get the part boundary as the argument.
+_ONE_ARGUMENT = frozenset("""
+    hat widehat check widecheck tilde widetilde acute grave dot ddot dddot ddddot
+    breve bar vec mathring overline underline overrightarrow overleftarrow
+    overleftrightarrow underrightarrow underleftarrow underleftrightarrow
+    overbrace underbrace boldsymbol bm pmb mathbf mathrm mathit mathsf mathtt
+    mathcal mathbb mathfrak mathscr mathnormal operatorname text textrm textbf
+    textit textsf texttt textnormal mbox sqrt cancel bcancel xcancel boxed
+""".split())
+# Control words with two arguments: an unbraced first argument cannot be cut
+# out, so such an occurrence is not isolated.
+_TWO_ARGUMENTS = frozenset(
+    "frac dfrac tfrac cfrac binom dbinom tbinom overset underset stackrel".split()
+)
+_WORD_BEFORE = re.compile(r"\\([A-Za-z]+)\s*\Z")
+_WORD_BRACE_BEFORE = re.compile(r"\\([A-Za-z]+)\s*\{\s*\Z")
+_BRACE_AFTER = re.compile(r"\s*\}")
+
+
+def _inside_control_word(tex: str, start: int, end: int) -> bool:
+    """Whether ``tex[start:end]`` cuts through a control word such as ``\\exp``."""
+    if tex[start].isalpha() and re.search(r"\\[A-Za-z]*\Z", tex[:start]):
+        return True
+    return (
+        end < len(tex) and tex[end].isalpha()
+        and re.search(r"\\[A-Za-z]+\Z", tex[start:end]) is not None
+    )
+
+
+def _trim(fragment: str) -> str:
+    out = fragment.strip()
+    # Keep the space of a control space ("\ ") at the end.
+    if out.endswith("\\") and len(out) < len(fragment.lstrip()):
+        out += " "
+    return out
+
+
+def _split(tex: str, substrings: list[str]) -> tuple[list[tuple[str, str | None]], set[str]]:
+    """Fragments of ``tex``, each with the substring it isolates (or None).
+
+    Also returns the substrings seen only where they cannot be isolated: as a
+    subscript or superscript, or as the unbraced first argument of ``\\frac``.
+    """
+    ordered = sorted({s for s in substrings if s}, key=len, reverse=True)
+    out: list[tuple[str, str | None]] = []
+    kept: set[str] = set()
+    start = pos = 0
+    while pos < len(tex):
+        hit = next(
+            (s for s in ordered
+             if tex.startswith(s, pos) and not _inside_control_word(tex, pos, pos + len(s))),
+            None,
+        )
+        if hit is None:
+            pos += 1
+            continue
+        begin, end = pos, pos + len(hit)
+        word = _WORD_BEFORE.search(tex, start, begin)
+        if tex[start:begin].rstrip().endswith(("_", "^")) or (word and word[1] in _TWO_ARGUMENTS):
+            kept.add(hit)  # stays inside its neighbour part
+            pos = end
+            continue
+        # Take in the accents that apply to it: \hat\theta, \hat{\theta}, \hat\bar x.
+        while True:
+            if (word := _WORD_BEFORE.search(tex, start, begin)) and word[1] in _ONE_ARGUMENT:
+                begin = word.start()
+            elif (
+                (word := _WORD_BRACE_BEFORE.search(tex, start, begin)) and word[1] in _ONE_ARGUMENT
+                and (close := _BRACE_AFTER.match(tex, end))
+            ):
+                begin, end = word.start(), close.end()
+            else:
+                break
+        out += [(tex[start:begin], None), (tex[begin:end], hit)]
+        start = pos = end
+    out.append((tex[start:], None))
+    return [(f, s) for f, s in ((_trim(f), s) for f, s in out) if f], kept
+
+
+def isolate(tex: str, substrings: list[str]) -> list[str]:
+    """Split ``tex`` so that each occurrence of a substring is its own fragment.
+
+    The longest substring wins at a position. A match inside a control word
+    (``x`` in ``\\exp``) is skipped. An accent or font command right before a
+    match goes with it (``\\bar x``, ``\\hat{\\theta}``), since LaTeX needs its
+    argument in the same part. A match right after ``_`` or ``^``, or as the
+    unbraced first argument of ``\\frac``, stays in its neighbour fragment.
+    Fragments are trimmed and empty ones dropped, so ``"a = b"`` and
+    ``"a", "=", "b"`` give the same parts.
+    """
+    return [f for f, _ in _split(tex, substrings)[0]]
+
+
+def tex(*parts: str, roles: dict[str, str] | None = None, **kwargs) -> MathTex:
+    """A formula whose ``roles`` substrings are coloured by role and matchable.
+
+    ``roles`` maps a TeX substring to a role name of ``ROLES``. Each occurrence
+    becomes a part of its own, with any accent on it (see ``isolate``), so
+    ``TransformMatchingTex`` carries it from one formula to the next::
+
+        tex(r"\\hat\\theta", "=", r"\\bar x", roles={r"\\hat\\theta": "param", r"\\bar x": "data"})
+
+    ``formula.tex_to_color_map`` maps each coloured part's TeX to its colour.
+    The parts are isolated here rather than by manim's ``tex_to_color_map``,
+    which would also cut a substring out of a control word (``x`` in ``\\exp``).
+    """
+    roles = roles or {}
+    unknown = sorted(set(roles.values()) - set(ROLES))
+    if unknown:
+        raise KeyError(f"unknown role {', '.join(unknown)}: roles are {', '.join(ROLES)}")
+    fragments: list[str] = []
+    colours: dict[str, str] = {}
+    found: set[str] = set()
+    for part in parts:
+        split, kept = _split(part, list(roles))
+        found |= kept
+        for fragment, sub in split:
+            fragments.append(fragment)
+            if sub is not None:
+                colours[fragment] = ROLES[roles[sub]]
+                found.add(sub)
+    absent = [s for s in roles if s not in found]
+    if absent:
+        raise ValueError(
+            f"{', '.join(absent)} does not occur in {' '.join(parts)!r} outside a control word"
+        )
+    formula = MathTex(*fragments, **kwargs)
+    formula.tex_to_color_map = colours
+    # Colour the parts themselves (manim's set_color_by_tex colours only their
+    # glyphs), so that formula[i].get_color() tells the role colour.
+    for part in formula.submobjects:
+        if part.tex_string in colours:
+            part.set_color(colours[part.tex_string])
+    return formula
+
+
+def text(s: str, size: float = BODY, **kwargs) -> Tex:
+    """A line of text set by LaTeX, in the font of the formulas."""
+    return Tex(s, font_size=size, **kwargs)
+
+
+def table(rows: list[list], **kwargs) -> Table:
+    """A manim ``Table`` whose cells and string labels are LaTeX text (``text()``).
+
+    ``row_labels``/``col_labels`` given as strings are set the same way;
+    other ``Table`` keywords pass through (``element_to_mobject_config`` goes
+    to ``text``, e.g. ``{"size": SMALL}``).
+    """
+    for key in ("row_labels", "col_labels"):
+        if kwargs.get(key) is not None:
+            kwargs[key] = [text(x) if isinstance(x, str) else x for x in kwargs[key]]
+    return Table(rows, element_to_mobject=text, **kwargs)

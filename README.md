@@ -170,6 +170,7 @@ The skills call these commands. You can also run them yourself.
 | `forge lecture build <dir>` | build `index.html` from `lecture.json` |
 | `forge lecture gallery <outdir> [--lang en\|fr]` | a page showing every widget with its defaults (default: English) |
 | `forge video tts\|render\|assemble\|frames\|build <dir>` | the video pipeline, step by step or all at once |
+| `forge video check <dir>` | which scenes move and which are static slides, with play counts and the total duration |
 | `forge setup-video` | check the video toolchain and download the voice |
 
 `forge exam stats`, `forge verify` and `forge render` take `--course <dir>`; the default
