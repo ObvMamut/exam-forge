@@ -1,17 +1,17 @@
 <# One template for the blank paper (sujet) and the correction (corrige); the hints sheet
    (hints.tex.j2) extends it and replaces the ``body`` block. The pages line counts every
    page of the sujet, the reference card appended to it included (lastpage's LastPage). #>
-<# Keep ``body`` (a block of LaTeX) plus ``space`` cm of answer space on one page when they
-   fit on one: set it in a box of the same width (as an environment, so listings work),
-   measure it and ask for that much room. Taller than 0.8 of the text height: run
-   ``fallback`` instead and let it break normally. #>
-<% macro keep(body, space, fallback) -%>
+<# Keep ``body`` (a block of LaTeX) plus ``space`` cm of answer space plus the length
+   ``extra`` on one page when they fit on one: set it in a box of the same width (as an
+   environment, so listings work), measure it and ask for that much room. Taller than 0.8
+   of the text height: run ``fallback`` instead and let it break normally. #>
+<% macro keep(body, space, fallback, extra="0pt") -%>
 \savecounters
 \begin{lrbox}{\promptbox}\begin{minipage}{\linewidth}\setlength{\parskip}{4pt}
 << body >>
 \end{minipage}\end{lrbox}
 \restorecounters
-\setlength{\promptneed}{\dimexpr\ht\promptbox+\dp\promptbox+<< space >>cm+2\baselineskip\relax}
+\setlength{\promptneed}{\dimexpr\ht\promptbox+\dp\promptbox+<< space >>cm+<< extra >>+2\baselineskip\relax}
 \ifdim\promptneed<0.8\textheight\Needspace{\promptneed}\else<< fallback >>\fi
 <%- endmacro %>
 <% macro prompt_tex(b) %>\noindent\textbf{\color{navy}<< b.head >>} << b.prompt >>\par<% endmacro %>
@@ -26,6 +26,69 @@
 <% elif c.kind == "figure" %><< figure_tex(c) >>
 <% else %><< prompt_tex(c) >>
 <% endif %><% endfor %><% endmacro %>
+<# The correction prints an item as its prompt, then its solution box: the solution, the
+   code, then (\solutiontail: no page break from there to the end of the box) the marking,
+   the reference and the trap, which so stay with the last lines of the solution. #>
+<% macro answer_tex(b) %><< prompt_tex(b) >>
+\nopagebreak
+\begin{solutionbox}
+\textbf{<< labels.solution >><< colon >>} << b.solution >>
+<% if b.code %>
+
+<# A listing shorter than half a page is one unbreakable box: a page break inside it
+   would leave a sliver of its frame alone at the top of the next page. #>
+\setbox\codebox=\vbox{\hsize=\linewidth
+\begin{lstlisting}
+<< b.code >>
+\end{lstlisting}
+}
+\ifdim\dimexpr\ht\codebox+\dp\codebox\relax<0.5\textheight\box\codebox\else\unvbox\codebox\fi
+<% endif %>
+
+\solutiontail
+<% if b.marking %>
+\textbf{<< labels.marking >><< colon >>}
+\begin{itemize}\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}
+<% for m in b.marking %>
+\item << m.what >>\hfill << m.points >>~<< labels.points >>
+<% endfor %>
+\end{itemize}
+
+<% endif %>
+\emph{<< labels.reference >><< colon >> << b.ref >>}<% if b.trap %>\\
+\warnsign\ << b.trap >><% endif %>
+
+\end{solutionbox}<% endmacro %>
+<# How much room an item of the correction needs on the page it starts on: all of it
+   (prompt and box) when that is under a third of a page, and the box is then unbreakable
+   (\ifshortanswer); otherwise its prompt and the first three lines of its box. Sets
+   \answerneed. The box is measured unbreakable: in a box, a breakable tcolorbox still
+   splits itself by the room left on the page and stacks the parts. #>
+<% macro answer_need(b) -%>
+\savecounters
+\begin{lrbox}{\answerbox}\begin{minipage}{\linewidth}\setlength{\parskip}{4pt}\shortanswertrue
+<< answer_tex(b) >>
+\end{minipage}\end{lrbox}
+\setlength{\answerneed}{\dimexpr\ht\answerbox+\dp\answerbox+\baselineskip\relax}
+\ifdim\answerneed<\dimexpr\textheight/3\relax\shortanswertrue\else\shortanswerfalse
+\begin{lrbox}{\answerbox}\begin{minipage}{\linewidth}\setlength{\parskip}{4pt}
+<< prompt_tex(b) >>
+\end{minipage}\end{lrbox}
+\setlength{\answerneed}{\dimexpr\ht\answerbox+\dp\answerbox+5\baselineskip\relax}
+\fi
+\restorecounters
+<%- endmacro %>
+<# Keep ``prefix`` (an exercise heading, or nothing) and a chain of blocks on one page;
+   in the correction, a chain ending with an item keeps the room that item needs on its
+   first page (answer_need), not just its prompt. #>
+<% macro chain_keep(prefix, blocks, space, fallback) -%>
+<% if corrige and blocks[-1].kind == "item" -%>
+<< answer_need(blocks[-1]) >>
+<< keep(prefix ~ blocks_tex(blocks[:-1]), 0, fallback, "\\answerneed") >>
+<%- else -%>
+<< keep(prefix ~ blocks_tex(blocks), space, fallback) >>
+<%- endif %>
+<%- endmacro %>
 <% macro heading_tex(ex) %>\noindent{\color{navy}\large << labels.exercise >> << ex.number >><< colon >> << ex.title >>\hfill\small\itshape << ex.points >> << labels.points >>}\\[-6pt]
 {\color{navy}\rule{\linewidth}{0.5pt}}
 
@@ -70,12 +133,19 @@
   xleftmargin=4pt,
   xrightmargin=4pt,
 }
-\newtcolorbox{solutionbox}{breakable,colback=green!4!white,colframe=green!45!black,
+% A solution box breaks across pages only when it is long (\shortanswerfalse, see
+% answer_need), and then never with fewer than three lines of a paragraph on either side.
+\newif\ifshortanswer
+\newtcolorbox{solutionbox}{breakable,code={\ifshortanswer\pgfkeysalso{breakable=false}\fi},
+  before upper={\clubpenalties=3 10000 10000 0 \widowpenalties=3 10000 10000 0 },
+  colback=green!4!white,colframe=green!45!black,
   boxrule=0.5pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt}
 \graphicspath{{../}}
 \newsavebox{\promptbox}
 \newsavebox{\codebox}
+\newsavebox{\answerbox}
 \newlength{\promptneed}
+\newlength{\answerneed}
 \makeatletter
 % Measuring a block typesets it once more: save every counter before and restore them
 % after (the way \include checkpoints them), so equation numbers and the like do not
@@ -90,6 +160,10 @@
 % environment (center, itemize...), which otherwise allows one there.
 \newcommand{\nobreakbefore}{\@beginparpenalty\@M}
 \newcommand{\nobreakafter}{\@endparpenalty\@M}
+% In a solution box: no page break from here to the end of the box (no break before the
+% next paragraph, between lines, around or inside a list).
+\newcommand{\solutiontail}{\par\nopagebreak\interlinepenalty\@M
+  \@beginparpenalty\@M\@itempenalty\@M\@endparpenalty\@M}
 \makeatother
 
 \begin{document}
@@ -117,10 +191,11 @@
 <% for ex in exercises %>
 
 <# The heading and intro stay with what the exercise opens with (``lead``: its first chain of
-   keep_with_next blocks, or in the sujet its first item with its answer space), measured
-   together; otherwise the heading keeps a few lines. #>
+   keep_with_next blocks, or its first item with its answer space or, in the correction,
+   the room its solution box needs), measured together; otherwise the heading keeps a few
+   lines. #>
 <% if ex.lead %>
-<< keep(heading_tex(ex) ~ blocks_tex(ex.lead), ex.lead_space, "\\Needspace{6\\baselineskip}") >>
+<< chain_keep(heading_tex(ex), ex.lead, ex.lead_space, "\\Needspace{6\\baselineskip}") >>
 <% else %>
 \Needspace{6\baselineskip}
 <% endif %>
@@ -130,7 +205,7 @@
 <# A chain of keep_with_next blocks and the block after it: measured and kept on one page
    when it fits; inside it, \nopagebreak after each block. #>
 <% if b.chain and not loop.first %>
-<< keep(blocks_tex(b.chain), b.chain_space, "") >>
+<< chain_keep("", b.chain, b.chain_space, "") >>
 <% endif %>
 <% if b.kind == "text" %>
 << b.body >>
@@ -141,39 +216,17 @@
 <% if b.keep_with_next %>\nopagebreak[4]<% endif %>
 
 <% else %>
-<% if not corrige and not b.chained %>
+<% if corrige %>
+<< answer_need(b) >>
+<% if not b.chained %>
+\Needspace{\answerneed}
+<% endif %>
+<< answer_tex(b) >>
+<% else %>
+<% if not b.chained %>
 << keep(prompt_tex(b), b.space, "") >>
 <% endif %>
 << prompt_tex(b) >>
-<% if corrige %>
-\begin{solutionbox}
-\textbf{<< labels.solution >><< colon >>} << b.solution >>
-<% if b.code %>
-
-<# A listing shorter than half a page is one unbreakable box: a page break inside it
-   would leave a sliver of its frame alone at the top of the next page. #>
-\setbox\codebox=\vbox{\hsize=\linewidth
-\begin{lstlisting}
-<< b.code >>
-\end{lstlisting}
-}
-\ifdim\dimexpr\ht\codebox+\dp\codebox\relax<0.5\textheight\box\codebox\else\unvbox\codebox\fi
-<% endif %>
-<% if b.marking %>
-
-\textbf{<< labels.marking >><< colon >>}
-\begin{itemize}\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}
-<% for m in b.marking %>
-\item << m.what >>\hfill << m.points >>~<< labels.points >>
-<% endfor %>
-\end{itemize}
-<% endif %>
-
-\emph{<< labels.reference >><< colon >> << b.ref >>}<% if b.trap %>\\
-\warnsign\ << b.trap >><% endif %>
-
-\end{solutionbox}
-<% else %>
 <# Forbid a page break between the end of the prompt and its answer space (a break
    there would discard the space); the penalty after it allows breaking before the
    next item. If the last line of the prompt plus the space cannot fit, TeX moves

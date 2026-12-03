@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -41,8 +42,10 @@ class NamedAnswer(_Strict):
 
 
 def same_label(label: str) -> str:
-    """A label as compared: case and spacing ignored (the solver may vary them)."""
-    return " ".join(label.split()).casefold()
+    """A label as compared: case, accents, punctuation and spacing ignored (the solver may
+    vary them: « ecart-type corrige » is « Écart type corrigé »)."""
+    text = "".join(c for c in unicodedata.normalize("NFKD", label) if not unicodedata.combining(c))
+    return "".join(c for c in text.casefold() if c.isalnum())
 
 
 class Question(_Strict):
@@ -84,7 +87,7 @@ class Question(_Strict):
         if any(not label for label in labels):
             raise ValueError("every answers entry needs a label: the value's name, as the prompt words it")
         if len(set(labels)) != len(labels):
-            raise ValueError("answers labels must differ (case and spacing aside)")
+            raise ValueError("answers labels must differ (case, accents, punctuation and spacing aside)")
         return self
 
     def keys(self) -> list[tuple[str | None, str]]:

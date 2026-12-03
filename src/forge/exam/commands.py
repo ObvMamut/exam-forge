@@ -11,15 +11,18 @@ def _cmd_stats(args: argparse.Namespace) -> int:
     import yaml
 
     from forge.course import load_course
-    from forge.exam.history import recent
+    from forge.exam.history import abandoned_line, live_entries, recent
     from forge.exam.stats import RECENT, report
 
     try:
         text = report(load_course(Path(args.course)), args.kind, recent(Path(args.history), RECENT))
+        line = abandoned_line(live_entries(Path(args.history))[1])
     except (OSError, ValueError, yaml.YAMLError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(text, end="")
+    if line:
+        print(line)
     return 0
 
 

@@ -20,7 +20,7 @@ from forge.course import load_course
 from forge.exam import sit
 from forge.exam.render import verified_build
 from forge.exam.sit import PROMPT, parse_reply, prepare_paper
-from forge.exam.spec import load_spec
+from forge.exam.spec import Question, load_spec
 from forge.exam.verify import load_state, verify_exam
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -226,6 +226,27 @@ def test_sit_is_bound_to_what_the_solver_saw(exam, course_dir, monkeypatch):
     assert len(sit_json(exam)["fingerprint"]) == 64
     assert f"spec.yaml sha256 {hashes['spec.yaml']}" in (exam / "sit.log").read_text(encoding="utf-8")
     assert sit.sit_matches(exam, course_dir)
+
+
+def old_format_sit(exam: Path) -> None:
+    """A sit by the solver as the engine wrote it before fingerprints: bound to the verify hashes."""
+    old = {"source": "claude", "hashes": load_state(exam)["hashes"], "counts": {}, "items": []}
+    (exam / "sit.json").write_text(json.dumps(old), encoding="utf-8")
+
+
+def test_a_sit_without_a_fingerprint_is_bound_to_the_verify_hashes(exam, course_dir):
+    old_format_sit(exam)
+    assert sit.sit_matches(exam, course_dir)
+    edit_spec(exam, lambda s: s["exercises"][0]["body"][1].update(solution="Une autre solution."))
+    reverify(exam, course_dir)
+    assert not sit.sit_matches(exam, course_dir)
+
+
+def test_history_add_counts_an_unchanged_exam_with_an_old_sit_as_sat(exam, course_dir, tmp_path):
+    old_format_sit(exam)
+    history = tmp_path / "history.json"
+    assert main(["history", "add", str(exam), "--history", str(history)]) == 0
+    assert json.loads(history.read_text(encoding="utf-8"))[0]["sat"] is True
 
 
 def test_a_reply_file_is_not_a_sit_by_the_solver(exam, course_dir, tmp_path):
@@ -600,6 +621,21 @@ def test_each_named_value_is_asked_and_scored(exam, course_dir, tmp_path):
     assert items_of(exam)["1.1"]["detail"].startswith("moyenne: no value given, expected 21.6275")
 
 
+@pytest.mark.parametrize("label", ["écart-type corrigé", "ecart-type corrige", "Écart type, corrigé", "ECART_TYPE_CORRIGE"])
+def test_a_named_value_is_found_whatever_its_accents_case_or_punctuation(exam, course_dir, tmp_path, label):
+    edit_spec(exam, two_values)
+    reverify(exam, course_dir)
+    answer = {"value": None, "values": {"moyenne": 21.63, label: 4.92}, "text": "", "code": None}
+    assert sit_with(exam, course_dir, tmp_path, ANSWERS | {"1.1": answer}) == 0
+    assert items_of(exam)["1.1"]["status"] == "match"
+
+
+def test_two_labels_that_differ_only_by_accents_are_one_label():
+    with pytest.raises(ValueError, match="answers labels must differ"):
+        Question.model_validate({"kind": "question", "points": 1, "pattern": "p", "prompt": "p", "solution": "s",
+                                 "ref": "r", "answers": [{"label": "écart", "expr": "a"}, {"label": "Ecart", "expr": "b"}]})
+
+
 def percent_key(spec: dict, prompt_says: str = "", unit: str | None = None, answer: str = "ecart_type / 100") -> None:
     q = spec["exercises"][0]["body"][1]
     q["prompt"] += prompt_says
@@ -631,6 +667,53 @@ def test_a_percentage_and_its_fraction_are_the_same_value(exam, course_dir, tmp_
         assert note in (exam / "sit.log").read_text(encoding="utf-8")
     elif status == "match":
         assert "same value" not in item["detail"]
+
+
+def scored(prompt: str, key: float, value: float, unit: str | None = None) -> str:
+    """The status of ``value`` against a Question whose answer key is ``key``."""
+    item = Question.model_validate({"kind": "question", "points": 1, "pattern": "p", "prompt": prompt,
+                                    "solution": "s", "ref": "r", "answer": "k",
+                                    **({"answer_unit": unit} if unit else {})})
+    return sit._score_question(item, {"value": value}, {None: (key, None)})[0]
+
+
+RATE = "Sur 40 trajets, 5 sont en retard. Quel est le taux de retard ?"
+PERCENT = "Donner la part des trajets en retard, en %."
+
+
+@pytest.mark.parametrize(
+    ("prompt", "unit", "key", "value", "status"),
+    [
+        # measured: a value read in the wrong direction, or within an absolute margin, matched
+        (PERCENT, None, 0.9, 0.009, "mismatch"),
+        (PERCENT, None, 1, 0.01, "mismatch"),
+        (PERCENT, None, 0, 0.5, "mismatch"),
+        (PERCENT, None, 0, -0.6, "mismatch"),
+        (PERCENT, None, 0.003, 0.5, "mismatch"),
+        ("Au niveau 95 %, donner le quantile z.", None, 1.96, 196, "mismatch"),
+        ("Au niveau 95 %, donner le quantile z.", None, 1.96, 0.0196, "mismatch"),
+        (PERCENT, "fraction", 0.9, 0.009, "mismatch"),
+        (PERCENT, "percent", 90, 9000, "mismatch"),
+        # the readings that hold
+        (RATE, None, 0.125, 0.125, "match"),
+        (RATE, None, 0.125, 12.5, "match"),
+        (RATE, None, 0.125, 12.49, "match"),
+        (RATE, None, 0.125, 1.25, "mismatch"),
+        (PERCENT, None, 0.125, 12.5, "match"),
+        (PERCENT, "fraction", -0.2, -20, "match"),
+        (PERCENT, "percent", 12.5, 0.125, "match"),
+        (PERCENT, "percent", 12.5, 0.00125, "mismatch"),
+        (PERCENT, "either", 0.125, 12.5, "match"),
+        (PERCENT, "either", 12.5, 0.125, "match"),
+        (PERCENT, None, 0, 0.004, "match"),  # as given: within the absolute margin of 0
+        # « % » that does not qualify what is asked: no other reading
+        ("Au niveau 95 %, donner l'intervalle : sa borne basse.", None, 0.4, 40, "mismatch"),
+        ("Le taux est de 12 %. Calculer la moyenne.", None, 0.5, 50, "mismatch"),
+        ("Donner le 90e percentile.", None, 0.9, 90, "mismatch"),
+    ],
+)
+def test_a_proportion_is_read_in_its_other_form_only_in_the_declared_direction(prompt, unit, key, value, status):
+    assert scored(prompt, key, value, unit) == status
 
 
 def test_data_checks_are_not_run_with_the_solvers_code(exam, course_dir, tmp_path):
@@ -674,6 +757,9 @@ def test_every_run_is_kept(exam, course_dir, tmp_path):
         "Calculer \\vspace{1cm}la moyenne.",
         "Calculer la moyenne.\n\\medskip\n",
         "\\clearpage\nCalculer la moyenne.",
+        "Calculer \\corrNeed{11.5cm}la moyenne.",  # an author's own macro of a length
+        "\\noindent\\rule{0pt}{2cm}\nCalculer la moyenne.\\hspace*{1em}",
+        "Calculer la moyenne.\n\\Needspace{5\\baselineskip}",
     ],
 )
 def test_layout_commands_never_reach_the_paper(text):
@@ -771,3 +857,45 @@ def test_a_name_the_checks_read_must_come_from_the_solvers_code(exam, course_dir
     assert sit_with(exam, course_dir, tmp_path, ANSWERS | {
         "2.3": {"value": None, "text": "", "code": "centres = duree - np.mean(duree)\n"}}) == 0
     assert items_of(exam)["2.3"]["detail"] == "Code 2.3: ecarts not defined"
+
+
+def test_a_sit_of_the_old_engine_is_kept_as_run_0(exam, course_dir, tmp_path):
+    """Before runs were numbered, a sit wrote only sit.json, sit.log and sit.reply.txt."""
+    old = {"source": "claude", "hashes": {}, "counts": {"match": 1, "mismatch": 3, "review": 0}, "items": []}
+    (exam / "sit.json").write_text(json.dumps(old), encoding="utf-8")
+    (exam / "sit.log").write_text("forge exam sit (old engine)\n", encoding="utf-8")
+    (exam / "sit.reply.txt").write_text('{"1.1": {"value": 1}}', encoding="utf-8")
+    assert sit_with(exam, course_dir, tmp_path, ANSWERS) == 0
+    assert json.loads((exam / "sit-0.json").read_text(encoding="utf-8")) == old
+    assert (exam / "sit-0.log").read_text(encoding="utf-8") == "forge exam sit (old engine)\n"
+    assert (exam / "sit-0.reply.txt").read_text(encoding="utf-8") == '{"1.1": {"value": 1}}'
+    assert sit_json(exam)["run"] == 1 and (exam / "sit-1.json").exists()
+    assert sit_with(exam, course_dir, tmp_path, ANSWERS) == 0  # a numbered run is not copied again
+    assert sit_json(exam)["run"] == 2
+    assert json.loads((exam / "sit-0.json").read_text(encoding="utf-8")) == old
+
+
+def test_a_review_item_shows_the_solvers_text_and_no_value(exam, course_dir, tmp_path):
+    answers = ANSWERS | {"2.2": {"value": 0, "text": "ZZSOLVER une proportion d'intervalles", "code": None}}
+    assert sit_with(exam, course_dir, tmp_path, answers) == 0
+    log = (exam / "sit.log").read_text(encoding="utf-8")
+    row = next(line for line in log.splitlines() if line.startswith("2.2 "))
+    assert row.split()[:5] == ["2.2", "question", "1", "review", "-"]
+    section = log[log.index("=== Question 2.2"):]
+    assert "ZZSOLVER une proportion d'intervalles" in section
+    assert "solver's value" not in section
+    assert "--- solver's value: 21.5" in log  # a numeric item still shows its value
+
+
+def test_a_text_kept_with_a_question_that_another_item_follows_can_be_sat(exam, course_dir, tmp_path, monkeypatch):
+    # Exercise 2: a text kept with Question 2.1, then Question 2.2: the paper used to fail
+    # to build (KeyError 'keep_with_next'), for the sit and for history add alike.
+    edit_spec(exam, lambda s: s["exercises"][1]["body"][0].update(keep_with_next=True))
+    reverify(exam, course_dir)
+    fake_claude(monkeypatch, json.dumps(ANSWERS))
+    assert main(["exam", "sit", str(exam), "--course", str(course_dir)]) == 0
+    assert "**Question 2.2" in sit.paper_markdown(load_spec(exam / "spec.yaml"), load_course(course_dir),
+                                                  verified_build(exam, course_dir)[2])[0]
+    history = tmp_path / "history.json"
+    assert main(["history", "add", str(exam), "--history", str(history)]) == 0
+    assert json.loads(history.read_text(encoding="utf-8"))[0]["sat"] is True

@@ -2,6 +2,7 @@ import json
 import re
 import shutil
 import subprocess
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -147,9 +148,10 @@ def test_old_entries_load_unsat(tmp_path):
     assert recent(history)[0].sat is False
 
 
-def sat_exam(tmp_path, monkeypatch):
-    """A verified exam the solver (a fake claude) sat; ``sat()`` records it and says whether it was sat."""
-    exam_dir = verified_exam(tmp_path / "exams" / "x")
+def sat_exam(tmp_path, monkeypatch, exam_dir: Path | None = None):
+    """A verified exam (``exam_dir``, else the fixture's) the solver (a fake claude) sat;
+    ``sat()`` records it and says whether it was sat."""
+    exam_dir = exam_dir or verified_exam(tmp_path / "exams" / "x")
     course = FIXTURES / "course_min"
     history_file = tmp_path / "exams" / "history.json"
     answers = json.dumps({"1.1": {"value": 4.92, "text": "", "code": None}})
@@ -216,10 +218,36 @@ def layout_and_correction_edits(spec) -> None:
     item(spec, 0, 2)["pattern"] = "mean-variance"
 
 
-def test_a_sit_survives_edits_the_solver_could_not_see(tmp_path, monkeypatch):
+def scoring_rewrites(spec) -> None:
+    """Edits scoring cannot tell: a comment in a reference code's body, an answer key
+    written another way for the same value, a data check (verify's alone)."""
+    code = item(spec, 0, 2)
+    code["code"] = code["code"].replace("    return x - np.mean(x)\n", "    # les écarts\n    return x - np.mean(x)\n")
+    code["data_checks"] = [{"expr": "moyenne", "expect": "np.sum(duree) / len(duree)"}]
+    item(spec, 0, 1)["answer"] = "(ecart_type)"
+
+
+@pytest.mark.parametrize("edits", [layout_and_correction_edits, scoring_rewrites], ids=["layout-correction", "scoring"])
+def test_a_sit_survives_edits_the_solver_could_not_see(tmp_path, monkeypatch, edits):
     exam_dir, course, sat = sat_exam(tmp_path, monkeypatch)
-    edit_and_verify(exam_dir, course, layout_and_correction_edits)
+    edit_and_verify(exam_dir, course, edits)
     assert sat() is True
+
+
+def test_a_sit_survives_an_edit_of_the_authors_own_layout_macro(tmp_path, monkeypatch):
+    def macro(cm: str):
+        def change(spec):
+            q = item(spec, 0, 1)
+            q["prompt"] = q["prompt"].split("\\corrNeed")[0] + f"\\corrNeed{{{cm}}}"
+        return change
+
+    exam_dir = verified_exam(tmp_path / "exams" / "x")
+    edit_and_verify(exam_dir, FIXTURES / "course_min", macro("11.5cm"))
+    exam_dir, course, sat = sat_exam(tmp_path, monkeypatch, exam_dir)
+    edit_and_verify(exam_dir, course, macro("12cm"))
+    assert sat() is True
+    edit_and_verify(exam_dir, course, lambda spec: item(spec, 0, 1).update(prompt=item(spec, 0, 1)["prompt"] + " Arrondir."))
+    assert sat() is False
 
 
 @pytest.mark.parametrize(
@@ -312,3 +340,76 @@ def test_selfcheck_warns_about_a_function_name_of_another_exam(tmp_path, capsys)
     capsys.readouterr()
     assert main(["exam", "selfcheck", str(exam_dir)]) == 0
     assert "centrer" not in capsys.readouterr().out
+
+
+# --- forge history cancel, plans in recent, abandoned plans ------------------------------
+
+
+def age(history_file: Path, name: str, hours: float) -> None:
+    """Make the entry of ``name`` ``hours`` old."""
+    data = json.loads(history_file.read_text(encoding="utf-8"))
+    created = (datetime.now().astimezone() - timedelta(hours=hours)).isoformat(timespec="seconds")
+    for entry in data:
+        if entry["dir"] == name:
+            entry["created"] = created
+    history_file.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_cancel_removes_a_plan_and_its_empty_directory(tmp_path, capsys):
+    exams = tmp_path / "exams"
+    assert reserve_cli(exams, "a", ["mean-variance"], ["centrer"]) == 0
+    assert reserve_cli(exams, "b", ["mean-variance"], []) == 0
+    (exams / "b" / "spec.yaml").write_text("kind: final\n", encoding="utf-8")
+    capsys.readouterr()
+    assert main(["history", "cancel", str(exams / "a")]) == 0
+    assert "its plan and its empty directory are removed" in capsys.readouterr().out
+    assert not (exams / "a").exists()
+    assert main(["history", "cancel", str(exams / "b")]) == 0
+    assert "the directory is not empty: kept" in capsys.readouterr().out
+    assert (exams / "b" / "spec.yaml").is_file()
+    assert history.load_entries(exams / "history.json") == []
+
+    verified_exam(exams / "x")
+    assert main(["history", "add", str(exams / "x")]) == 0
+    capsys.readouterr()
+    assert main(["history", "cancel", str(exams / "x")]) == 1
+    assert "is a written exam, not a plan" in capsys.readouterr().err
+    assert main(["history", "cancel", str(exams / "nowhere")]) == 1
+    assert "is not in" in capsys.readouterr().err
+    assert [e.dir for e in history.load_entries(exams / "history.json")] == ["x"]
+
+
+def test_recent_marks_plans_and_leaves_abandoned_ones_out(tmp_path, capsys):
+    exams = tmp_path / "exams"
+    for name in ("old", "fresh"):
+        assert reserve_cli(exams, name, ["mean-variance"], ["centrer"]) == 0
+    age(exams / "history.json", "old", 25)
+    capsys.readouterr()
+    assert main(["history", "recent", "--history", str(exams / "history.json")]) == 0
+    out, err = capsys.readouterr()
+    assert [(e["dir"], e["planned"]) for e in json.loads(out)] == [("fresh", True)]
+    assert "planned: fresh (reserved, not written yet)" in err
+    assert "ignored: old: planned more than 24 hours ago and never written (abandoned)" in err
+
+    assert reserve_cli(exams, "new", ["mean-variance"], ["centrer"]) == 0
+    out = capsys.readouterr().out
+    assert "also in fresh (planned)" in out and "also in old" not in out
+    assert "ignored: old: planned more than 24 hours ago" in out
+
+
+def test_an_abandoned_plan_marks_no_pattern_and_no_function_name(tmp_path, capsys):
+    toy = Path(__file__).parent.parent / "examples" / "toy-course" / "course"
+    exams = tmp_path / "exams"
+    assert reserve_cli(exams, "old", ["sample-mean"], ["centrer"]) == 0
+    age(exams / "history.json", "old", 30)
+    exam_dir = verified_exam(exams / "x")
+    capsys.readouterr()
+    assert main(["exam", "stats", "final", "--course", str(toy), "--history", str(exams / "history.json")]) == 0
+    out = capsys.readouterr().out
+    assert "used:" not in out
+    assert "ignored: old: planned more than 24 hours ago" in out
+    assert main(["exam", "selfcheck", str(exam_dir)]) == 0
+    assert "centrer" not in capsys.readouterr().out
+    age(exams / "history.json", "old", 23)
+    assert main(["exam", "selfcheck", str(exam_dir)]) == 0
+    assert "function centrer is also in old (planned) (history)" in capsys.readouterr().out
