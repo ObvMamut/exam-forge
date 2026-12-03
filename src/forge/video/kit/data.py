@@ -15,7 +15,7 @@ import numpy as np
 from manim import (
     DOWN, LEFT, RIGHT, UP, Animation, AnimationGroup, Axes, Create, DashedLine, Dot, FadeIn,
     LaggedStart, Line, MoveToTarget, NumberLine, Rectangle, Square, Succession, Transform, VGroup,
-    rate_functions,
+    Wait, rate_functions,
 )
 from manim.utils.color import manim_colors
 
@@ -206,6 +206,36 @@ class _FadeAway(Animation):
             m.set_stroke(opacity=stroke * a, family=False)
 
 
+def _opacities(mob) -> list[tuple[float, float]]:
+    """Fill and stroke opacity of each part of ``mob`` that has points, in family order."""
+    return [(m.get_fill_opacity(), m.get_stroke_opacity()) for m in mob.family_members_with_points()]
+
+
+class _Appear(Animation):
+    """``mob``, hidden where it is (opacity 0), fades back to ``opacity`` (from
+    ``_opacities``, taken before hiding it); from where it is now, so that a
+    part already shown stays as it is.
+
+    Not ``FadeIn``: that one brings in a mobject from outside the scene, and
+    the part here is already in its block.
+    """
+
+    def __init__(self, mob, opacity: list[tuple[float, float]], **kwargs):
+        self._to = opacity
+        super().__init__(mob, **kwargs)
+
+    def begin(self) -> None:
+        self._from = _opacities(self.mobject)
+        super().begin()
+
+    def interpolate_mobject(self, alpha: float) -> None:
+        a = self.rate_func(alpha)
+        members = self.mobject.family_members_with_points()
+        for m, (f0, s0), (f1, s1) in zip(members, self._from, self._to):
+            m.set_fill(opacity=f0 + (f1 - f0) * a, family=False)
+            m.set_stroke(opacity=s0 + (s1 - s0) * a, family=False)
+
+
 def _group_colours(k: int) -> list[str]:
     """Colours of ``k`` groups: the roles ``class0``, ``class1``, then ``class2``.. when a
     course defines them, else manim colours picked to stay apart from the first two
@@ -237,7 +267,8 @@ class Histogram(VGroup):
     so that ``hist.axes.plot(pdf)`` lays a density curve over them.
 
     Arguments: ``values``, ``bins=10``, ``density=False``, ``width=9``,
-    ``height=4.5``, ``x_label`` / ``y_label`` (LaTeX text, none by default).
+    ``height=4.5``, ``x_label`` / ``y_label`` (LaTeX text, none by default),
+    ``show_mean=False`` (start with the mean marked, as ``mark("mean")`` would).
 
     Attributes: ``axes``, ``bars`` (one ``Rectangle`` per bin), ``counts``,
     ``edges``, ``heights`` (counts or densities), ``markers``.
@@ -252,6 +283,7 @@ class Histogram(VGroup):
       ``values``) fall into their bins and pile up to the bin's height.
     - ``mark("mean" | "median", label=None)``: a dashed vertical line at the
       statistic, labelled ``$\bar x$`` / ``$\tilde x$`` by default (``""``: no label).
+    - ``reveal_mean()``: ``mark("mean")``, once; nothing if the mean is marked.
 
     Usage, inside a ``Lesson``::
 
@@ -263,7 +295,7 @@ class Histogram(VGroup):
     def __init__(
         self, values: Sequence[float], bins: int | Sequence[float] = 10, *,
         density: bool = False, width: float = 9.0, height: float = 4.5,
-        x_label: str | None = None, y_label: str | None = None,
+        x_label: str | None = None, y_label: str | None = None, show_mean: bool = False,
     ):
         super().__init__()
         self.values = _as_1d(values)
@@ -289,6 +321,9 @@ class Histogram(VGroup):
         self.bars = VGroup(*self._bars())
         self.markers = VGroup()
         self._fallen: VGroup | None = None
+        self._marked: set[str] = set()
+        if show_mean:
+            self.mark("mean")  # drawn as the animation would leave it
 
     def _bars(self) -> list[Rectangle]:
         bars = []
@@ -373,6 +408,7 @@ class Histogram(VGroup):
         if which not in stats:
             raise ValueError(f"mark 'mean' or 'median', not {which!r}")
         stat, role, default = stats[which]
+        self._marked.add(which)
         colour = ROLES[role]
         x = float(stat(self.values))
         top = self.axes.y_range[1]
@@ -394,6 +430,10 @@ class Histogram(VGroup):
             self.add(self.markers)
         self.markers.add(marker)
         return AnimationGroup(*intro)
+
+    def reveal_mean(self) -> Animation:
+        """Mark the mean (``mark("mean")``), unless it is marked already."""
+        return Wait() if "mean" in self._marked else self.mark("mean")
 
 
 def _overlap(a, b, margin: float = 0.0) -> bool:

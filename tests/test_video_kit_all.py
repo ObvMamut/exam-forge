@@ -1,5 +1,6 @@
 """What every block of the kit shares: the course's decimal separator in every
-number it prints, and its coordinate system as ``axes``.
+number it prints, its coordinate system as ``axes``, and parts that it can
+start without and bring in later.
 
 Each of the 22 blocks is built from small sample data and played in a dry-run
 scene (nothing is written): faded in, then its methods, so that its readouts
@@ -9,6 +10,7 @@ and labels show numbers.
 from __future__ import annotations
 
 import math
+from contextlib import contextmanager
 from statistics import NormalDist
 
 import numpy as np
@@ -33,6 +35,7 @@ from forge.video.kit.optim import Dichotomy, GradientCurve, GradientPath, Newton
 from forge.video.kit.proba import (  # noqa: E402
     CdfTrace, DensityArea, DiscreteLaw, JointTable, LikelihoodCurve,
 )
+from forge.video.kit.proba import _Readout  # noqa: E402
 from forge.video.kit.regression import FitLine  # noqa: E402
 
 N = NormalDist()
@@ -46,12 +49,18 @@ def _in_tmp(tmp_path_factory):
         yield
 
 
+@contextmanager
+def _scene():
+    """A dry-run scene: animations play, nothing is written."""
+    with tempconfig({"dry_run": True, "frame_rate": 4, "verbosity": "WARNING",
+                     "progress_bar": "none"}):
+        yield Scene()
+
+
 def _play(block, extras=(), steps=(), fade_in: bool = True) -> Scene:
     """Fade ``block`` in (with ``extras`` beside it) and play ``steps``, each a callable
     returning an animation, in a dry-run scene."""
-    with tempconfig({"dry_run": True, "frame_rate": 4, "verbosity": "WARNING",
-                     "progress_bar": "none"}):
-        scene = Scene()
+    with _scene() as scene:
         scene.add(*extras)
         if fade_in:
             scene.play(FadeIn(block), run_time=0.25)
@@ -377,3 +386,169 @@ def test_fmt_and_number_follow_the_course_file(tmp_path, monkeypatch):
     finally:
         style.ROLES.clear()
         style.ROLES.update(saved)
+
+
+# --- 8. start without what comes later -----------------------------------------------
+
+
+def _seen(block, parts) -> float:
+    """How visible ``parts`` are in ``block``: the highest opacity among their pieces
+    with points that are in the block (a stroke counts only with a width)."""
+    inside = {id(m) for p in parts for m in p.get_family()}
+    return max((
+        max(float(m.get_fill_opacity()),
+            float(m.get_stroke_opacity()) if m.get_stroke_width() > 0 else 0.0)
+        for m in block.get_family() if id(m) in inside and m.has_points()
+    ), default=0.0)
+
+
+def _look(block, parts) -> list:
+    """Opacities and places of the pieces of ``parts``, to compare two blocks."""
+    inside = {id(m) for p in parts for m in p.get_family()}
+    return [
+        float(v) for m in block.get_family() if id(m) in inside and m.has_points()
+        for v in (m.get_fill_opacity(), m.get_stroke_opacity(), *m.get_center())
+    ]
+
+
+class Part:
+    """A part a block can start without: ``build(**flags)`` makes the block, ``flag``
+    hides the part when False, ``reveal`` names the method that brings it in, ``parts``
+    gives its mobjects, ``default`` is whether it shows by default, ``drive`` are
+    steps that move its trackers afterwards."""
+
+    def __init__(self, build, flag, reveal, parts, default, drive=(), hide=None, show=None):
+        self.build, self.reveal, self.parts, self.default, self.drive = (
+            build, reveal, parts, default, drive)
+        self.hide = {flag: False} | (hide or {})
+        self.show = {flag: True} | (show or {})
+
+
+PARTS = {
+    "Histogram mean": Part(lambda **k: Histogram(VALUES, bins=6, **k), "show_mean", "reveal_mean",
+                           lambda b: [b.markers], False),
+    "FitLine residuals": Part(lambda **k: FitLine(X, Y, **k), "show_residuals", "reveal_residuals",
+                              lambda b: [b.residuals], False,
+                              drive=[lambda b: b.to_least_squares()]),
+    "FitLine squares": Part(lambda **k: FitLine(X, Y, **k), "show_squares", "reveal_squares",
+                            lambda b: [b.squares], False, drive=[lambda b: b.turn(0.5)]),
+    "KMeans centres": Part(lambda **k: KMeans(CLUSTERS, 3, seed=1, **k), "show_centres",
+                           "reveal_centres", lambda b: [b.markers], True,
+                           drive=[lambda b: b.assign(), lambda b: b.move()]),
+    "DensityArea area": Part(lambda **k: DensityArea(N.pdf, (-4, 4), **k), "show_area",
+                             "reveal_area", lambda b: [b.area, b.markers, b.labels], True,
+                             drive=[lambda b: b.to_quantile(0.9)]),
+    "DensityArea interval": Part(lambda **k: DensityArea(N.pdf, (-4, 4), interval=(-1, 1), **k),
+                                 "show_area", "reveal_area",
+                                 lambda b: [b.area, b.markers, b.labels], True,
+                                 drive=[lambda b: b.to_quantiles(0.1, 0.6)]),
+    "DensityArea readout": Part(lambda **k: DensityArea(N.pdf, (-4, 4), **k), "show_readout",
+                                "reveal_readout", lambda b: [b.readout], True,
+                                drive=[lambda b: b.to_quantile(0.9)]),
+    "CdfTrace readout": Part(lambda **k: CdfTrace(N.pdf, N.cdf, (-4, 4), **k), "show_readout",
+                             "reveal_readout", lambda b: [b.readout], True,
+                             drive=[lambda b: b.trace(1.0)]),
+    "DiscreteLaw mean": Part(lambda **k: DiscreteLaw(*LAW, **k), "show_mean", "reveal_mean",
+                             lambda b: [b.mean_marker, b.mean_readout], False),
+    "DiscreteLaw readout": Part(lambda **k: DiscreteLaw(*LAW, **k), "show_readout",
+                                "reveal_readout", lambda b: b.readouts, False,
+                                drive=[lambda b: b.highlight(lambda k: k >= 2)]),
+    "LikelihoodCurve readout": Part(
+        lambda **k: LikelihoodCurve(None, (-1, 4), sample=SAMPLE, pdf=_normal_pdf, **k),
+        "show_readout", "reveal_readout", lambda b: [b.readout], True,
+        drive=[lambda b: b.to_max()]),
+    "SamplingDistribution readout": Part(
+        lambda **k: SamplingDistribution(_draw, np.mean, 30, truth=1.0, **k), "show_readout",
+        "reveal_readout", lambda b: [b.bias_readout, b.sd_readout], False,
+        drive=[lambda b: b.draw(30)]),
+    "MonteCarloDarts readout": Part(
+        lambda **k: MonteCarloDarts(_in_disc, 100, target=math.pi / 4, **k), "show_readout",
+        "reveal_readout", lambda b: b.readouts, True, drive=[lambda b: b.throw(100)]),
+    "MonteCarloMean readout": Part(
+        lambda **k: MonteCarloMean(math.cos, (0, 2.5), 50, target=math.sin(2.5), **k),
+        "show_readout", "reveal_readout", lambda b: b.readouts, True,
+        drive=[lambda b: b.throw(50)]),
+    "TwoDensities errors": Part(
+        lambda **k: TwoDensities(0, 1, 2.5, 2, pi0=0.7, posterior=True, **k), "show_errors",
+        "reveal_errors", lambda b: [b.error_areas], True,
+        drive=[lambda b: b.to_best_threshold()]),
+    "TwoDensities errors and readout": Part(
+        lambda **k: TwoDensities(0, 1, 2.5, 2, pi0=0.7, **k), "show_errors", "reveal_errors",
+        lambda b: [b.error_areas, b.readout], True, show={"show_readout": True},
+        drive=[lambda b: b.to_best_threshold()]),
+    "TwoDensities threshold": Part(
+        lambda **k: TwoDensities(0, 1, 2.5, 2, pi0=0.7, posterior=True, **k), "show_threshold",
+        "reveal_threshold", lambda b: [b.marker, b.label, b.posterior_dot], True,
+        drive=[lambda b: b.to_best_threshold()]),
+    "TwoDensities readout": Part(
+        lambda **k: TwoDensities(0, 1, 2.5, 2, pi0=0.7, **k), "show_readout", "reveal_readout",
+        lambda b: [b.readout], False, drive=[lambda b: b.to_best_threshold()]),
+    "KnnPlot readout": Part(lambda **k: KnnPlot(KNN_POINTS, KNN_LABELS, (0, 0), **k),
+                            "show_readout", "reveal_readout", lambda b: [b.vote_readouts], False,
+                            drive=[lambda b: b.grow(3)]),
+    "SplitShuffle readout": Part(
+        lambda **k: SplitShuffle(30, 8, errors=[0.25, 0.375, 0.125], **k), "show_readout",
+        "reveal_readout", lambda b: [b.readout], False,
+        drive=[lambda b: b.reshuffle(np.random.default_rng(0))]),
+    "ConfusionTable readout": Part(
+        lambda **k: ConfusionTable(np.zeros((2, 2), int), **k), "show_readout", "reveal_readout",
+        lambda b: [b.readout], False,
+        drive=[lambda b: b.fill([(0, 0), (0, 1), (1, 1), (1, 0)], batch=True)]),
+    "LogisticCurve threshold": Part(
+        lambda **k: LogisticCurve(-3, 2, (-1, 4), points=[0, 1, 2, 3], labels=[0, 0, 1, 1], **k),
+        "show_threshold", "reveal_threshold", lambda b: [b.marker], True,
+        drive=[lambda b: b.b.animate.set_value(2.5).build()]),
+    "LogisticCurve readout": Part(
+        lambda **k: LogisticCurve(-3, 2, (-1, 4), points=[0, 1, 2, 3], labels=[0, 0, 1, 1], **k),
+        "show_readout", "reveal_readout", lambda b: b.readouts, True,
+        drive=[lambda b: b.a.animate.set_value(-2.0).build()]),
+}
+
+
+@pytest.mark.parametrize("name", sorted(PARTS))
+def test_a_block_starts_without_a_part_and_brings_it_in(name):
+    part = PARTS[name]
+    block = part.build(**part.hide)
+    assert _seen(block, part.parts(block)) == 0, "shown at construction"
+    shown = part.build(**part.show)
+    with _scene() as scene, _scene() as other:
+        scene.play(FadeIn(block), run_time=0.5)
+        other.play(FadeIn(shown), run_time=0.5)
+        assert _seen(block, part.parts(block)) == 0, "shown by FadeIn"
+        scene.play(getattr(block, part.reveal)(), run_time=0.5)
+        assert _seen(block, part.parts(block)) > 0.3
+        assert _look(block, part.parts(block)) == pytest.approx(_look(shown, part.parts(shown)), abs=1e-3)
+        # Its trackers still drive it.
+        for step in part.drive:
+            scene.play(step(block), run_time=0.5)
+            other.play(step(shown), run_time=0.5)
+            assert _look(block, part.parts(block)) == pytest.approx(_look(shown, part.parts(shown)), abs=1e-3)
+
+
+@pytest.mark.parametrize("name", sorted(PARTS))
+def test_the_defaults_keep_the_first_picture(name):
+    part = PARTS[name]
+    block = part.build()
+    assert (_seen(block, part.parts(block)) > 0) == part.default
+    if part.default and len(part.show) == 1:  # revealing what shows changes nothing
+        before = _look(block, part.parts(block))
+        with _scene() as scene:
+            scene.add(block)
+            scene.play(getattr(block, part.reveal)(), run_time=0.5)
+        assert _look(block, part.parts(block)) == pytest.approx(before, abs=1e-3)
+
+
+def test_a_hidden_readout_is_not_a_text_for_the_layout_check():
+    from forge.video.scene_base import TEXTLIKE, _visible
+
+    area = DensityArea(N.pdf, (-4, 4), show_readout=False, show_area=False)
+    _play(area)
+    texts = [m for m in area.get_family() if isinstance(m, TEXTLIKE) and _visible(m)]
+    assert texts == []
+
+
+def test_every_block_with_a_readout_can_start_without_it():
+    with_readout = {name for name, block in ((n, f()[0]) for n, f in BLOCKS.items())
+                    if any(isinstance(m, _Readout) for m in block.get_family())}
+    covered = {name.split()[0] for name in PARTS if name.endswith("readout")}
+    assert with_readout == covered

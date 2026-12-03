@@ -23,7 +23,8 @@ import pytest
 pytest.importorskip("manim")
 
 from manim import (  # noqa: E402
-    Animation, DecimalNumber, Dot, FadeIn, ManimColor, Scene, Succession, VGroup, config,
+    Animation, DecimalNumber, Dot, FadeIn, ManimColor, Scene, Succession, UpdateFromAlphaFunc,
+    VGroup, config,
     tempconfig,
 )
 
@@ -251,6 +252,49 @@ def test_joint_table_marginal_restores_the_numbers_it_dims():
     assert all(_opacity(c.number) == pytest.approx(1.0) for row in joint.cells for c in row)
 
 
+def _apart(a, b) -> bool:
+    return (a.get_right()[0] <= b.get_left()[0] or b.get_right()[0] <= a.get_left()[0]
+            or a.get_top()[1] <= b.get_bottom()[1] or b.get_top()[1] <= a.get_bottom()[1])
+
+
+@pytest.mark.parametrize("axis", [0, 1])
+@pytest.mark.parametrize("dimmed", [False, True])
+def test_joint_table_marginal_copies_cross_no_number(axis, dimmed):
+    """At every moment, a flying copy overlaps no number or label but the one it
+    leaves, nor another copy; copies show at full opacity, even from dimmed cells."""
+    joint = proba.JointTable(TABLE, ["0", "1"], ["-1", "0", "1"], row_title="X", col_title="Y")
+    if dimmed:  # after condition(), the cells of the other lines are dimmed
+        _play(joint, joint.condition(1 - axis, 0))
+    animation = joint.marginal(axis)
+    flights = [a for a in animation.animations[0].animations if isinstance(a, UpdateFromAlphaFunc)]
+    assert len(flights) == TABLE.size
+    animation.begin()
+    numbers = [c.number for row in joint.cells for c in row] + [
+        c.number for side in (0, 1) for c in joint.margins[side]]
+    labels = [*joint.row_labels, *joint.col_labels]
+    sources = {}
+    brightest = dict.fromkeys(flights, 0.0)
+    for alpha in np.linspace(0, 1, 161):
+        animation.interpolate(alpha)
+        joint.update()
+        shown = [n for n in numbers if _opacity(n) > 0.05] + labels
+        copies = [f for f in flights if _opacity(f.mobject) > 0.05]
+        for flight in copies:
+            copy = flight.mobject
+            brightest[flight] = max(brightest[flight], _opacity(copy))
+            # The number it leaves: under it when it first shows.
+            source = sources.setdefault(flight, min(
+                numbers, key=lambda n: np.linalg.norm(n.get_center() - copy.get_center())))
+            for n in shown:
+                if n is not source:
+                    assert _apart(copy, n), (alpha, copy.get_value(), n)
+            for other in copies:
+                if other is not flight:
+                    assert _apart(copy, other.mobject), alpha
+    animation.finish()
+    assert set(brightest.values()) == {1.0}
+
+
 # --- proba: LikelihoodCurve ----------------------------------------------------------
 
 SAMPLE = [1.2, 2.3, 0.7, 1.9, 2.8, 1.5]
@@ -294,6 +338,45 @@ def test_likelihood_curve_with_a_zero_density():
     assert _opacity(lik.readout.number) == pytest.approx(1.0)
     assert _opacity(lik.readout._minus_infinity) == 0
     assert _number(lik.readout) == pytest.approx(-5 * math.log(lik.theta.get_value()))
+
+
+def test_a_readout_shows_a_dash_for_a_value_it_cannot_show():
+    value = [math.nan]
+    readout = proba._Readout("x", lambda: value[0], ROLES["model"])
+    _play(readout)
+    assert _opacity(readout.number) == 0
+    assert readout._dash.get_tex_string() == r"\text{---}"
+    assert _opacity(readout._dash) == pytest.approx(1.0)
+    # On the readout's line, after its label, where the number goes.
+    assert readout._dash.get_left()[0] == pytest.approx(readout.number.get_left()[0])
+    assert abs(readout._dash.get_y() - readout.label[1].get_y()) < 0.02
+    value[0] = 0.25
+    readout.update()
+    assert _opacity(readout.number) == pytest.approx(1.0) and _opacity(readout._dash) == 0
+    # +inf too; -inf only where it reads -oo (a likelihood of 0).
+    for bad in (math.inf, -math.inf):
+        value[0] = bad
+        readout.update()
+        assert _opacity(readout._dash) == pytest.approx(1.0) and _opacity(readout.number) == 0
+    hidden = proba._Readout("x", lambda: math.nan, ROLES["model"], shown=False)
+    assert all(_opacity(m) == 0 for m in hidden.submobjects if m.has_points() or m.submobjects)
+
+
+def test_a_block_readout_shows_a_dash_for_nan():
+    area = proba.DensityArea(lambda x: math.nan if x > 0 else N.pdf(x), (-4, 4), t=1.0, y_max=0.5)
+    _play(area)
+    assert _opacity(area.readout.number) == 0
+    assert _opacity(area.readout._dash) == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("interval", [(-4, -3.9), (3.9, 4), (-4, 4), (-4.5, -3.95)])
+def test_density_area_values_stay_within_the_plot_width(interval):
+    area = proba.DensityArea(N.pdf, (-4, 4), interval=interval)
+    _play(area)
+    plane, (left, right) = area.plane, area.labels
+    lo, hi = plane.c2p(plane.x0, 0)[0], plane.c2p(plane.x1, 0)[0]
+    assert left.get_left()[0] >= lo - 1e-6 and right.get_right()[0] <= hi + 1e-6
+    assert left.get_right()[0] < right.get_left()[0]  # apart
 
 
 def test_likelihood_curve_of_a_given_function():
@@ -466,6 +549,52 @@ def test_two_densities_best_single_threshold_with_unequal_variances():
     assert np.allclose(dot, two.posterior_plane.c2p(t, 0.5), atol=1e-6)
     # The best single threshold: a local minimum of the single-threshold error.
     assert all(two.error_probability(t) <= two.error_probability(t + d) for d in (-0.2, 0.2))
+
+
+def test_two_densities_error_areas_read_as_error_apart_from_the_threshold():
+    two = classif.TwoDensities(0, 1, 1, 3, pi0=0.5, posterior=True)
+    err, param = ManimColor(ROLES["error"]), ManimColor(ROLES["param"])
+    areas = list(two.error_areas)
+    assert [a.get_fill_color() for a in areas] == [err, err]
+    # Class 0's errors denser than class 1's: one colour, two opacities.
+    opacities = [round(a.get_fill_opacity(), 3) for a in areas]
+    assert opacities[0] > opacities[1] > 0
+    assert two.readout.number.get_fill_color() == err
+    assert two.marker.get_stroke_color() == param != err
+    _play(two, two.show_bayes_rule())
+    bayes = list(two.bayes_areas)
+    assert {a.get_fill_color() for a in bayes} == {err}
+    assert {round(a.get_fill_opacity(), 3) for a in bayes} == set(opacities)
+
+
+def test_two_densities_best_rule_can_be_to_predict_one_class_everywhere():
+    """With (μ0, σ0, μ1, σ1, π0) = (2, 1, 0, 3, 0.3) the best crossing errs 0.3048
+    while calling everything 1 errs π0 = 0.3: the threshold goes to the edge."""
+    two = classif.TwoDensities(2, 1, 0, 3, pi0=0.3)
+    crossing = min(two.error_probability(r) for r in two._roots())
+    assert crossing == pytest.approx(0.3048, abs=1e-4)
+    assert two.constant_rule == 1
+    x1 = two.plane.x1
+    assert two.best_threshold() == x1  # class 1 lies left of the threshold: all of the plot
+    assert two.error_probability(two.best_threshold()) == pytest.approx(0.3, abs=1e-3)
+    _play(two, two.to_best_threshold(), two.error())
+    assert two.threshold.get_value() == pytest.approx(x1)
+    assert two.marker.get_x() == pytest.approx(two.plane.c2p(x1, 0)[0])
+    assert _number(two.readout) == pytest.approx(0.300, abs=1e-3)
+    # Mirrored: class 1 on the right, the threshold parks at the left edge.
+    mirror = classif.TwoDensities(-2, 1, 0, 3, pi0=0.3)
+    assert mirror.constant_rule == 1 and mirror.best_threshold() == mirror.plane.x0
+    # And as usual a crossing when one beats both constant rules.
+    usual = classif.TwoDensities(0, 1, 2.5, 2, pi0=0.7)
+    assert usual.constant_rule is None
+    assert usual.best_threshold() in usual._roots()
+
+
+def test_two_densities_that_never_cross_predict_one_class():
+    two = classif.TwoDensities(0, 3, 0, 1, pi0=0.9)  # π0·f0 above π1·f1 everywhere
+    assert two._roots() == [] and two.crossings == []
+    assert two.constant_rule == 0
+    assert two.best_threshold() == two.plane.x1  # nothing on the plot is called 1
 
 
 def _weighted(mu0, s0, mu1, s1, pi0):
@@ -659,6 +788,16 @@ def test_logistic_curve_threshold_follows_a_and_b():
     # Nothing left to draw: become(VGroup()) collapses the parts to one point.
     assert all(len(np.unique(m.points.round(9), axis=0)) <= 1
                for m in logit.marker.family_members_with_points())
+
+
+def test_logistic_curve_threshold_marker_scales_with_the_block():
+    def marker_size(scale: float) -> tuple[float, float]:
+        logit = classif.LogisticCurve(-3, 2, (-1, 4)).scale(scale)
+        _play(logit, logit.b.animate.set_value(2.5).build())  # redrawn after the scaling
+        return logit.marker[1].width, logit.marker[2].height
+
+    full, half = marker_size(1.0), marker_size(0.5)
+    assert half == pytest.approx((full[0] / 2, full[1] / 2), rel=0.02)
 
 
 @pytest.mark.parametrize("k", [2, 3])

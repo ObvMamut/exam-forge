@@ -24,13 +24,15 @@ from manim import (
 
 from forge.video.kit.proba import (
     _BELOW, _STRIP, _Arrivals, _Cell, _area, _decimal, _fade_with, _go, _graph, _hline,
-    _Plane, _Readout, _strip, _value_label, _vline,
+    _Plane, _Readout, _reveal, _strip, _value_label, _vline,
 )
 from forge.video.style import BODY, ROLES, SMALL, tex
 
 __all__ = ["ConfusionTable", "KnnPlot", "LogisticCurve", "SplitShuffle", "TwoDensities"]
 
 _FALLBACK = ("data", "param", "model")
+# The error areas of class 0 and of class 1: one colour, two densities.
+_ERROR_OPACITY = (0.6, 0.3)
 
 
 def _class_colour(c: int) -> str:
@@ -54,11 +56,15 @@ class TwoDensities(VGroup):
 
     The curves are π0·N(μ0, σ0²) and π1·N(μ1, σ1²) with π1 = 1 − π0. A single
     threshold classifies the points on μ1's side as 1; its two error areas are
-    shaded (class 0 beyond it, class 1 before it, each in its class colour
-    mixed toward the error colour) and ``error()`` brings in the readout of
-    their total. ``to_best_threshold()`` slides it to the best single
-    threshold: the crossing of the weighted densities where that error is
-    lowest.
+    shaded in the error colour, class 0's (beyond it) denser than class 1's
+    (before it), and ``error()`` brings in the readout of their total, in the
+    same colour; the threshold, a parameter, keeps the parameter colour.
+    ``to_best_threshold()`` slides it to the best single threshold: the
+    crossing of the weighted densities where that error is lowest, unless
+    predicting one class everywhere errs less (π1 for class 0, π0 for class
+    1), as when one weighted density is above the other almost everywhere:
+    then ``constant_rule`` is that class and the threshold goes to the edge
+    of the plot where it calls every point of the plot that class.
 
     A single threshold is the Bayes rule only when the variances are equal.
     With unequal variances the weighted densities can cross twice, and the
@@ -77,16 +83,23 @@ class TwoDensities(VGroup):
     each mean), ``error_label`` (TeX, default ``P(\\hat Y \\neq Y)``),
     ``posterior_label`` (TeX, put in a corner of the posterior plot that the
     curve keeps away from; default none), ``decimals``, ``width``, ``height``
-    (default 6.4 with the posterior, each plot 2.4 tall; 4.5 without).
+    (default 6.4 with the posterior, each plot 2.4 tall; 4.5 without),
+    ``show_errors=True`` (False: start without the error areas),
+    ``show_threshold=True`` (False: start without the threshold, its value and
+    its point on the posterior), ``show_readout=False`` (start with the error
+    readout, which ``error()`` brings in otherwise).
 
     Plots: ``axes`` (also ``plane``), the densities; with the posterior,
     ``posterior_plane`` below.
     Tracker: ``threshold``. Attributes: ``crossings`` (the points of the plot
     where π0·f0 = π1·f1, in closed form from a quadratic: none, one or two),
-    ``bayes_risk`` (the integral of min(π0·f0, π1·f1), from normal tails).
-    Methods: ``error()``, ``to_best_threshold()`` (``to_bayes()`` is an alias),
-    ``show_bayes_rule()``, ``best_threshold()``, ``error_probability(t=None)``,
-    ``posterior(x)``, ``f0(x)``, ``f1(x)``.
+    ``bayes_risk`` (the integral of min(π0·f0, π1·f1), from normal tails),
+    ``constant_rule`` (None, or the class to predict everywhere when that
+    beats every crossing).
+    Methods: ``error()`` (``reveal_readout()`` is the same), ``reveal_errors()``
+    (the areas and the readout), ``reveal_threshold()``, ``to_best_threshold()``
+    (``to_bayes()`` is an alias), ``show_bayes_rule()``, ``best_threshold()``,
+    ``error_probability(t=None)``, ``posterior(x)``, ``f0(x)``, ``f1(x)``.
 
         two = TwoDensities(0, 1, 1, 3, pi0=0.5, posterior=True)
         self.beat(1, FadeIn(two), two.error(), two.to_best_threshold())
@@ -97,7 +110,8 @@ class TwoDensities(VGroup):
                  threshold: float | None = None, posterior: bool = False,
                  x_range: tuple[float, float] | None = None,
                  error_label: str = r"P(\hat Y \neq Y)", posterior_label: str | None = None,
-                 decimals: int = 3, width: float = 9.0, height: float | None = None):
+                 decimals: int = 3, width: float = 9.0, height: float | None = None,
+                 show_errors: bool = True, show_threshold: bool = True, show_readout: bool = False):
         super().__init__()
         if s0 <= 0 or s1 <= 0:
             raise ValueError("standard deviations are > 0")
@@ -112,6 +126,7 @@ class TwoDensities(VGroup):
             x_range = (min(self.mu0 - 3.5 * self.s0, self.mu1 - 3.5 * self.s1),
                        max(self.mu0 + 3.5 * self.s0, self.mu1 + 3.5 * self.s1))
         x0, x1 = (float(v) for v in x_range)
+        self._ends = (x0, x1)
         roots = self._roots()
         self.crossings = [r for r in roots if x0 <= r <= x1]
         self.bayes_risk = self._risk(roots)
@@ -126,17 +141,23 @@ class TwoDensities(VGroup):
             (self.mu0 + self.mu1) / 2 if threshold is None else float(threshold))
         # 0: the single threshold is shown; 1: the Bayes rule.
         self._rule = ValueTracker(0.0)
+        # The threshold's error areas, and the threshold itself: 0 hidden, 1 shown.
+        self._errors_on = ValueTracker(1.0 if show_errors else 0.0)
+        self._threshold_on = ValueTracker(1.0 if show_threshold else 0.0)
         t, rule = self.threshold.get_value, self._rule.get_value
 
+        def threshold_on() -> float:
+            return (1 - rule()) * self._threshold_on.get_value()
+
         def errors() -> VGroup:
-            on = 1 - rule()
+            on = (1 - rule()) * self._errors_on.get_value()
             if on <= 0:
                 return VGroup()
             # Class 0 wrongly called 1 lies on μ1's side, class 1 wrongly called 0 on μ0's.
             ends = (t(), x1) if self._side > 0 else (x0, t())
             other = (x0, t()) if self._side > 0 else (t(), x1)
-            return VGroup(_area(plane, self.f0, *ends, _mix(c0, err, 0.5), 0.6 * on),
-                          _area(plane, self.f1, *other, _mix(c1, err, 0.5), 0.6 * on))
+            return VGroup(_area(plane, self.f0, *ends, err, _ERROR_OPACITY[0] * on),
+                          _area(plane, self.f1, *other, err, _ERROR_OPACITY[1] * on))
 
         def bayes_errors() -> VGroup:
             on = rule()
@@ -146,8 +167,8 @@ class TwoDensities(VGroup):
             parts = VGroup()
             for a, b in zip(cuts, cuts[1:]):
                 # Where π0·f0 is above, x is called 0 and the error is class 1's, and back.
-                f, c = (self.f1, c1) if self._h((a + b) / 2) > 0 else (self.f0, c0)
-                parts.add(_area(plane, f, a, b, _mix(c, err, 0.5), 0.6 * on))
+                f, c = (self.f1, 1) if self._h((a + b) / 2) > 0 else (self.f0, 0)
+                parts.add(_area(plane, f, a, b, err, _ERROR_OPACITY[c] * on))
             return parts
 
         self.error_areas = always_redraw(errors)
@@ -165,7 +186,7 @@ class TwoDensities(VGroup):
             self.posterior_curve = _graph(low, self.posterior, x0, x1, c1)
 
             def posterior_dot() -> VMobject:
-                on = 1 - rule()
+                on = threshold_on()
                 if on <= 0:
                     return VMobject()
                 x = low.clip_x(t())
@@ -180,7 +201,7 @@ class TwoDensities(VGroup):
             lowest = low
 
         def marker() -> VMobject:
-            on = 1 - rule()
+            on = threshold_on()
             if on <= 0:
                 return VMobject()
             x = t()
@@ -201,12 +222,12 @@ class TwoDensities(VGroup):
 
         self.marker = always_redraw(marker)
         self.crossing_marks = always_redraw(crossing_marks)
-        self.label = _value_label(lowest, t, param, opacity=lambda: 1 - rule())
+        self.label = _value_label(lowest, t, param, opacity=threshold_on)
         self.crossing_labels = VGroup(*(
             _fade_with(_decimal(r, 2, SMALL, param).next_to(lowest.c2p(r, 0), DOWN, buff=0.15), rule)
             for r in self.crossings
         ))
-        self.readout = _Readout(error_label, self._shown_error, err, decimals, shown=False)
+        self.readout = _Readout(error_label, self._shown_error, err, decimals, shown=show_readout)
         _strip([self.readout], plane)
         self.add(self.marker, self.crossing_marks, self.label, self.crossing_labels, self.readout)
         self.move_to(ORIGIN)
@@ -278,12 +299,24 @@ class TwoDensities(VGroup):
         r = self._rule.get_value()
         return (1 - r) * self.error_probability() + r * self.bayes_risk
 
+    @property
+    def constant_rule(self) -> int | None:
+        """The class to predict everywhere when that errs less than the best crossing
+        (always 0 errs with probability π1, always 1 with π0); None otherwise."""
+        crossing = min((self.error_probability(r) for r in self._roots()), default=math.inf)
+        cls, error = min(((0, self.pi1), (1, self.pi0)), key=lambda c: c[1])
+        return cls if error < crossing else None
+
     def best_threshold(self) -> float:
-        """The best single threshold: the crossing of π0·f0 and π1·f1 with the lowest error."""
-        roots = self._roots()
-        if not roots:
-            raise ValueError("the weighted densities never cross: no threshold separates the classes")
-        return min(roots, key=self.error_probability)
+        """The best single threshold: the crossing of π0·f0 and π1·f1 with the lowest
+        error; with a ``constant_rule``, the edge of the plot that calls every point of
+        the plot that class (a threshold at ±∞, parked where it shows)."""
+        cls = self.constant_rule
+        if cls is None:
+            return min(self._roots(), key=self.error_probability)
+        # Class 1 lies on μ1's side of the threshold: all 1 puts it at the far end on μ0's.
+        x0, x1 = self._ends
+        return x0 if (cls == 1) == (self._side > 0) else x1
 
     def bayes_threshold(self) -> float:
         """Alias of ``best_threshold()``; with unequal variances it is not the Bayes rule."""
@@ -319,6 +352,16 @@ class TwoDensities(VGroup):
         """Bring in the readout of the probability of error."""
         return self.readout.reveal()
 
+    reveal_readout = error
+
+    def reveal_errors(self) -> Animation:
+        """Bring in the threshold's error areas and the readout of their total."""
+        return AnimationGroup(_go(self._errors_on, 1.0), self.readout.reveal())
+
+    def reveal_threshold(self) -> Animation:
+        """Bring in the threshold, its value and its point on the posterior."""
+        return _go(self._threshold_on, 1.0)
+
     def to_best_threshold(self) -> Animation:
         """Slide the threshold to the best single threshold (and back from the Bayes rule)."""
         return AnimationGroup(_go(self.threshold, self.best_threshold()), _go(self._rule, 0.0))
@@ -348,11 +391,12 @@ class KnnPlot(VGroup):
 
     Arguments: ``points`` (N × 2), ``labels`` (N class numbers 0, 1, ...),
     ``query`` (x, y), ``vote_labels`` (TeX per class, default ``n_{0}``,
-    ``n_{1}``, ...), ``width``, ``height``.
+    ``n_{1}``, ...), ``width``, ``height``, ``show_readout=False`` (start with
+    the vote counts, which ``grow`` brings in otherwise).
 
     Tracker: ``radius`` (of the circle, in data units). Methods: ``grow(k)``,
     ``neighbours(k)`` (indices, nearest first), ``vote(k)`` (the winning
-    class, or None on a tie).
+    class, or None on a tie), ``reveal_readout()``.
 
         knn = KnnPlot(points, labels, (0.4, 0.6))
         self.beat(1, FadeIn(knn))
@@ -360,7 +404,8 @@ class KnnPlot(VGroup):
     """
 
     def __init__(self, points, labels: Sequence[int], query: Sequence[float], *,
-                 vote_labels: Sequence[str] | None = None, width: float = 9.0, height: float = 4.5):
+                 vote_labels: Sequence[str] | None = None, width: float = 9.0, height: float = 4.5,
+                 show_readout: bool = False):
         super().__init__()
         self.xy = pts = np.asarray(points, float)
         self.labels = np.asarray(labels, int)
@@ -422,7 +467,7 @@ class KnnPlot(VGroup):
         if len(names) != self.n_classes:
             raise ValueError(f"{self.n_classes} classes, {len(names)} vote labels")
         self.vote_readouts = VGroup(*(
-            _Readout(name, v.get_value, colours[c], 0, shown=False)
+            _Readout(name, v.get_value, colours[c], 0, shown=show_readout)
             for c, (name, v) in enumerate(zip(names, self._votes))
         )).arrange(DOWN, buff=0.35, aligned_edge=LEFT).next_to(plane, RIGHT, buff=0.6)
         self.add(plane, self.circle, self.dots, self.rings, self.query_dot, self.vote_readouts)
@@ -457,6 +502,9 @@ class KnnPlot(VGroup):
         )
         return Succession(reach, count)
 
+    def reveal_readout(self) -> Animation:
+        return _reveal(self.vote_readouts)
+
 
 # --- SplitShuffle --------------------------------------------------------------------
 
@@ -473,11 +521,13 @@ class SplitShuffle(VGroup):
 
     Arguments: ``n``, ``n_test``, ``errors`` (error rates, the k-th shown at
     the k-th reshuffle), ``error_label`` (TeX of the mean, default ``\\bar e``),
-    ``decimals``, ``width``, ``height``.
+    ``decimals``, ``width``, ``height``, ``show_readout=False`` (with
+    ``errors``: start with the readout of the mean, which the first
+    ``reshuffle`` brings in otherwise).
 
     State: ``test`` (boolean mask of the current test set); with ``errors``,
     ``axes`` (also ``plane``) is the chart. Methods: ``reshuffle(rng)`` (test
-    set ``rng.choice(n, n_test, replace=False)``).
+    set ``rng.choice(n, n_test, replace=False)``), ``reveal_readout()``.
 
         split = SplitShuffle(20, 5, errors=[0.2, 0.25, 0.15])
         self.beat(1, FadeIn(split))
@@ -486,7 +536,7 @@ class SplitShuffle(VGroup):
 
     def __init__(self, n: int, n_test: int, *, errors: Sequence[float] | None = None,
                  error_label: str = r"\bar e", decimals: int = 3,
-                 width: float = 9.0, height: float = 4.5):
+                 width: float = 9.0, height: float = 4.5, show_readout: bool = False):
         super().__init__()
         if not 0 < n_test < n:
             raise ValueError(f"0 < n_test < n, got n_test={n_test}, n={n}")
@@ -544,7 +594,8 @@ class SplitShuffle(VGroup):
                 return VGroup(line, *dots)
 
             self.chart = always_redraw(chart)
-            self.readout = _Readout(error_label, self._mean.get_value, err, decimals, shown=False)
+            self.readout = _Readout(error_label, self._mean.get_value, err, decimals,
+                                    shown=show_readout)
             _strip([self.readout], plane)
             self.add(plane, scale, self.chart, self.readout)
         self.move_to(ORIGIN)
@@ -564,6 +615,11 @@ class SplitShuffle(VGroup):
                       self.readout.reveal()]
         return AnimationGroup(*anims)
 
+    def reveal_readout(self) -> Animation:
+        if self.errors is None:
+            raise ValueError("no readout without errors=")
+        return self.readout.reveal()
+
 
 # --- ConfusionTable ------------------------------------------------------------------
 
@@ -582,11 +638,11 @@ class ConfusionTable(VGroup):
     ``labels`` (TeX per class, default ``0``, ``1``, ...), ``error_label``
     (default ``\\hat e``), ``decimals`` (of the error rate), ``width``,
     ``height`` (default 4.8, about 60 % of the frame's height; the cells
-    grow to fill it).
+    grow to fill it), ``show_readout=False`` (start with the error rate).
 
     State: ``counts`` (with every pair passed to ``fill`` so far). Methods:
-    ``fill(pairs, batch=False)``, ``error_rate()``, ``highlight_errors()``,
-    ``shown_counts()`` (as drawn now).
+    ``fill(pairs, batch=False)``, ``error_rate()`` (``reveal_readout()`` is
+    the same), ``highlight_errors()``, ``shown_counts()`` (as drawn now).
 
         table = ConfusionTable(np.zeros((2, 2)))
         self.beat(1, FadeIn(table))
@@ -595,7 +651,8 @@ class ConfusionTable(VGroup):
 
     def __init__(self, counts, row_title: str = "Y", col_title: str = r"\hat Y",
                  labels: Sequence[str] | None = None, *, error_label: str = r"\hat e",
-                 decimals: int = 3, width: float = 9.0, height: float = 4.8):
+                 decimals: int = 3, width: float = 9.0, height: float = 4.8,
+                 show_readout: bool = False):
         super().__init__()
         self._start = np.asarray(counts, int)
         k = len(self._start)
@@ -629,7 +686,7 @@ class ConfusionTable(VGroup):
         self.col_title = tex(col_title, font_size=size).next_to(self.col_labels, UP, buff=0.2)
         self.row_title = tex(row_title, font_size=size).next_to(self.row_labels, LEFT, buff=0.35)
         self.readout = _Readout(error_label, self.shown_error_rate, ROLES["error"], decimals,
-                                shown=False)
+                                shown=show_readout)
         self.readout.next_to(grid, DOWN, buff=0.4).align_to(grid, LEFT)
         self.add(grid, self.row_labels, self.col_labels, self.col_title, self.row_title,
                  self.readout, self.tokens)
@@ -681,6 +738,8 @@ class ConfusionTable(VGroup):
         """Bring in the readout of the error rate."""
         return self.readout.reveal()
 
+    reveal_readout = error_rate
+
     def highlight_errors(self) -> Animation:
         """Shade the off-diagonal cells in the error colour."""
         k = len(self._start)
@@ -701,10 +760,12 @@ class LogisticCurve(VGroup):
 
     Arguments: ``a``, ``b`` (start values), ``x_range``, ``points`` (x values),
     ``labels`` (0/1 per point), ``a_label``, ``b_label`` (TeX of the readouts,
-    default ``a`` and ``b``), ``decimals``, ``width``, ``height``.
+    default ``a`` and ``b``), ``decimals``, ``width``, ``height``,
+    ``show_threshold=True`` (False: start without the threshold's marker),
+    ``show_readout=True``.
 
     Trackers: ``a``, ``b``. Methods: ``p(x)``, ``threshold()`` (−a/b, or None
-    when b = 0).
+    when b = 0), ``reveal_threshold()``, ``reveal_readout()``.
 
         logit = LogisticCurve(-3, 2, (-1, 4), points=xs, labels=ys)
         self.beat(1, FadeIn(logit))
@@ -714,7 +775,8 @@ class LogisticCurve(VGroup):
     def __init__(self, a: float, b: float, x_range: tuple[float, float],
                  points: Sequence[float] | None = None, labels: Sequence[int] | None = None, *,
                  a_label: str = "a", b_label: str = "b", decimals: int = 2,
-                 width: float = 9.0, height: float = 4.5):
+                 width: float = 9.0, height: float = 4.5, show_threshold: bool = True,
+                 show_readout: bool = True):
         super().__init__()
         if (points is None) != (labels is None) or (
                 points is not None and len(points) != len(labels)):
@@ -730,15 +792,19 @@ class LogisticCurve(VGroup):
         half_label = tex("1/2", font_size=SMALL, color=muted)
         half_label.next_to(plane.c2p(x0, 0.5), LEFT, buff=0.15)
         self.curve = always_redraw(lambda: _graph(plane, self.p, x0, x1, ROLES["model"]))
+        self._threshold_on = ValueTracker(1.0 if show_threshold else 0.0)
 
         def mark() -> VGroup:
-            x = self.threshold()
+            # Hidden, it is still there (transparent): the block keeps its size and place.
+            x, on = self.threshold(), self._threshold_on.get_value()
             if x is None or not x0 <= x <= x1:
                 return VGroup()
-            number = _decimal(x, decimals, SMALL, param)
-            return VGroup(_vline(plane, x, param, width=2, dashed=True),
-                          Dot(plane.c2p(x, 0.5), radius=0.08, color=param),
-                          number.next_to(plane.c2p(x, 0), DOWN, buff=0.15))
+            # Sized by the plot's zoom: redrawn each frame, it does not scale with the block.
+            zoom = plane.zoom()
+            number = _decimal(x, decimals, SMALL * zoom, param).set_opacity(on)
+            return VGroup(_vline(plane, x, param, width=2, dashed=True).set_stroke(opacity=on),
+                          Dot(plane.c2p(x, 0.5), radius=0.08 * zoom, color=param).set_fill(opacity=on),
+                          number.next_to(plane.c2p(x, 0), DOWN, buff=0.15 * zoom))
 
         self.marker = always_redraw(mark)
         self.add(plane, one, half, one_label, half_label, self.curve, self.marker)
@@ -746,8 +812,8 @@ class LogisticCurve(VGroup):
             self.dots = VGroup(*(Dot(plane.c2p(x, y), radius=0.08, color=_class_colour(int(y)))
                                  for x, y in zip(points, labels)))
             self.add(self.dots)
-        self.readouts = [_Readout(a_label, self.a.get_value, param, decimals),
-                         _Readout(b_label, self.b.get_value, param, decimals)]
+        self.readouts = [_Readout(a_label, self.a.get_value, param, decimals, shown=show_readout),
+                         _Readout(b_label, self.b.get_value, param, decimals, shown=show_readout)]
         _strip(self.readouts, plane)
         self.add(*self.readouts)
         self.move_to(ORIGIN)
@@ -761,3 +827,10 @@ class LogisticCurve(VGroup):
         """−a/b, where the curve crosses 1/2; None when b = 0."""
         b = self.b.get_value()
         return None if abs(b) < 1e-12 else -self.a.get_value() / b
+
+    def reveal_threshold(self) -> Animation:
+        """Bring in the threshold's marker and value."""
+        return _go(self._threshold_on, 1.0)
+
+    def reveal_readout(self) -> Animation:
+        return _reveal(self.readouts)

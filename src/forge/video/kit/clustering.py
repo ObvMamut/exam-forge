@@ -10,7 +10,7 @@ from manim import (
     VGroup, VMobject, config,
 )
 
-from forge.video.kit.data import _axes, _digits, _group_colours, _readout
+from forge.video.kit.data import _Appear, _axes, _digits, _group_colours, _opacities, _readout
 from forge.video.style import ROLES
 
 __all__ = ["KMeans"]
@@ -55,7 +55,8 @@ class KMeans(VGroup):
     Arguments: ``points`` (n x 2), ``k`` (1 to 5 groups, coloured ``class0``,
     ``class1``, then ``class2``.. when the course defines them), ``init`` (k x 2
     starting centres; by default k distinct points drawn with ``seed``),
-    ``seed=0``, ``width=9``, ``height=6.2``.
+    ``seed=0``, ``width=9``, ``height=6.2``, ``show_centres=True`` (False:
+    start without the centres, which still move with the steps).
 
     Attributes: ``data`` (the points, n x 2), ``axes`` (invisible, for
     ``c2p``), ``dots``, ``markers`` (the centres), ``colours`` (of the
@@ -64,7 +65,8 @@ class KMeans(VGroup):
     ``move`` would change nothing).
 
     Methods: ``assign()`` and ``move()`` return the animation of the step and
-    update the state; ``wss(label="W")`` returns a readout mobject of the
+    update the state; ``reveal_centres()`` the animation fading the centres in
+    where they are; ``wss(label="W")`` returns a readout mobject of the
     within-group sum of squares, following the centres as they move and the
     groups once an assignment has played.
 
@@ -77,7 +79,7 @@ class KMeans(VGroup):
 
     def __init__(
         self, points: Sequence[Sequence[float]], k: int, init: Sequence[Sequence[float]] | None = None,
-        *, seed: int = 0, width: float = 9.0, height: float = 6.2,
+        *, seed: int = 0, width: float = 9.0, height: float = 6.2, show_centres: bool = True,
     ):
         super().__init__()
         # Not "points": a mobject's points are its own array of anchors.
@@ -108,6 +110,9 @@ class KMeans(VGroup):
         self.markers = VGroup(*(
             self._marker(c, colour) for c, colour in zip(self.centers, self.colours)
         ))
+        self._centre_opacity = _opacities(self.markers)
+        if not show_centres:
+            self.markers.set_opacity(0)
         self.add(self.axes, self.dots, self.markers)
 
     def _marker(self, centre: np.ndarray, colour: str) -> VGroup:
@@ -158,6 +163,10 @@ class KMeans(VGroup):
             moves.append(marker.animate.move_to(target))
         self.centers = new
         return AnimationGroup(*trails, *moves)
+
+    def reveal_centres(self) -> Animation:
+        """Fade the centres in where they are (nothing changes if they show)."""
+        return _Appear(self.markers, self._centre_opacity)
 
     def _wss(self) -> float:
         """Within-group sum of squares for the centres where they are drawn."""
