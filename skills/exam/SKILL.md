@@ -62,7 +62,9 @@ exams/                           # in the current directory
    check, and is never the same expression as `expr`.
 4. **`SEED` in `exam.py` equals `seed` in `spec.yaml`**, and all randomness in `build()`
    comes from `np.random.default_rng(SEED)`. Another function of `exam.py` that draws is
-   passed a generator (`rng`) or a seed, or seeds itself (5a).
+   passed a generator (`rng`) or a seed, or seeds itself (5a). selfcheck checks this
+   statically; `forge render`, which runs `build()` again and refuses other values than
+   verify's, is the backstop for any draw it cannot see.
 5. **No exam leaves unverified.** Render only after `forge verify` prints `OK` with no
    warning left, except one for a constant the statement itself sets (5c). Any edit
    afterwards means verify again: `forge exam sit`, `forge render` and `forge history add`
@@ -70,7 +72,8 @@ exams/                           # in the current directory
    needs the `verify.state` that only an OK verify writes, so never write either file
    yourself.
 6. **Write only inside the new exam directory**, plus `exams/history.json` through
-   `forge history add`. Never modify the course pack.
+   `forge history reserve`, `forge history cancel` and `forge history add`. Never modify
+   the course pack.
 7. **Never quote personal data** (names, student numbers, e-mails) from lab docs: student
    notebooks contain some. A past paper gives the pattern, never the wording, the names
    or the data: no context, dataset, question wording or function name of a past paper
@@ -89,10 +92,11 @@ forge history recent -n 5
 A JSON list, newest first (`[]` on the first run): `dir` (relative to `exams/`), `kind`,
 `difficulty`, `seed`, `context_summary`, `patterns` (one pattern id per item),
 `functions` (the Code items' function names), `sat`, and `planned: true` for an exam
-another run is writing right now (step 4 reserves it). For the **3 most recent**
-entries, also read `exams/<dir>/spec.yaml` when it exists (a planned exam may have none
-yet). Their contexts, patterns, function names and question wordings are off limits
-(step 3f).
+another run is writing right now (step 4 reserves it; stderr also says `planned: <dir>`).
+A plan older than 24 hours was abandoned: it is left out, with a line on stderr saying
+so. For the **3 most recent** entries, also read `exams/<dir>/spec.yaml` when it exists
+(a planned exam may have none yet). Their contexts, patterns, function names and
+question wordings are off limits (step 3f).
 
 ### 2. Read the course pack
 
@@ -222,7 +226,9 @@ exams written at the same time (a batch run in parallel) see each other's choice
 run took it): reserve the next suffix. It prints what the plan shares with the last 3
 other entries (`patterns also in ...`, `functions also in ...`, `seed also in ...`):
 replace each such pattern that is not `n/n` by another candidate (3c), rename each such
-function, choose another seed, then reserve again with the new plan.
+function, choose another seed, then reserve again with the new plan. If the run stops
+before the exam is written, `forge history cancel <exam_dir>` removes the plan (and the
+directory while it is empty).
 
 ### 5. Write exam.py and spec.yaml
 
@@ -279,7 +285,9 @@ Start from the shape of the worked example (see Example at the end).
 
 #### 5b. spec.yaml
 
-Unknown keys are errors (`numeric` and `answer` exist on Questions only).
+Unknown keys are errors: `numeric`, `answer`, `answers` and `answer_unit` exist on
+Questions only, `code`, `data_checks` and `values` on Code items only, and
+`keep_with_next` on text and figure items only.
 
 | key | content |
 |---|---|
@@ -303,7 +311,10 @@ Where each part prints (the paper and the correction unless stated):
   "Figure *k* -- " (in the exam language) so that prompts can refer to it.
 - **`keep_with_next: true`** on a text or a figure: no page break between it and the next
   item (the whole run is kept on one page when it fits). Set it on a table or a figure
-  that the next question reads, and on a run-in sub-heading.
+  that the next question reads, and on a run-in sub-heading. In the correction the run
+  is kept with the next item's solution box too: all of it when the box is short, its
+  first lines otherwise. On an exercise's last block it does nothing: an exercise never
+  holds on to the next one.
 - **Item head**: `Question n.m (k pt.) :` or `Code n.m (k pt.) :`, numbered from the order
   of the body, words from `course.yaml` `labels`. Never write the label yourself.
 - **`prompt`**: right after the head.
@@ -311,7 +322,10 @@ Where each part prints (the paper and the correction unless stated):
   `L` = 10 cm, sized to the expected answer (`L` for a derivation, `S` for one number).
 - **Correction only**, in a box under the prompt: "Solution : *solution*", then `code` as a
   verbatim listing, then the marking scheme ("Barème :", one line per mark, its points
-  on the right), then "Reference : *ref*" in italics, then "⚠ *trap*".
+  on the right), then "Reference : *ref*" in italics, then "⚠ *trap*". The correction
+  lays itself out: a prompt and a box under a third of a page stay on one page; a longer
+  box breaks with three lines or more on each side, never between the prompt and the
+  box, and the marking, the reference and the trap stay with the solution's last lines.
 - **Hints sheet only** (`indices.pdf`): the paper's header, then each item's head and its
   `hint`, under the exercise headings.
 - `code` is printed **verbatim, never templated** (no `<< >>` inside) and is also the
@@ -475,9 +489,14 @@ bar heights, `[p.get_height() for p in plt.gca().patches]`; an axis label,
     among classes: the class number. A question asking for no value is not `numeric`.
   - **A proportion**: say in the prompt which form is expected ("as a proportion,
     e.g. 0.125", "in %"), and set `answer_unit`: `fraction` (the key gives 0.125, the
-    default), `percent` (12.5) or `either`. With `either`, or a prompt that speaks of a
-    percentage, the sit also accepts the key ×100 or ÷100. verify warns when a prompt
-    speaks of a percentage, the key is in [0, 1] and `answer_unit` is not set.
+    default), `percent` (12.5) or `either`. The sit also accepts the other form, within
+    2 % of the key: a percentage (12.5) for a `fraction` key, a fraction (0.125) for a
+    `percent` key, both for `either`. Without `answer_unit`, only a key in [0, 1] of a
+    question whose last sentence asks for a rate, a proportion or a percentage is read
+    so. verify warns when a prompt speaks of a percentage, the key is in [0, 1] and
+    `answer_unit` is not set; when the « % » is in the data (« au niveau 95 % ») and the
+    key is a probability or another number that is no percentage, set `answer_unit:
+    fraction` to say so: the warning goes.
 
 #### 5f. Style
 
@@ -495,10 +514,11 @@ bar heights, `[p.get_height() for p in plt.gca().patches]`; an axis label,
   prefixes, loops where the papers loop, names in the exam's language, no type hints, no
   docstrings, no classes, 4-space indents. pandas is version 3 (copy-on-write): assign with
   `df.loc[mask, "col"] = ...`, since chained assignment silently does nothing.
-- **Taught tools only.** A Code item's solution, checks, hint and marking use the
-  library functions the course material shows (slides, labs, corrections, reference
+- **Taught tools only.** A Code item's reference code, solution, hint and marking use
+  the library functions the course material shows (slides, labs, corrections, reference
   card). Any other one (`np.argsort`, `np.lexsort`) is named in the item's prompt, or
-  replaced by a taught tool: students cannot use what they were never shown.
+  replaced by a taught tool: students cannot use what they were never shown. The checks
+  are verify's plumbing (`plt.close` there is fine): selfcheck does not read them.
 
 ### 6. Self-check, then verify until clean
 
@@ -590,6 +610,8 @@ and `indices.log` for `Overfull \\hbox` with the Grep tool.
 | a table or a figure on one page, the question that reads it on the next | `keep_with_next: true` on the table's text item or the figure |
 | a sub-heading or a short lead-in alone at the foot of a page | `keep_with_next: true` on it |
 | an exercise better started on a fresh page | a text item `\newpage` before it |
+| in the correction: a figure or a table on one page, the solution box of the question that reads it on the next | `keep_with_next: true` on the figure or the table's text item (it keeps the box too) |
+| in the correction: a box split, a prompt or « Barème : » alone at the foot of a page | should not happen (the correction keeps them together): report it with the page |
 | a wrong header (title, duration, page count) | comes from `course.yaml`: report it, do not edit the course |
 
 After any fix: verify, render, read the changed pages again. Do this before the sit:
@@ -613,8 +635,9 @@ Question's value against its `answer`, or each of its `answers` by label (within
 item's own checks, through verify's runner (never its `data_checks`); anything else is
 left for review. It writes `sit.json` and prints `sit.log`: a table, then for each
 `mismatch` and `review` item the sitter's full answer next to the solution. Every run is
-also kept as `sit-<k>.json`, `sit-<k>.log` and `sit-<k>.reply.txt` (k = 1, 2...): a
-reviewer sees how the first sit's mismatches were resolved. It takes a few minutes: give
+also kept as `sit-<k>.json`, `sit-<k>.log` and `sit-<k>.reply.txt` (k = 1, 2...; a sit
+of an older forge, which numbered no run, is kept as `sit-0.*`): a reviewer sees how the
+first sit's mismatches were resolved. It takes a few minutes: give
 the Bash call its longest timeout (600000 ms). It refuses a stale verify, as render does.
 On `no JSON object of answers`, the reply is in `sit.reply.txt`: sit once more.
 `--reply FILE` scores a saved reply again without calling claude; such a sit does not
@@ -637,11 +660,14 @@ selfcheck and verify again, then sit once more. Two sits at most: after the seco
 what remains in `sit.notes` and go on.
 
 **The sit stays valid through edits the solver could not see.** `sit.json` records a
-fingerprint of what the solver read (the paper as text, its figures, the reference card)
-and of what it was scored on (the answer keys, the checks, a Code item's code). An edit
-to a solution, a marking, a hint, a `ref`, a `trap`, or the layout (`\newpage`,
-`\vspace`, `keep_with_next`, `space`, `width`) keeps it; a changed number, wording, key
-or check does not, and needs a new sit. When the paper changed after the sit (a reworded
+fingerprint of what the solver read (the paper as text, layout commands stripped, its
+figures, the reference card) and of what it was scored on (the answer keys' values, the
+checks, a Code item's function signatures). An edit to a solution, a marking, a hint, a
+`ref`, a `trap`, a `data_checks`, the body of a Code item's reference code, an `answer`
+rewritten with the same value, or the layout (`\newpage`, `\vspace`, `keep_with_next`,
+`space`, `width`, a macro of your own whose arguments are lengths) keeps it; a changed
+number, wording, key value or check does not, and needs a new sit. A `sit.json` from
+before fingerprints is kept as long as the verified exam is unchanged. When the paper changed after the sit (a reworded
 prompt, a given added), verify, render and read the changed pages again; after an edit
 to the correction only, verify and render. Otherwise nothing is re-rendered.
 

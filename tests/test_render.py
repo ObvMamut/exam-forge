@@ -26,7 +26,8 @@ from forge.exam.render import (
     sujet_page_count,
 )
 from forge.exam.selfcheck import PREDATES_MARKING
-from forge.exam.verify import verify_exam, write_log
+from forge.exam.spec import load_spec
+from forge.exam.verify import run_build, verify_exam, write_log
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -460,6 +461,100 @@ def test_a_block_kept_with_the_next_item_never_ends_a_page_before_it(exam, cours
         assert first[0] == tops["ZZPROMPT"][0], f"{which}: the kept {kept} and the next item are split"
 
 
+def q(name: str) -> dict:
+    return {**LAYOUT_ITEM, "prompt": f"{name} énoncé", "space": "S"}
+
+
+def code(name: str) -> dict:
+    return {"kind": "code", "points": 1, "pattern": "p", "prompt": f"{name} écrire", "solution": "s",
+            "code": "def f(x):\n    return x\n", "checks": [{"expr": "f(1)", "expect": "1"}], "ref": "r"}
+
+
+def text(name: str, keep: bool = False) -> dict:
+    return {"kind": "text", "body": f"{name} texte", **({"keep_with_next": True} if keep else {})}
+
+
+def figure(name: str, keep: bool = False) -> dict:
+    return {"kind": "figure", "path": "figures/fig1.pdf", "caption": f"{name} légende",
+            **({"keep_with_next": True} if keep else {})}
+
+
+# Chains in every position: (exercise 1 body, exercise 2 body), then what each block is
+# chained to ([] when it starts no chain) and whether a page break may follow it.
+CHAINS = {
+    "text-question first": ([text("A", True), q("B"), q("C"), q("D")], [q("E")]),
+    "text-question middle": ([q("B"), text("A", True), q("C"), q("D")], [q("E")]),
+    "text-question last": ([q("B"), q("C"), text("A", True), q("D")], [q("E")]),
+    "text-code": ([q("B"), text("A", True), code("C"), q("D")], [q("E")]),
+    "figure-question": ([q("B"), figure("A", True), q("C"), q("D")], [q("E")]),
+    "table-question-question": ([text("A", True), q("B"), q("C")], [q("E")]),
+    "two chains in a row": ([text("A", True), q("B"), text("C", True), q("D"), q("F")], [q("E")]),
+    "three kept in a row": ([q("B"), text("A", True), figure("C", True), text("D", True), q("F"), q("G")], [q("E")]),
+    "kept last block": ([q("B"), text("A", True)], [q("E")]),
+    "kept last, next exercise": ([q("B"), q("C"), figure("A", True)], [text("E", True), q("F")]),
+}
+
+
+def chain_marks(exercises: list[dict]) -> list[list[tuple[str, list[str], bool]]]:
+    """Per exercise, per block: (name, names of the chain it starts, a break may follow it)."""
+    def name(b):
+        return (b.get("prompt") or b.get("body") or b.get("caption")).split()[0]
+    return [[(name(b), [name(c) for c in b["chain"]], not b["keep_with_next"]) for b in ex["blocks"]]
+            for ex in exercises]
+
+
+@pytest.mark.parametrize("case", CHAINS)
+@pytest.mark.parametrize("which", ["sujet", "corrige"])
+def test_a_chain_forms_in_any_position_and_never_across_exercises(exam, course, case, which):
+    first, second = CHAINS[case]
+    edit_spec(exam, lambda s: (s["exercises"][0].update(body=first), s["exercises"][1].update(body=second)))
+    exercises = render_mod.printed_exercises(load_spec(exam / "spec.yaml"), course, run_build(exam), which)
+    marks = chain_marks(exercises)
+    expected = {
+        "text-question first": [[("A", ["A", "B"], False), ("B", [], True), ("C", [], True), ("D", [], True)]],
+        "text-question middle": [[("B", [], True), ("A", ["A", "C"], False), ("C", [], True), ("D", [], True)]],
+        "text-question last": [[("B", [], True), ("C", [], True), ("A", ["A", "D"], False), ("D", [], True)]],
+        "text-code": [[("B", [], True), ("A", ["A", "C"], False), ("C", [], True), ("D", [], True)]],
+        "figure-question": [[("B", [], True), ("A", ["A", "C"], False), ("C", [], True), ("D", [], True)]],
+        "table-question-question": [[("A", ["A", "B"], False), ("B", [], True), ("C", [], True)]],
+        "two chains in a row": [[("A", ["A", "B"], False), ("B", [], True), ("C", ["C", "D"], False),
+                                 ("D", [], True), ("F", [], True)]],
+        "three kept in a row": [[("B", [], True), ("A", ["A", "C", "D", "F"], False), ("C", [], False),
+                                 ("D", [], False), ("F", [], True), ("G", [], True)]],
+        # The flag on an exercise's last block has no next block: ignored.
+        "kept last block": [[("B", [], True), ("A", [], True)]],
+        "kept last, next exercise": [[("B", [], True), ("C", [], True), ("A", [], True)]],
+    }[case]
+    second_marks = [("E", ["E", "F"], False), ("F", [], True)] if case == "kept last, next exercise" else [
+        ("E", [], True)]
+    assert marks == [*expected, second_marks]
+    # Nothing ties exercise 1's last block to exercise 2: up to what measures exercise 2's
+    # opening (or its heading), no penalty follows that block.
+    tex = build_tex(exam, course, which)
+    last = first[-1].get("prompt") or first[-1].get("body") or first[-1]["caption"]
+    after = tex.rindex(last, 0, tex.index(second[0].get("prompt") or second[0]["body"]))
+    if first[-1]["kind"] not in ("text", "figure"):
+        after = tex.index(r"\end{solutionbox}" if which == "corrige" else r"\penalty0", after)
+    between = tex[after:]
+    between = between[: min(between.index(r"\bigskip"), between.find(r"\savecounters") % len(between))]
+    assert "nopagebreak" not in between and "nobreakafter" not in between
+
+
+@needs_latex
+@pytest.mark.parametrize("which", ["sujet", "corrige"])
+def test_every_chain_position_renders(exam, course, which):
+    def change(spec):
+        spec["exercises"][0]["body"] = [text("A", True), q("B"), q("C"), text("D", True), code("F"),
+                                        figure("G", True), q("H"), text("I", True), figure("J", True),
+                                        text("K", True), q("L"), q("M"), text("N", True)]
+        spec["exercises"][1]["body"] = [text("O", True), q("P"), q("R"), figure("S", True)]
+
+    edit_spec(exam, change)
+    tops = word_tops(render_exam(exam, course, which))
+    for kept, nxt in [("A", "B"), ("D", "F"), ("G", "H"), ("I", "L"), ("O", "P")]:
+        assert tops[kept][0] == tops[nxt][0], f"{kept} and {nxt} are split"
+
+
 @needs_latex
 @pytest.mark.parametrize("filler_cm", [11.0, 13.0, 15.0])
 def test_an_exercise_heading_stays_with_a_chain_it_opens_with(exam, course, filler_cm):
@@ -489,6 +584,82 @@ def test_a_short_listing_in_the_correction_is_never_split(exam, course, filler_c
     # the box: 63 pt), not below a leftover piece of frame (75 pt at 20.5 cm).
     first = first_word_tops(pdf)
     assert page == len(first) or first[page] < 66, "a sliver of the listing's frame tops the page"
+
+
+def box_item(segments: int) -> dict:
+    """A question whose solution is ``segments`` runs of 12 words (ZW000, ZW001...: two make
+    about a line), with two marking lines (ZZMARKA, ZZMARKB), a ref (ZZREF) and a trap (ZZTRAP)."""
+    return {"kind": "question", "points": 1, "pattern": "p", "prompt": "ZZPROMPT énoncé", "space": "S",
+            "solution": " ".join(f"ZW{k:03d}" + " mot" * 11 for k in range(segments)),
+            "ref": "ZZREF r", "trap": "ZZTRAP piège",
+            "marking": [{"for": "ZZMARKA a", "points": 0.5}, {"for": "ZZMARKB b", "points": 0.5}]}
+
+
+def correction_with_box(exam: Path, course, segments: int, filler_cm: float, figure: bool = False) -> Path:
+    """The correction with exercise 1 = a filler, [a figure kept with the next,] the box item, one more item."""
+    def change(spec):
+        kept = [{**own_figure(exam), "keep_with_next": True}] if figure else []
+        spec["exercises"][0]["body"] = [filler(filler_cm), *kept, box_item(segments),
+                                        {**LAYOUT_ITEM, "prompt": "ZZNEXT énoncé", "space": "S"}]
+
+    edit_spec(exam, change)
+    return render_exam(exam, course, "corrige")
+
+
+def lines_by_page(pdf: Path, prefix: str) -> dict[int, int]:
+    """How many lines of the PDF hold a word starting with ``prefix``, page by page."""
+    page_html = subprocess.run(["pdftotext", "-bbox", str(pdf), "-"], capture_output=True, text=True,
+                               check=True).stdout
+    tops: dict[int, set[int]] = {}
+    for page, chunk in enumerate(page_html.split("<page ")[1:], start=1):
+        for y, word in re.findall(r'<word xMin="[\d.]+" yMin="([\d.]+)"[^>]*>([^<]*)</word>', chunk):
+            if word.startswith(prefix):
+                tops.setdefault(page, set()).add(round(float(y)))
+    return {page: len(lines) for page, lines in sorted(tops.items())}
+
+
+TAIL = ["Barème", "ZZMARKA", "ZZMARKB", "ZZREF", "ZZTRAP"]
+
+
+@needs_latex
+@pytest.mark.parametrize(("segments", "filler_cm", "pages"), [(3, 21.0, 3), (10, 21.0, 3), (10, 22.0, 3)])
+def test_a_short_solution_box_moves_whole_with_its_prompt(exam, course, segments, filler_cm, pages):
+    # Under a third of a page, a box is unbreakable and its prompt goes with it: these
+    # used to put the reference (3 segments), the marking (10 at 21 cm, « Barème : » left
+    # alone) or the box's last lines (10 at 22 cm) on the next page.
+    pdf = correction_with_box(exam, course, segments, filler_cm)
+    tops = word_tops(pdf)
+    page = tops["ZZPROMPT"][0]
+    assert [w for w in ["ZW000", f"ZW{segments - 1:03d}", *TAIL] if tops[w][0] != page] == [], "the box is split"
+    assert len(PdfReader(pdf).pages) == pages
+
+
+@needs_latex
+@pytest.mark.parametrize(("filler_cm", "pages"), [(8.5, 2), (9.0, 2), (9.5, 2), (20.0, 3), (22.0, 3)])
+def test_a_long_solution_box_breaks_with_three_lines_on_either_side(exam, course, filler_cm, pages):
+    # 30 segments: about 18 lines, over a third of a page. At 8.5 cm « Barème : » used to
+    # end page 1 without its lines, at 9 cm all the marking went to page 2 alone, at 9.5
+    # cm two lines of the solution went with it.
+    pdf = correction_with_box(exam, course, 30, filler_cm)
+    tops = word_tops(pdf)
+    assert tops["ZZPROMPT"][0] == tops["ZW000"][0], "the prompt ends a page"
+    by_page = lines_by_page(pdf, "ZW")
+    assert min(by_page.values()) >= 3, f"fewer than three lines on one side: {by_page}"
+    assert {tops[w][0] for w in TAIL} == {max(by_page)}, "the marking or the ref left the solution's end"
+    assert len(PdfReader(pdf).pages) == pages
+
+
+@needs_latex
+@pytest.mark.parametrize(("segments", "filler_cm"), [(3, 4.0), (10, 2.0), (10, 4.0), (30, 2.0), (30, 4.0)])
+def test_a_figure_kept_with_a_question_stays_with_its_solution_box(exam, course, segments, filler_cm):
+    # The figure used to stay with the prompt only, the box (or its end) going to the next page.
+    pdf = correction_with_box(exam, course, segments, filler_cm, figure=True)
+    tops = word_tops(pdf)
+    assert tops["ZZCAPTION"][0] == tops["ZZPROMPT"][0] == tops["ZW000"][0], "the figure and the box are split"
+    if segments < 30:
+        assert {tops[w][0] for w in TAIL} == {tops["ZZPROMPT"][0]}, "the short box is split"
+    else:
+        assert min(lines_by_page(pdf, "ZW").values()) >= 3
 
 
 def skill_example_of_length(exam_dir: Path, copies: int) -> None:
@@ -748,8 +919,13 @@ HINTS = [
 CORRECTION_ONLY = ["n - 1 = 39", "TEST101 ch", "Diviser par", "les étiquettes des deux axes", "return x - np.mean(x)"]
 
 
+def printed(tex: str) -> str:
+    """``tex`` without what is only measured (between \\savecounters and \\restorecounters)."""
+    return re.sub(r"\\savecounters.*?\\restorecounters", "", tex, flags=re.DOTALL)
+
+
 def test_corrige_prints_the_marking_scheme_under_each_solution(exam, course):
-    corrige = build_tex(exam, course, "corrige")
+    corrige = printed(build_tex(exam, course, "corrige"))
     assert corrige.count(r"\textbf{Barème :}") == 3
     box = corrige.split(r"\begin{solutionbox}")[2].split(r"\end{solutionbox}")[0]  # Code 1.2
     assert box.index(r"\end{lstlisting}") < box.index("Barème") < box.index("Référence")

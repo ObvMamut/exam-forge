@@ -162,9 +162,14 @@ def random_problems(exam: Path) -> list[str]:
         ("", "\n\ndef tirage(seed):\n    np.random.seed(seed)\n    return np.random.normal()\n"),
         ("", "\n\ndef tirage(n, seed):\n    gen = np.random.default_rng(seed)\n    return gen.normal(size=n)\n"),
         ("    tirer = lambda: np.random.default_rng(SEED).normal()\n", ""),
+        ("    gen = np.random.default_rng(seed=SEED)\n", ""),
+        ("    gen = default_rng(SEED)\n", "\nfrom numpy.random import default_rng\n"),
+        ("    x0 = tirage(3, SEED)\n    x1 = tirage(3, seed=SEED + 1)\n",
+         "\n\ndef tirage(n, seed=None):\n    return np.random.default_rng(seed).normal(size=n)\n"),
     ],
     ids=["reference-function", "reference-nested-in-build", "helper-inside-a-reference",
-         "seeded-inside", "generator-from-a-parameter", "default-rng-seed"],
+         "seeded-inside", "generator-from-a-parameter", "default-rng-seed", "seed-keyword",
+         "imported-default-rng", "helper-given-its-seed"],
 )
 def test_selfcheck_allows_randomness_that_cannot_change_build_values(exam, in_build, after):
     """A Code item's reference function (centrer) may draw freely; any function may seed itself."""
@@ -179,8 +184,20 @@ def test_selfcheck_allows_randomness_that_cannot_change_build_values(exam, in_bu
         ("", "\nnp.random.seed(3)\n", "np.random.seed(3)"),
         ("", "\n\ndef bruit(n):\n    return np.random.normal(size=n)\n", "np.random.normal(size=n)"),
         ("    gen = np.random.default_rng(SEED + 1)\n", "", "np.random.default_rng(SEED + 1)"),
+        ("", "\n\ndef bruit(n):\n    return np.random.default_rng(None).normal(size=n)\n", "default_rng(None)"),
+        ("    gen = np.random.default_rng(seed=None)\n", "", "default_rng(seed=None)"),
+        ("    gen = default_rng()\n", "\nfrom numpy.random import default_rng\n", "default_rng()"),
+        ("    x0 = npr.normal()\n", "\nimport numpy.random as npr\n", "npr.normal()"),
+        ("    x0 = tirage(3)\n",
+         "\n\ndef tirage(n, seed=None):\n    return np.random.default_rng(seed).normal(size=n)\n",
+         "build() calls tirage() with seed=None"),
+        ("    x0 = tirage(3, None)\n",
+         "\n\ndef tirage(n, seed):\n    return np.random.default_rng(seed).normal(size=n)\n",
+         "build() calls tirage() with seed=None"),
     ],
-    ids=["in-build", "module-level", "unseeded-helper", "other-seed-in-build"],
+    ids=["in-build", "module-level", "unseeded-helper", "other-seed-in-build", "default-rng-none",
+         "seed-keyword-none", "imported-default-rng", "imported-module", "helper-left-unseeded",
+         "helper-given-none"],
 )
 def test_selfcheck_refuses_unseeded_randomness(exam, in_build, after, found):
     write_exam_py(exam, in_build, after)
@@ -509,6 +526,10 @@ def test_selfcheck_answers_satisfy_a_numeric_question(exam):
         (r"Donner la part en \%.", True),
         ("Exprimer ce pourcentage.", True),
         ("the percentage of late rides", True),
+        ("Exprimer la part en pour cent.", True),
+        ("Give it as a percent.", True),
+        ("Donner le 90e percentile de la durée.", False),
+        ("the 90th percentile", False),
         ("Donner la proportion.", False),
         ("<% for r in v.rows %><< r.x | num(1) >><% endfor %>", False),
         ("<< (100 * v.p) | num(1) >>", False),

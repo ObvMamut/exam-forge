@@ -14,7 +14,10 @@ an edit it could not see, a solution or a page break, keeps the sit.
 written: it creates the exam directory (refusing one that exists, so two runs never
 share one) and records a ``planned`` entry with the planned patterns and Code function
 names, so that exams written at the same time see each other's choices; it prints
-what the plan shares with the last 3 other entries. ``forge history add`` replaces it.
+what the plan shares with the last 3 other entries. ``forge history add`` replaces it;
+``forge history cancel <exam_dir>`` removes it (and the directory, when still empty).
+A planned entry older than ``ABANDONED`` was never written: ``recent``, ``reserve``,
+``forge exam stats`` and selfcheck's function names ignore it, and say so.
 Each change to the file holds a lock on its directory while it reads and writes.
 """
 
@@ -27,7 +30,7 @@ import sys
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -35,6 +38,7 @@ from pydantic import BaseModel
 from forge.exam.spec import ExamSpec, item_numbers, load_spec
 
 DEFAULT_HISTORY = Path("exams") / "history.json"
+ABANDONED = timedelta(hours=24)  # a plan older than this was never written
 
 
 class HistoryEntry(BaseModel):
@@ -61,6 +65,36 @@ def load_entries(history_path: Path) -> list[HistoryEntry]:
     if not isinstance(data, list):
         raise ValueError(f"{history_path}: expected a JSON list of entries")
     return [HistoryEntry.model_validate(entry) for entry in data]
+
+
+def is_abandoned(entry: HistoryEntry, now: datetime | None = None) -> bool:
+    """A planned entry created more than ``ABANDONED`` ago (``now``: the current time)."""
+    if not entry.planned:
+        return False
+    try:
+        created = datetime.fromisoformat(entry.created)
+    except ValueError:
+        return False
+    now = now or datetime.now().astimezone()
+    if created.tzinfo is None:
+        created = created.astimezone()
+    return now - created > ABANDONED
+
+
+def abandoned_line(entries: list[HistoryEntry]) -> str | None:
+    """The line saying which plans are ignored as abandoned, if any."""
+    if not entries:
+        return None
+    dirs = ", ".join(e.dir for e in entries)
+    return (f"ignored: {dirs}: planned more than {ABANDONED.total_seconds() / 3600:g} hours ago and never "
+            "written (abandoned); forge history cancel <exam_dir> removes a plan")
+
+
+def live_entries(history_path: Path, now: datetime | None = None) -> tuple[list[HistoryEntry], list[HistoryEntry]]:
+    """(the entries, abandoned plans left out; the abandoned plans), oldest first."""
+    entries = load_entries(history_path)
+    gone = [e for e in entries if is_abandoned(e, now)]
+    return [e for e in entries if e not in gone], gone
 
 
 @contextmanager
@@ -138,6 +172,7 @@ def reserve(
     )
     with _locked(history_path):
         entries = load_entries(history_path)
+        gone = [e for e in entries if e.dir != entry.dir and is_abandoned(e)]
         mine = [e for e in entries if e.dir == entry.dir]
         if mine and not mine[0].planned:
             raise ValueError(f"{exam_dir} is already in {history_path}: choose another directory")
@@ -148,7 +183,7 @@ def reserve(
         others = [e for e in entries if e.dir != entry.dir]
         _write(history_path, others + [entry])
     shared = []
-    for other in others[::-1][:3]:
+    for other in [e for e in others if e not in gone][::-1][:3]:
         label = other.dir + (" (planned)" if other.planned else "")
         common = [p for p in dict.fromkeys(patterns) if p in other.patterns]
         if common:
@@ -158,7 +193,29 @@ def reserve(
             shared.append(f"functions also in {label}: {', '.join(names)}")
         if other.seed == seed:
             shared.append(f"seed also in {label}: {seed}")
-    return shared
+    line = abandoned_line(gone)
+    return shared + ([line] if line else [])
+
+
+def cancel(history_path: Path, exam_dir: Path) -> str:
+    """Remove the planned entry of ``exam_dir`` and the directory when it is empty; what
+    was done, one line. ValueError when ``exam_dir`` has no planned entry."""
+    history_path = Path(history_path)
+    exam_dir = Path(exam_dir)
+    where = _where(history_path, exam_dir)
+    with _locked(history_path):
+        entries = load_entries(history_path)
+        mine = [e for e in entries if e.dir == where]
+        if not mine:
+            raise ValueError(f"{exam_dir} is not in {history_path}")
+        if not mine[0].planned:
+            raise ValueError(f"{exam_dir} is a written exam, not a plan: edit {history_path} to remove it")
+        _write(history_path, [e for e in entries if e.dir != where])
+        if exam_dir.is_dir() and not any(exam_dir.iterdir()):
+            exam_dir.rmdir()
+            return f"cancelled {exam_dir}: its plan and its empty directory are removed"
+    kept = " (the directory is not empty: kept)" if exam_dir.is_dir() else ""
+    return f"cancelled {exam_dir}: its plan is removed{kept}"
 
 
 def _now() -> str:
@@ -178,9 +235,9 @@ def _write(history_path: Path, entries: list[HistoryEntry]) -> None:
         raise
 
 
-def recent(history_path: Path, n: int = 5) -> list[HistoryEntry]:
-    """The last ``n`` entries recorded, newest first."""
-    return load_entries(Path(history_path))[::-1][: max(n, 0)]
+def recent(history_path: Path, n: int = 5, now: datetime | None = None) -> list[HistoryEntry]:
+    """The last ``n`` entries recorded, newest first, abandoned plans left out."""
+    return live_entries(Path(history_path), now)[0][::-1][: max(n, 0)]
 
 
 # --- CLI ------------------------------------------------------------------------
@@ -223,13 +280,31 @@ def _cmd_reserve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_cancel(args: argparse.Namespace) -> int:
+    exam_dir = Path(args.exam_dir)
+    history = Path(args.history) if args.history else exam_dir.resolve().parent / "history.json"
+    try:
+        print(cancel(history, exam_dir))
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def _cmd_recent(args: argparse.Namespace) -> int:
     try:
         entries = recent(Path(args.history), args.n)
+        gone = live_entries(Path(args.history))[1]
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(json.dumps([e.model_dump() for e in entries], ensure_ascii=False, indent=2))
+    for e in entries:  # the JSON says it too ("planned": true)
+        if e.planned:
+            print(f"planned: {e.dir} (reserved, not written yet)", file=sys.stderr)
+    line = abandoned_line(gone)
+    if line:
+        print(line, file=sys.stderr)
     return 0
 
 
@@ -263,7 +338,16 @@ def register(sub: argparse._SubParsersAction) -> None:
     )
     res.set_defaults(func=_cmd_reserve)
 
-    rec = hsub.add_parser("recent", help="print the most recent exams as JSON, newest first")
+    can = hsub.add_parser("cancel", help="remove the plan of an exam that will not be written (and its empty directory)")
+    can.add_argument("exam_dir", help="the reserved exam directory")
+    can.add_argument(
+        "--history", help="history file (default: history.json next to the exam directory)"
+    )
+    can.set_defaults(func=_cmd_cancel)
+
+    rec = hsub.add_parser(
+        "recent", help="print the most recent exams as JSON, newest first (plans marked, abandoned plans left out)"
+    )
     rec.add_argument("-n", type=int, default=5, help="number of entries (default: 5)")
     rec.add_argument(
         "--history", default=str(DEFAULT_HISTORY), help=f"history file (default: {DEFAULT_HISTORY})"

@@ -307,7 +307,10 @@ class _Clips:
                 if silent:
                     error, reason = 1.0, _SILENT
                 else:
-                    error, reason = check_clip([s.text, s.spoken], text, spelt=spelt, **checks)
+                    error, reason = check_clip(
+                        [s.text, s.spoken], text, spelt=spelt, opposites=self.spec.opposites,
+                        **checks,
+                    )
                 listed = reason is not None and not silent and self.listed(s, text, lang)
                 if listed:  # the comparison no longer counts; the speaking rate does
                     _, reason = check_clip([text], text, **checks)

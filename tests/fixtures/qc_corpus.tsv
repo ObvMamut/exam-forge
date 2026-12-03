@@ -501,7 +501,7 @@ fr	La probabilité de l'événement contraire vaut un moins p, que l'on note sou
 fr	La probabilité de l'événement contraire vaut un moins p, que l'on note souvent q dans les manuels de cours.	La probabilité de l'événement contraire vaut 1 moins p, que l'on note souvent q dans les manuels de cours.	PASS	probe rr3b/p3.py
 fr	Il existe un lien entre la taille et le poids, mais ce lien n'est pas causal dans cette étude observationnelle.	Il existe 1 lien entre la taille et le poids, mais ce lien n'est pas causal dans cette étude observationnelle.	PASS	probe rr3b/p3.py
 fr	Choisissons un nombre entier au hasard entre un et dix, puis calculons la probabilité qu'il soit pair.	Choisissons un nombre entier au hasard entre 1 et 10, puis calculons la probabilité qu'il soit pair.	PASS	probe rr3b/p3.py
-fr	Choisissons un nombre entier au hasard entre un et dix, puis calculons la probabilité qu'il soit pair.	Choisissons un nombre entier au hasard entre 1 et 10, puis calculons la probabilité qu'il soit impair.	PASS	probe rr3b/p3.py
+fr	Choisissons un nombre entier au hasard entre un et dix, puis calculons la probabilité qu'il soit pair.	Choisissons un nombre entier au hasard entre 1 et 10, puis calculons la probabilité qu'il soit impair.	FAIL	opposite word: pair heard impair (passed under the tolerance until Task 3e; probe rr3b/p3.py)
 fr	Choisissons un nombre entier au hasard entre un et dix, puis calculons la probabilité qu'il soit pair.	Choisissons un nombre entier au hasard entre et 10, puis calculons la probabilité qu'il soit pair.	FAIL	probe rr3b/p3.py
 fr	Choisissons un nombre entier au hasard entre un et dix, puis calculons la probabilité qu'il soit pair.	Choisissons un nombre entier au hasard entre 10 et 1, puis calculons la probabilité qu'il soit pair.	FAIL	probe rr3b/p3.py
 fr	Choisissons un nombre entier au hasard entre un et dix, puis calculons la probabilité qu'il soit pair.	Choisissons un nombre entier au hasard entre 1 et 11, puis calculons la probabilité qu'il soit pair.	FAIL	probe rr3b/p3.py
@@ -565,7 +565,7 @@ en	A third of the sample.	1/3 of the sample.	PASS	english: a third
 en	Two thirds of the sample.	Two quarters of the sample.	FAIL	english (numbers): wrong fraction
 en	It is negative three.	It is -3.	PASS	english: negative is a minus
 en	About two point five million people.	About 2.5 million people.	PASS	english: decimal millions
-fr	Calculons la probabilité que X soit inférieur à deux pour une loi de Poisson de paramètre trois.	Calculons la probabilité que X soit supérieur à 2 pour une loi de Poisson de paramètre 3.	FAIL	known gap: one relation word swapped in seventeen is within max_wer; only numbers and signs are compared exactly
+fr	Calculons la probabilité que X soit inférieur à deux pour une loi de Poisson de paramètre trois.	Calculons la probabilité que X soit supérieur à 2 pour une loi de Poisson de paramètre 3.	FAIL	opposite word swapped: fails on the table of opposites (a known gap until Task 3e)
 fr	Nous comparons un réseau ResNet cinquante et un modèle GPT quatre.	Nous comparons un réseau ResNet-50 et un modèle GPT-4.	PASS	split number: 50 et un reads 51 like cinquante et un (task 3c; a gap before)
 fr	Le nombre pi vaut environ trois virgule cent quarante et un.	Le nombre pi vaut environ 3.141.	PASS	known gap: in French 1.000-style digits are thousands (kept from before), so 3.141 is 3141; qc_accept
 en	The year nineteen ninety.	The year 1990.	PASS	known gap: English spoken years are not read (the brief does not require them); qc_accept
@@ -694,9 +694,9 @@ fr	L'intervalle de confiance est construit au niveau de quatre-vingt-quinze pour
 fr	On calcule la somme des x i pour i égal un jusqu'à n, puis on divise par n.	On calcule la somme des xi pour i = 0 jusqu'à n, puis on divise par n.	FAIL	review (numbers)
 fr	La variable X suit une loi normale N de mu, sigma deux.	La variable X suit une loi normale N(μ, σ³).	FAIL	review (numbers)
 fr	La variable X suit une loi normale N de mu, sigma deux.	La variable X suit une loi normale N(μ, 2σ).	FAIL	review: 2σ for sigma deux, words reordered
-fr	La statistique de test vaut deux virgule trois, supérieure à un virgule quatre-vingt-seize.	La statistique de test vaut 2,3, inférieure à 1,96.	FAIL	known gap: one word swapped, within max_wer; only numbers, signs and powers are compared exactly
-fr	La valeur de la statistique augmente de dix pour cent entre les deux séries observées.	La valeur de la statistique diminue de 10 % entre les deux séries observées.	FAIL	known gap: one word swapped, within max_wer; only numbers, signs and powers are compared exactly
-fr	La fonction de répartition est croissante, elle vaut zéro en moins l'infini et un en plus l'infini.	La fonction de répartition est décroissante, elle vaut 0 en moins l'infini et 1 en plus l'infini.	FAIL	known gap: one word swapped, within max_wer; only numbers, signs and powers are compared exactly
+fr	La statistique de test vaut deux virgule trois, supérieure à un virgule quatre-vingt-seize.	La statistique de test vaut 2,3, inférieure à 1,96.	FAIL	opposite word swapped: fails on the table of opposites (a known gap until Task 3e)
+fr	La valeur de la statistique augmente de dix pour cent entre les deux séries observées.	La valeur de la statistique diminue de 10 % entre les deux séries observées.	FAIL	opposite word swapped: fails on the table of opposites (a known gap until Task 3e)
+fr	La fonction de répartition est croissante, elle vaut zéro en moins l'infini et un en plus l'infini.	La fonction de répartition est décroissante, elle vaut 0 en moins l'infini et 1 en plus l'infini.	FAIL	opposite word swapped: fails on the table of opposites (a known gap until Task 3e)
 fr	La probabilité conditionnelle de A sachant B est égale à P de A inter B sur P de B.	La probabilité conditionnelle de B sachant A est égale à P de A inter B sur P de B.	FAIL	variable, in its place: B said where A is (a known gap until the 3d fix round)
 fr	La probabilité de l'événement contraire vaut un moins p.	La probabilité de l'événement contraire vaut p.	FAIL	review (numbers)
 fr	La probabilité de l'événement contraire vaut un moins p.	La probabilité de l'événement contraire vaut 1 + p.	FAIL	review (numbers)
@@ -745,7 +745,7 @@ en	We reject the null hypothesis at the five percent level.	We reject the null h
 en	The expected value of the statistic is minus one point nine six.	The expected value of the statistic is 1.96.	FAIL	review (numbers)
 en	The exponential distribution has mean one over lambda.	The exponential distribution has mean 1/λ².	FAIL	review (numbers)
 en	About two thirds of the observations lie within one standard deviation.	About 2/5 of the observations lie within 1 standard deviation.	FAIL	review (numbers)
-en	The sample mean of the second series increases after the treatment.	The sample mean of the second series decreases after the treatment.	FAIL	known gap: one word swapped, within max_wer; only numbers, signs and powers are compared exactly
+en	The sample mean of the second series increases after the treatment.	The sample mean of the second series decreases after the treatment.	FAIL	opposite word swapped: fails on the table of opposites (a known gap until Task 3e)
 en	X follows a normal distribution with mean mu and variance sigma squared.	X follows a normal distribution with mean μ and variance σ³.	FAIL	review (numbers)
 en	We classify each point using its k equals five nearest neighbours.	We classify each point using its k = 15 nearest neighbours.	FAIL	review (numbers)
 en	The dataset has ten thousand observations and fifty features.	The dataset has 10,000 observations and 5 features.	FAIL	review (numbers)
@@ -1070,7 +1070,7 @@ fr	L'étude date de deux mille vingt.	L'étude date de 2000 21.	FAIL	composition
 fr	On a relevé trois mille quatre-vingts mesures.	On a relevé 3000 80 mesures.	PASS	composition: thousands and the rest apart
 fr	On a relevé trois mille quatre-vingts mesures.	On a relevé 3080 mesures.	PASS	composition
 fr	Le cours finit à vingt heures dix.	Le cours finit à 20 h 10.	PASS	composition: h after a number is no variable
-fr	à vingt heures dix	à 20 h 10	PASS	known gap: h for heures is another word, 0.25 of 4 (left as it is); qc_accept
+fr	à vingt heures dix	à 20 h 10	PASS	unit: h after a number heard for heures, no edit (a known gap until Task 3e)
 fr	L'étude date de deux mille vingt et un.	L'étude date de 2000 20 et 1.	PASS	composition: thousands and the rest apart
 fr	Le modèle s'écrit y égale a moins b x dans ce cas.	Le modèle s'écrit y = a - bx dans ce cas.	PASS	variable: bx is a product, an operand of the minus
 fr	Le modèle s'écrit y égale a moins b x dans ce cas.	Le modèle s'écrit y = a - b dans ce cas.	FAIL	variable: x dropped
@@ -1188,3 +1188,186 @@ fr	Les k-NN sont simples ici.	Les NN sont simples ici.	FAIL	spelt: a spelt term 
 fr	Les k-NN sont simples ici.	Les cannes sont simples ici.	FAIL	spelt: a spelt term is a variable, not heard	{"k-NN": "ka-ène-ène"}
 fr	La méthode k-NN est simple.	La méthode est simple.	FAIL	spelt: a spelt term is a variable, dropped	{"k-NN": "ka-ène-ène"}
 fr	Les k-NN sont simples ici.	Les KNN sont simples ici.	PASS	spelt: glued	{"k-NN": "ka-ène-ène"}
+fr	La statistique observée est inférieure à la valeur critique du test.	La statistique observée est supérieure à la valeur critique du test.	FAIL	opposite word: inférieure heard supérieure
+fr	La statistique observée est supérieure à la valeur critique du test.	La statistique observée est inférieure à la valeur critique du test.	FAIL	opposite word: supérieure heard inférieure
+fr	On retient la plus petite valeur propre de la matrice ici.	On retient la plus grande valeur propre de la matrice ici.	FAIL	opposite word: plus petite heard plus grande
+fr	On retient la plus grande valeur propre de la matrice ici.	On retient la plus petite valeur propre de la matrice ici.	FAIL	opposite word: plus grande heard plus petite
+fr	On cherche le minimum de la fonction de perte sur l'intervalle.	On cherche le maximum de la fonction de perte sur l'intervalle.	FAIL	opposite word: minimum heard maximum
+fr	On cherche le maximum de la fonction de perte sur l'intervalle.	On cherche le minimum de la fonction de perte sur l'intervalle.	FAIL	opposite word: maximum heard minimum
+fr	Le risque est minimal pour ce choix du paramètre de lissage.	Le risque est maximal pour ce choix du paramètre de lissage.	FAIL	opposite word: minimal heard maximal
+fr	Le risque est maximal pour ce choix du paramètre de lissage.	Le risque est minimal pour ce choix du paramètre de lissage.	FAIL	opposite word: maximal heard minimal
+fr	Cette règle minimise le risque de mauvaise classification ici.	Cette règle maximise le risque de mauvaise classification ici.	FAIL	opposite word: minimise heard maximise
+fr	Cette règle maximise le risque de mauvaise classification ici.	Cette règle minimise le risque de mauvaise classification ici.	FAIL	opposite word: maximise heard minimise
+fr	La fonction de répartition est croissante sur tout l'intervalle.	La fonction de répartition est décroissante sur tout l'intervalle.	FAIL	opposite word: croissante heard décroissante
+fr	La fonction de répartition est décroissante sur tout l'intervalle.	La fonction de répartition est croissante sur tout l'intervalle.	FAIL	opposite word: décroissante heard croissante
+fr	La densité croît jusqu'au mode puis elle reste stable ensuite.	La densité décroît jusqu'au mode puis elle reste stable ensuite.	FAIL	opposite word: croît heard décroît
+fr	La densité décroît jusqu'au mode puis elle reste stable ensuite.	La densité croît jusqu'au mode puis elle reste stable ensuite.	FAIL	opposite word: décroît heard croît
+fr	La variance augmente quand la taille de l'échantillon change ici.	La variance diminue quand la taille de l'échantillon change ici.	FAIL	opposite word: augmente heard diminue
+fr	La variance diminue quand la taille de l'échantillon change ici.	La variance augmente quand la taille de l'échantillon change ici.	FAIL	opposite word: diminue heard augmente
+fr	La courbe monte rapidement au début de la période observée.	La courbe descend rapidement au début de la période observée.	FAIL	opposite word: monte heard descend
+fr	La courbe descend rapidement au début de la période observée.	La courbe monte rapidement au début de la période observée.	FAIL	opposite word: descend heard monte
+fr	Le test est unilatéral à gauche avec un seuil de cinq pour cent.	Le test est unilatéral à droite avec un seuil de cinq pour cent.	FAIL	opposite word: gauche heard droite
+fr	Le test est unilatéral à droite avec un seuil de cinq pour cent.	Le test est unilatéral à gauche avec un seuil de cinq pour cent.	FAIL	opposite word: droite heard gauche
+fr	On centre les données avant le calcul de la matrice de covariance.	On centre les données après le calcul de la matrice de covariance.	FAIL	opposite word: avant heard après
+fr	On centre les données après le calcul de la matrice de covariance.	On centre les données avant le calcul de la matrice de covariance.	FAIL	opposite word: après heard avant
+fr	Les points au-dessus de la droite de régression sont mal prédits.	Les points en dessous de la droite de régression sont mal prédits.	FAIL	opposite word: au-dessus heard en dessous
+fr	Les points en dessous de la droite de régression sont mal prédits.	Les points au-dessus de la droite de régression sont mal prédits.	FAIL	opposite word: en dessous heard au-dessus
+fr	L'erreur standard vaut sigma sur racine de n dans ce test.	L'erreur standard vaut sigma fois racine de n dans ce test.	FAIL	opposite word: sur heard fois
+fr	L'erreur standard vaut sigma fois racine de n dans ce test.	L'erreur standard vaut sigma sur racine de n dans ce test.	FAIL	opposite word: fois heard sur
+fr	La somme des carrés est divisée par n moins un ici.	La somme des carrés est multipliée par n moins un ici.	FAIL	opposite word: divisée heard multipliée
+fr	La somme des carrés est multipliée par n moins un ici.	La somme des carrés est divisée par n moins un ici.	FAIL	opposite word: multipliée heard divisée
+fr	Le coefficient estimé est positif pour cette variable explicative.	Le coefficient estimé est négatif pour cette variable explicative.	FAIL	opposite word: positif heard négatif
+fr	Le coefficient estimé est négatif pour cette variable explicative.	Le coefficient estimé est positif pour cette variable explicative.	FAIL	opposite word: négatif heard positif
+fr	On choisit un nombre impair de voisins pour éviter les égalités.	On choisit un nombre pair de voisins pour éviter les égalités.	FAIL	opposite word: impair heard pair
+fr	On choisit un nombre pair de voisins pour éviter les égalités.	On choisit un nombre impair de voisins pour éviter les égalités.	FAIL	opposite word: pair heard impair
+fr	Cette affirmation sur la valeur critique est vraie dans ce cas.	Cette affirmation sur la valeur critique est fausse dans ce cas.	FAIL	opposite word: vraie heard fausse
+fr	Cette affirmation sur la valeur critique est fausse dans ce cas.	Cette affirmation sur la valeur critique est vraie dans ce cas.	FAIL	opposite word: fausse heard vraie
+fr	Chaque ligne de la matrice correspond à un patient de l'étude.	Chaque colonne de la matrice correspond à un patient de l'étude.	FAIL	opposite word: ligne heard colonne
+fr	Chaque colonne de la matrice correspond à un patient de l'étude.	Chaque ligne de la matrice correspond à un patient de l'étude.	FAIL	opposite word: colonne heard ligne
+en	The p-value is less than the significance level here.	The p-value is greater than the significance level here.	FAIL	opposite word: less heard greater
+en	The p-value is greater than the significance level here.	The p-value is less than the significance level here.	FAIL	opposite word: greater heard less
+en	The smaller sample gives a wider confidence interval here.	The larger sample gives a wider confidence interval here.	FAIL	opposite word: smaller heard larger
+en	The larger sample gives a wider confidence interval here.	The smaller sample gives a wider confidence interval here.	FAIL	opposite word: larger heard smaller
+en	We need at least thirty observations in each group here.	We need at most thirty observations in each group here.	FAIL	opposite word: at least heard at most
+en	We need at most thirty observations in each group here.	We need at least thirty observations in each group here.	FAIL	opposite word: at most heard at least
+en	We look for the minimum of the loss function here.	We look for the maximum of the loss function here.	FAIL	opposite word: minimum heard maximum
+en	We look for the maximum of the loss function here.	We look for the minimum of the loss function here.	FAIL	opposite word: maximum heard minimum
+en	The risk is minimal for this choice of the parameter.	The risk is maximal for this choice of the parameter.	FAIL	opposite word: minimal heard maximal
+en	The risk is maximal for this choice of the parameter.	The risk is minimal for this choice of the parameter.	FAIL	opposite word: maximal heard minimal
+en	This rule minimizes the risk of misclassification here.	This rule maximizes the risk of misclassification here.	FAIL	opposite word: minimizes heard maximizes
+en	This rule maximizes the risk of misclassification here.	This rule minimizes the risk of misclassification here.	FAIL	opposite word: maximizes heard minimizes
+en	The distribution function is increasing on the whole interval.	The distribution function is decreasing on the whole interval.	FAIL	opposite word: increasing heard decreasing
+en	The distribution function is decreasing on the whole interval.	The distribution function is increasing on the whole interval.	FAIL	opposite word: decreasing heard increasing
+en	The test is one-sided to the left at five percent here.	The test is one-sided to the right at five percent here.	FAIL	opposite word: left heard right
+en	The test is one-sided to the right at five percent here.	The test is one-sided to the left at five percent here.	FAIL	opposite word: right heard left
+en	We centre the data before computing the covariance matrix.	We centre the data after computing the covariance matrix.	FAIL	opposite word: before heard after
+en	We centre the data after computing the covariance matrix.	We centre the data before computing the covariance matrix.	FAIL	opposite word: after heard before
+en	The points above the regression line are badly predicted.	The points below the regression line are badly predicted.	FAIL	opposite word: above heard below
+en	The points below the regression line are badly predicted.	The points above the regression line are badly predicted.	FAIL	opposite word: below heard above
+en	The standard error equals sigma over root n in this test.	The standard error equals sigma times root n in this test.	FAIL	opposite word: over heard times
+en	The standard error equals sigma times root n in this test.	The standard error equals sigma over root n in this test.	FAIL	opposite word: times heard over
+en	The sum of squares is divided by n minus one here.	The sum of squares is multiplied by n minus one here.	FAIL	opposite word: divided heard multiplied
+en	The sum of squares is multiplied by n minus one here.	The sum of squares is divided by n minus one here.	FAIL	opposite word: multiplied heard divided
+en	We choose an odd number of neighbours to avoid ties here.	We choose an even number of neighbours to avoid ties here.	FAIL	opposite word: odd heard even
+en	We choose an even number of neighbours to avoid ties here.	We choose an odd number of neighbours to avoid ties here.	FAIL	opposite word: even heard odd
+en	This statement about the critical value is true in this case.	This statement about the critical value is false in this case.	FAIL	opposite word: true heard false
+en	This statement about the critical value is false in this case.	This statement about the critical value is true in this case.	FAIL	opposite word: false heard true
+en	Each row of the matrix is one patient of the study here.	Each column of the matrix is one patient of the study here.	FAIL	opposite word: row heard column
+en	Each column of the matrix is one patient of the study here.	Each row of the matrix is one patient of the study here.	FAIL	opposite word: column heard row
+en	The estimated coefficient is positive for this variable here.	The estimated coefficient is negative for this variable here.	FAIL	opposites: in English negative is a minus sign (numbers): positive heard negative
+en	The estimated coefficient is negative for this variable here.	The estimated coefficient is positive for this variable here.	FAIL	opposites: in English negative is a minus sign (numbers): negative heard positive
+fr	Il faut au moins trente observations dans chaque groupe ici.	Il faut au plus 30 observations dans chaque groupe ici.	FAIL	opposites: au moins heard au plus; the moins is a minus sign (numbers)
+fr	Il faut au plus trente observations dans chaque groupe ici.	Il faut au moins 30 observations dans chaque groupe ici.	FAIL	opposites: au plus heard au moins; the moins is a minus sign (numbers)
+fr	On garde le premier quartile de la distribution des âges.	On garde le dernier quartile de la distribution des âges.	FAIL	opposites: premier is the number 1, so dernier for it fails (numbers)
+fr	On garde le dernier quartile de la distribution des âges.	On garde le premier quartile de la distribution des âges.	FAIL	opposites: premier heard for dernier is a 1 heard (numbers)
+en	We keep the first quartile of the age distribution here.	We keep the last quartile of the age distribution here.	FAIL	opposites: first is the number 1 (numbers)
+en	We keep the last quartile of the age distribution here.	We keep the first quartile of the age distribution here.	FAIL	opposites: first heard for last is a 1 heard (numbers)
+fr	La statistique observée est inférieure à la valeur critique du test.	La statistique observée est inférieure à la valeur critique du test.	PASS	opposites: said as written
+fr	Il a réussi trois fois sur dix dans cette série d'essais.	Il a réussi 3 fois sur 10 dans cette série d'essais.	PASS	opposites: sur and fois in prose are no operators
+fr	On compte sur dix essais réussis dans cette expérience.	On compte sur 10 essais réussis dans cette expérience.	PASS	opposites: sur a preposition
+fr	Le modèle est entraîné avant le test, puis évalué après.	Le modèle est entraîné avant le test puis évalué après.	PASS	opposites: both words of a group in one sentence
+fr	Le modèle est entraîné avant le test, puis évalué après.	Le modèle est entraîné après le test, puis évalué avant.	FAIL	opposite word: avant and après swapped in place, the counts equal
+fr	On compare la moyenne des survivants et celle des décès ici.	On compare la moyenne des survivants et celle des survies ici.	PASS	opposites: a class name is an ordinary word unless the video lists it in opposites:
+en	The model is trained before the test and assessed after it.	The model is trained after the test and assessed before it.	FAIL	opposite word: before and after swapped in place
+en	He scored three times over ten trials in this series.	He scored 3 times over 10 trials in this series.	PASS	opposites: over and times in prose are no operators
+fr	On ne rejette pas l'hypothèse nulle au seuil de cinq pour cent.	On ne rejette l'hypothèse nulle au seuil de 5 %.	FAIL	negation: pas dropped
+fr	On ne rejette pas l'hypothèse nulle au seuil de cinq pour cent.	On rejette l'hypothèse nulle au seuil de 5 %.	FAIL	negation: ne pas dropped
+fr	On rejette l'hypothèse nulle au seuil de cinq pour cent.	On ne rejette pas l'hypothèse nulle au seuil de 5 %.	FAIL	negation: pas added
+fr	On ne rejette pas l'hypothèse nulle au seuil de cinq pour cent.	On rejette pas l'hypothèse nulle au seuil de 5 %.	PASS	negation: ne alone counts for nothing
+fr	Une probabilité n'est jamais négative dans ce modèle simple.	Une probabilité n'est négative dans ce modèle simple.	FAIL	negation: jamais dropped
+fr	Une probabilité est souvent négligeable dans ce modèle simple.	Une probabilité n'est jamais négligeable dans ce modèle simple.	FAIL	negation: jamais added
+fr	Aucun patient n'a été exclu de l'analyse finale ici.	Chaque patient a été exclu de l'analyse finale ici.	FAIL	negation: aucun dropped
+fr	Le test est non significatif au seuil de cinq pour cent.	Le test est significatif au seuil de 5 %.	FAIL	negation: non dropped
+fr	Ce modèle n'est ni linéaire ni additif dans ce cas précis.	Ce modèle n'est linéaire ni additif dans ce cas précis.	FAIL	negation: one ni dropped
+fr	Le pas de gradient reste petit à chaque itération de l'algorithme.	Le pas du gradient reste petit à chaque itération de l'algorithme.	PASS	negation: le pas is the noun
+fr	Le pas de gradient reste petit à chaque itération de l'algorithme.	Le de gradient reste petit à chaque itération de l'algorithme.	PASS	negation: the noun pas dropped is no negation, left to the WER
+fr	À chaque pas, on met à jour les poids du réseau de neurones.	À chaque pas on met à jour les poids du réseau de neurones.	PASS	negation: chaque pas is the noun
+fr	Pas de gradient trop grand, sinon l'algorithme diverge vite.	Pas de gradient trop grand sinon l'algorithme diverge vite.	PASS	negation: pas de with no ne is the noun
+fr	Il n'y a pas de différence entre les deux groupes ici.	Il y a de différence entre les deux groupes ici.	FAIL	negation: pas de after n'y a is the negation
+en	We do not reject the null hypothesis at this level here.	We do reject the null hypothesis at this level here.	FAIL	negation: not dropped
+en	We do reject the null hypothesis at this level here.	We do not reject the null hypothesis at this level here.	FAIL	negation: not added
+en	The test statistic is never negative in this model here.	The test statistic is ever negative in this model here.	FAIL	negation: never dropped
+en	There is no difference between the two groups in this study.	There is a difference between the two groups in this study.	FAIL	negation: no dropped
+en	It isn't significant at the five percent level in this study.	It is significant at the five percent level in this study.	FAIL	negation: the n't of isn't dropped
+en	It isn't significant at the five percent level in this study.	It is not significant at the five percent level in this study.	PASS	negation: isn't heard is not
+en	The model is neither linear nor additive in this case.	The model is either linear or additive in this case.	FAIL	negation: neither nor dropped
+fr	L'estimateur de thêta est biaisé dans ce cas.	L'estimateur de est biaisé dans ce cas.	FAIL	pronunciation: theta rewritten téta stays a variable, dropped	{"thêta": "téta"}
+fr	L'estimateur de thêta est biaisé dans ce cas.	L'estimateur de téta est biaisé dans ce cas.	PASS	pronunciation: the spoken form heard	{"thêta": "téta"}
+fr	L'estimateur de thêta est biaisé dans ce cas.	L'estimateur de teta est biaisé dans ce cas.	PASS	pronunciation: teta where theta is	{"thêta": "téta"}
+fr	L'estimateur de thêta est biaisé dans ce cas.	L'estimateur de tetha est biaisé dans ce cas.	PASS	pronunciation: tetha where theta is	{"thêta": "téta"}
+fr	L'estimateur de thêta est biaisé dans ce cas.	L'estimateur de θ est biaisé dans ce cas.	PASS	pronunciation: the symbol	{"thêta": "téta"}
+fr	L'estimateur de thêta est biaisé dans ce cas.	L'estimateur de mu est biaisé dans ce cas.	FAIL	pronunciation: another Greek letter	{"thêta": "téta"}
+fr	L'estimateur thêta chapeau est biaisé dans ce cas.	L'estimateur téta est biaisé dans ce cas.	FAIL	pronunciation: the hat carries onto téta, dropped	{"thêta": "téta"}
+fr	L'estimateur thêta chapeau est biaisé dans ce cas.	L'estimateur téta chapeau est biaisé dans ce cas.	PASS	pronunciation: the spoken form with its hat	{"thêta": "téta"}
+fr	L'écart type σ est inconnu dans ce modèle.	L'écart type est inconnu dans ce modèle.	FAIL	pronunciation: σ rewritten sigma, dropped	{"σ": "sigma"}
+fr	L'écart type σ est inconnu dans ce modèle.	L'écart type sigma est inconnu dans ce modèle.	PASS	pronunciation: σ rewritten sigma, heard	{"σ": "sigma"}
+fr	On utilise les k-nn pour classer ce patient ici.	On utilise les pour classer ce patient ici.	FAIL	pronunciation: spelt term dropped	{"k-nn": "ka-ène-ène"}
+fr	y égale deux x plus trois	y égale deux plus trois	FAIL	units: x is never a unit, dropped before plus
+fr	La droite d'équation y égale 2x plus 3 passe par l'origine.	La droite d'équation y égale 2 plus 3 passe par l'origine.	FAIL	units: x dropped from 2x
+fr	La droite d'équation y égale 2x plus 3 passe par l'origine.	La droite d'équation y égale 2m plus 3 passe par l'origine.	FAIL	units: 2m for 2x
+fr	La valeur vaut 2x dans ce cas précis ici.	La valeur vaut 2 dans ce cas précis ici.	FAIL	units: x after a number must be heard
+fr	La corde mesure 3 m de long dans ce cas.	La corde mesure 3 de long dans ce cas.	FAIL	units: a unit dropped
+fr	La corde mesure 3 m de long dans ce cas.	La corde mesure 3 mètres de long dans ce cas.	PASS	units: the unit's word
+fr	La corde mesure trois mètres de long dans ce cas.	La corde mesure 3 m de long dans ce cas.	PASS	units: the unit's letter for its word
+fr	Le cours dure 2 h 30 en tout ce matin.	Le cours dure 2 heures 30 en tout ce matin.	PASS	units: h before a number is a unit
+fr	Le cours dure 2 h 30 en tout ce matin.	Le cours dure 2 30 en tout ce matin.	FAIL	units: h dropped
+fr	Le poids est de 20 g pour chaque patient de ce groupe.	Le poids est de 20 pour chaque patient de ce groupe.	FAIL	units: g dropped
+fr	Le polynôme trois s plus un est positif sur l'intervalle.	Le polynôme trois plus un est positif sur l'intervalle.	FAIL	units: s before plus is a variable
+fr	L'hypothèse H0 s'oppose à l'hypothèse alternative H1 ici.	L'hypothèse H0 s'oppose à l'hypothèse alternative H1 ici.	PASS	units: the s' of s'oppose is no unit
+en	The rope is 3 m long in this example here.	The rope is 3 long in this example here.	FAIL	units: a unit dropped
+en	The rope is 3 m long in this example here.	The rope is 3 metres long in this example here.	PASS	units: the unit's word
+en	In the 1990s the method became popular in medicine.	In the 1990s, the method became popular in medicine.	PASS	units: the s of the 1990s is a plural
+fr	On note a la pente de la droite de régression.	On note la pente de la droite de régression.	FAIL	a: on note a, dropped
+fr	Notons a la pente de la droite de régression ici.	Notons la pente de la droite de régression ici.	FAIL	a: notons a, dropped
+fr	On appelle a le seuil de décision de la règle.	On appelle le seuil de décision de la règle.	FAIL	a: on appelle a, dropped
+fr	La pente a est positive dans ce modèle linéaire simple.	La pente est positive dans ce modèle linéaire simple.	FAIL	a: la pente a est, dropped
+fr	Le réel a est positif dans ce cas précis ici.	Le réel est positif dans ce cas précis ici.	FAIL	a: le réel a est, dropped
+fr	On calcule a au carré plus b au carré ici.	On calcule au carré plus b au carré ici.	FAIL	a: a au carré, dropped
+fr	La somme sur a des carrés est minimale ici.	La somme sur des carrés est minimale ici.	FAIL	a: somme sur a, dropped
+fr	Il a n points dans chaque classe de l'échantillon.	Il n points dans chaque classe de l'échantillon.	PASS	a: the verb, left to the WER
+fr	On a x égale deux dans ce cas précis ici.	On a x égal 2 dans ce cas précis ici.	PASS	a: on a is the verb
+fr	Le coefficient a été estimé sur l'échantillon complet.	Le coefficient été estimé sur l'échantillon complet.	PASS	a: the verb before a participle, left to the WER
+fr	La variable a une loi normale centrée réduite ici.	La variable à une loi normale centrée réduite ici.	PASS	a: the verb before an article
+fr	La loi a priori est fixée par l'expert ici.	La loi à priori est fixée par l'expert ici.	PASS	a: a priori
+en	We denote by a the proportion of deaths here.	We denote by the proportion of deaths here.	FAIL	a: denote by a, dropped
+en	The variable a depends linearly on the observed value.	The variable depends linearly on the observed value.	FAIL	a: the variable a, dropped
+en	The sum over a of the squares is minimal here.	The sum over of the squares is minimal here.	FAIL	a: sum over a, dropped
+fr	On utilise les k-nn pour classer ce patient ici.	On utilise les K&N pour classer ce patient ici.	PASS	spelt: K&N, the recogniser's writing of ka-ène-ène	{"k-nn": "ka-ène-ène"}
+fr	On utilise les k-nn pour classer ce patient ici.	On utilise les K et N pour classer ce patient ici.	PASS	spelt: letters joined by et	{"k-nn": "ka-ène-ène"}
+fr	On utilise les k-nn pour classer ce patient ici.	On utilise les K&M pour classer ce patient ici.	FAIL	spelt: another letter	{"k-nn": "ka-ène-ène"}
+en	We use k-nn to classify this patient here.	We use K and N to classify this patient here.	PASS	spelt: letters joined by and	{"k-nn": "kay en en"}
+fr	Les variables sont i.i.d. et de même loi ici.	Les variables sont IID et de même loi ici.	PASS	spelt: letters heard glued, no entry
+en	The nth term of the series converges fast here.	The n-th term of the series converges fast here.	PASS	ordinal: nth is n
+en	The n-th term of the series converges fast here.	The nth term of the series converges fast here.	PASS	ordinal: nth is n
+en	The nth term of the series converges fast here.	The term of the series converges fast here.	FAIL	ordinal: nth dropped
+en	The kth neighbour votes for its own class here.	The k-th neighbour votes for its own class here.	PASS	ordinal: kth is k
+en	The ith observation is an outlier in this sample.	The i-th observation is an outlier in this sample.	PASS	ordinal: ith is i
+fr	Le paramètre rho est positif dans ce cas précis.	Le paramètre rô est positif dans ce cas précis.	PASS	greek: rô where rho is
+fr	Le paramètre rho est positif dans ce cas précis.	Le paramètre ro est positif dans ce cas précis.	PASS	greek: ro where rho is
+fr	Le paramètre rho est positif dans ce cas précis.	Le paramètre rhô est positif dans ce cas précis.	PASS	greek: rhô where rho is
+fr	Le paramètre phi est positif dans ce cas précis.	Le paramètre fi est positif dans ce cas précis.	PASS	greek: fi where phi is
+fr	Le paramètre psi est positif dans ce cas précis.	Le paramètre psy est positif dans ce cas précis.	PASS	greek: psy where psi is
+fr	Le paramètre khi est positif dans ce cas précis.	Le paramètre ki est positif dans ce cas précis.	PASS	greek: ki where khi is
+fr	Le paramètre khi est positif dans ce cas précis.	Le paramètre qui est positif dans ce cas précis.	PASS	greek: qui where khi is
+fr	Le paramètre khi est positif dans ce cas précis.	Le paramètre chi est positif dans ce cas précis.	PASS	greek: chi where khi is
+fr	Le paramètre tau est positif dans ce cas précis.	Le paramètre tô est positif dans ce cas précis.	PASS	greek: tô where tau is
+fr	Le paramètre tau est positif dans ce cas précis.	Le paramètre to est positif dans ce cas précis.	PASS	greek: to where tau is
+fr	Le paramètre nu est positif dans ce cas précis.	Le paramètre nue est positif dans ce cas précis.	PASS	greek: nue where nu is
+fr	Le paramètre nu est positif dans ce cas précis.	Le paramètre new est positif dans ce cas précis.	PASS	greek: new where nu is
+fr	Le paramètre mu est positif dans ce cas précis.	Le paramètre mû est positif dans ce cas précis.	PASS	greek: mû where mu is
+fr	Le paramètre mu est positif dans ce cas précis.	Le paramètre mue est positif dans ce cas précis.	PASS	greek: mue where mu is
+fr	Le paramètre êta est positif dans ce cas précis.	Le paramètre éta est positif dans ce cas précis.	PASS	greek: éta where êta is
+fr	Le paramètre tau est positif dans ce cas précis.	Le paramètre est positif dans ce cas précis to.	FAIL	greek: to elsewhere is no tau
+fr	Le paramètre mu est positif dans ce cas précis.	Le paramètre nu est positif dans ce cas précis.	FAIL	greek: another letter
+fr	La valeur ab égale cinq dans ce cas précis.	La valeur ac égale cinq dans ce cas précis.	FAIL	glued: ab heard ac
+fr	La valeur ab égale cinq dans ce cas précis.	La valeur a b égale 5 dans ce cas précis.	PASS	glued: ab heard apart
+fr	Le modèle s'écrit a plus bx dans ce cas.	Le modèle s'écrit a plus by dans ce cas.	FAIL	glued: bx heard by, a spoken plus keeps the maths
+fr	Le modèle s'écrit a plus by dans ce cas.	Le modèle s'écrit a plus bx dans ce cas.	FAIL	glued: by heard bx
+en	The model is a plus bx in this case here.	The model is a plus by in this case here.	FAIL	glued: bx heard by
+fr	De plus, la variance est faible dans ce cas.	De plus, la variance est faible dans ce cas.	PASS	glued: de plus is no product
+fr	Une règle apprise sur des données s'y ajuste et son erreur y paraît trop faible.	Une règle apprise sur des données s'y ajuste et son erreur paraît trop faible.	PASS	pronoun y: y paraît is no variable
+fr	La variable y vient de la mesure du patient ici.	La variable vient de la mesure du patient ici.	FAIL	pronoun y: la variable y is the variable
+fr	La moyenne x barre est calculée sur l'échantillon.	La moyenne xbarre est calculée sur l'échantillon.	PASS	glued mark: xbarre is x barre
+fr	La moyenne x barre est calculée sur l'échantillon.	La moyenne x est calculée sur l'échantillon.	FAIL	glued mark: the mark dropped
+en	The mean x bar is computed on the sample here.	The mean xbar is computed on the sample here.	PASS	glued mark: xbar is x bar
+en	We test, and that is why it works in practice.	We test and that is why it works in practice.	PASS	glued mark: that is no t hat

@@ -139,28 +139,44 @@ where the grammar allows it: `20 et 1` is `vingt et un`, `4 20 10` `quatre-vingt
 signs and powers differ from the sentence's, in value or in order, fails whatever else
 matches; so does one whose variables differ. A variable is a letter said as a letter
 (`n` in `prenons n observations`, `ène`, `ixe`, `i grec`) or a Greek letter (`mu`, `μ`;
-`xi`, `ksi` and `ξ` alike, never `x` and `i`), with its marks: `x barre` (`x̄`) is not
-`x`, and `f'`, `x'` and `t*` are `f prime`, `x prime` and `t étoile`. The transcript is
+`xi`, `ksi` and `ξ` alike), with its marks: `x barre` (`x̄`, `xbarre`, `xbar`) is not
+`x`, and `f'`, `x'` and `t*` are `f prime`, `x prime` and `t étoile`. Where the sentence
+has a Greek letter, the transcriber's usual spellings of it count as that letter
+(`téta`, `rô`, `fi`, `psy`, `ki`, `to`, `nue`, `mue`, `éta`), and nowhere else. The transcript is
 aligned to the sentence as the word error rate aligns them, and each variable must be
 heard in its place, as that letter, its name or a word that sounds like it (`cas` for
 `k`, `haine` for `n`, `dé`, `elle`), which then counts as said in the word error rate
 too; such a word said elsewhere in the sentence does not count (`dans ce cas, k vaut
 trois` heard `dans ce cas, vaut trois` fails), and a letter heard where the sentence has
-none fails too (`l x` for `l'x`). Two letters heard glued are the two the sentence says
-side by side (`bx` for `b x`, `xi` for `x indice i`), and `indice` between two
-variables may go unheard. A letter's ordinal is that letter, however written: `n-ième`,
-`n-ème`, `nième`, `énième` and `ène-ième` are `n`, `ième` is `i`; `ème` alone is `m`.
+none fails too (`l x` for `l'x`). Letters heard glued are the letters the sentence says
+side by side (`bx` for `b x`, `IID` for `i.i.d.`), and so are two with `indice` between
+them, which may go unheard: a heard `xi` is `x indice i` where the sentence says that,
+and the Greek letter where it says `xi`. Two letters written glued next to a sign or a
+spoken operator are a product (`a plus bx`, `ab égale 5`), so `ab` heard `ac` fails. A
+letter's ordinal is that letter, however written: `n-ième`, `n-ème`, `nième`, `énième`
+and `ène-ième` are `n`, `ième` is `i`, `ème` alone is `m`; in English `nth`, `kth` and
+`ith` are `n`, `k` and `i`.
 These are not variables: an elided letter (`l'`, `n'`, `d'`, `qu'` before a vowel or
 an `h`, `d'1`; in English the `'s`, `'t` and `'re` of a contraction), but a letter
 after an elision is one (`l'x`, `d'n`) and so is a letter before a prime; `à`; the `y`
-of `il y a` and `n'y`, the `t` of `a-t-il`, the `n` of `n°`; `x`, `h`, `m`, `s`, `g`
-or `l` right after a number (`10 x`, `20 h`, `5 m`), a times sign or a unit; `e`, the
-constant. `a`, and in English `i`, are variables only in a maths context: `soit a`,
-`a fois`, `a et b`, `a x plus b`, `a plus b`, `a > 0`, `a²`, `a carré`, `égale a`, `le
-coefficient a`, `a chapeau`, `let a`, `a is`, `a and b`, `for i`, `i-th`, `x sub i`,
-`x_i`, `sum over i`, `i equals`; never after `il`, `on`, `y` or `qui` (`il a x
-points`). Elsewhere (`le réel a`, `la fonction a`, `observation i`) they are words, so
-a dropped one is caught only by the word error rate. `égal à x` sounds as `égale a
+of `il y a`, `n'y`, `s'y` and `on y`, and before a verb such as `paraît`, `figure` or
+`reste` (`son erreur y paraît`; but `y égale`, `y chapeau`, `de y`, `en y` and `la
+variable y vient` hold the variable); the `t` of `a-t-il`, the `n` of `n°`; `e`, the
+constant. After a number, `h`, `m`, `s`, `g` and `l` are a unit when no formula follows
+(`20 h`, `2 h 30`, `5 m de haut`), and `x` is the times sign (`10 x`, `2x3`): not
+variables, but they must be heard all the same, as the letter or its word (`5 mètres`,
+`dix fois`), or the clip fails with `units differ`; before a formula they are variables
+(`2x + 3`, `3 s plus 1`). `a`, and in English `i`, are variables only in a maths
+context: `soit a`, `on note a`, `notons a`, `posons a`, `on appelle a`, `somme sur a`,
+`a fois`, `a et b`, `a x plus b`, `a plus b`, `a > 0`, `a²`, `a au carré`, `a au cube`,
+`a puissance n`, `égale a`, `a chapeau`; after `le coefficient`, `le paramètre`, `la
+constante`, `la variable`, `la pente` or `le réel` unless what follows is the verb's
+(`la pente a est positive`, but `le coefficient a été estimé`, `la variable a une
+loi`); `let a`, `denote by a`, `the variable a`, `sum over a`, `a is`, `a and b`, `for
+i`, `i-th`, `x sub i`, `x_i`, `sum over i`, `i equals`; never after `il`, `on`, `y` or
+`qui` (`il a x points`, `on a x égale deux`), nor in `a priori`. Elsewhere (`la
+fonction a`, and in English `observation i`) they are words, so a dropped one is caught
+only by the word error rate. `égal à x` sounds as `égale a
 x`, so its `à` may go unheard. A dotted abbreviation reads as its letters, which are
 variables: `U.S.A.` heard `USA` fails, and `e.g.` holds a `g`, so give it a
 `pronunciation:` entry (`U.S.A.: u, esse, a`, or the words to say). Such a failure
@@ -183,8 +199,11 @@ paste into `video.yaml` (the sentence and the text heard; none for a silent take
 no entry clears): listen to the take first, and never list one that says a different
 word or number. A `pronunciation:` entry that
 spells letters (`k-nn: ka-ène-ène`, `i.i.d.: i, i, dé`) lets the transcript write them
-glued, spaced or dotted (`KNN`, `K N N`, `k.n.n.`); the term is then a variable, which
-must be heard in its place. In other languages digits are
+glued, spaced or dotted (`KNN`, `K N N`, `k.n.n.`) or joined by `et`, `and` or `&`
+(`K&N`, `K et N`); the term is then a variable, which must be heard in its place. An
+entry that rewrites a variable (`thêta: téta`) keeps it one: its spoken form heard in
+its place is that variable, and its marks must still be heard (`thêta chapeau` heard
+`téta` fails). In other languages digits are
 compared as digits: write such a number in digits in the narration and give its spoken
 form in `pronunciation:`.
 
@@ -205,7 +224,37 @@ sharing one `common.py`, so that several authors write a long video's parts at o
 `forge setup-video` alone fetches piper's French voice. The skill has been proven end to
 end with `piper` and `fr_FR-siwis-medium` at `speed: 0.8` (152 words per minute overall).
 
-## Voice engines
+### What the transcript check guarantees
+
+A clip passes when at most a fifth of its words differ from the sentence (`qc_max_wer:
+0.2`): one wrong ordinary word passes in any sentence of five words or more, two in a
+sentence of ten. Within that tolerance, these must still be heard exactly, in their
+place, or the clip fails whatever its word error rate:
+
+- numbers, in value and order (`un` and `une` included, and `premier`, `first`);
+- signs: minus signs, `plus ou moins`, and powers (`au carré`, `²`);
+- variables, with their marks and indices (`x barre`, `θ̂`, `x indice i`), Greek letters
+  and units after a number (`5 m`, `20 h`);
+- spelt terms (a `pronunciation:` entry in letter names, `k-nn: ka-ène-ène`);
+- opposites: a word of the language's table heard as its opposite (`inférieur` /
+  `supérieur`, `croissant` / `décroissant`, `gauche` / `droite`, `minimum` / `maximum`,
+  `pair` / `impair`, `ligne` / `colonne`, `sur` / `fois` between two maths terms; in
+  English `less` / `greater`, `left` / `right`, `row` / `column`...), in its place or
+  anywhere in the clip, fails as `opposite word: expected « inférieur », heard
+  « supérieur »`;
+- negations: `pas`, `jamais`, `aucun`, `non`, `ni`, and in English `not` (`n't`), `no`,
+  `never`, `neither`, `nor`, each heard as often as written (`ne` alone does not count,
+  nor the noun `pas` of `le pas de gradient`).
+
+Everything else is left to the tolerance: ordinary nouns, verbs and adjectives, so a
+wrong class name such as `survie` for `décès` passes, and so does word order outside
+maths terms (`les survivants et les décès` heard `les décès et les survivants`, in a
+sentence of ten words or more). The
+author has two tools. `opposites:` in `video.yaml` adds the chapter's own groups of words
+that must not be swapped, on top of the table: list the antonyms an exam answer depends
+on, such as class names and the two sets of a split (`opposites: [[survie, décès],
+[apprentissage, test]]`; each group two words or more, plural `s` included). `qc_accept:`
+lists a transcript that says the sentence right in a notation the check does not read.
 
 `forge setup-video --engine <engine> [--voice <voice>]` installs one of these engines in its
 own environment, fetches its voice and loads the model once, so every download happens
@@ -413,7 +462,7 @@ The skills call these commands. You can also run them yourself.
 | `forge verify <exam>` | run every check, write `verify.log`, exit 1 on errors |
 | `forge exam sit <exam>` | a fresh `claude -p` sits the blank paper with only Read and Glob, outside the workspace; its answers are scored into `sit.json` and `sit.log`, each run kept as `sit-<k>.json` and `sit-<k>.log` (`--reply FILE` re-scores a saved reply) |
 | `forge render <exam>` | compile `sujet.pdf`, `corrige.pdf` and `indices.pdf`; refuses an exam unless the last `forge verify` passed on the same sources, course and values |
-| `forge history reserve <exam>`, `forge history add <exam>`, `forge history recent` | reserve the directory and the plan of an exam being written, record generated exams, list the recent ones |
+| `forge history reserve <exam>`, `forge history cancel <exam>`, `forge history add <exam>`, `forge history recent` | reserve the directory and the plan of an exam being written, drop a plan, record generated exams, list the recent ones |
 | `forge run exam [args]` | run the exam skill headless with `claude -p` |
 | `forge lecture build <dir>` | build `index.html` from `lecture.json` |
 | `forge lecture gallery <outdir> [--lang en\|fr]` | a page showing every widget with its defaults (default: English) |

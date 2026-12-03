@@ -273,6 +273,7 @@ the last take's file (for a person) and a ready `qc_accept` entry. Act on the he
 | `numbers differ`; it says another value, sign or power, or leaves one out | Reword: say the number another way, or split the sentence; a misread term gets a `pronunciation` entry |
 | `numbers differ`; it is the same reading in a notation the check does not read (« 10-3 » for « dix puissance moins trois », « N(0,1) » for « N de zéro, un ») | Paste the printed `qc_accept` entry into `video.yaml` |
 | `numbers differ: expected 1, heard none` (or one 1 short); an « un »/« une » of the sentence is missing or changed | Reword with another determiner (« la », « cette », « chaque »); never `qc_accept` |
+| `opposite word: expected « inférieur », heard « supérieur »`, or `negation differs`; the take says the opposite or drops a « pas » | Reword so the word stands out (« plus petit que » for « inférieur à »), or split the sentence; never `qc_accept` |
 | `word error rate … > 0.2` | Reword the misheard words; a misread term gets a `pronunciation` entry |
 | `a sentence of at most 3 words must be heard exactly` | Make the sentence 8–20 words long |
 | `speaking rate …x the median` | The take stretched or rushed, often on a long number or abbreviation: reword (`qc_accept` cannot clear it) |
@@ -282,6 +283,13 @@ A term the voice must spell (k-nn) gets a `pronunciation` entry in letter names
 (`k-nn: ka-ène-ène`), which the check accepts heard glued, spaced or dotted; each new
 entry goes into `videos/pronunciation.yaml` too. Never `qc_accept` a different word or
 number: it would be a wrong statement said with confidence.
+
+The check already fails a take that swaps a word of its table of opposites (`inférieur`
+/ `supérieur`, `gauche` / `droite`...) or drops a negation, but an ordinary word passes
+within the 0.2 tolerance. So list in `video.yaml` the chapter's own antonyms that an exam
+answer depends on, such as class names and the two sets of a split: `opposites:
+[[survie, décès], [apprentissage, test]]`; a take that says one for the other then
+fails as `opposite word`.
 
 ## 5. Scenes: `common.py` and `scenes.py`
 

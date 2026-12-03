@@ -498,7 +498,7 @@ def _variables(text: str, lang: str) -> list[str]:
     ("fr", "Il a x points, il y a plus de b, on a k.", ["x", "b", "k"]),  # the verb a
     ("fr", "x barre, y chapeau et les x i", ["x", "barre", "y", "chapeau", "x", "i"]),  # marks
     ("fr", "ène, ixe, i grec, ka, zède, double vé", ["n", "x", "y", "k", "z", "w"]),
-    ("fr", "On répète 10 x, 2x3, 20 h 10, 5 m.", []),  # a times sign, units
+    ("fr", "On répète 10 x, 2x3, 20 h 10, 5 m.", ["x", "x", "h", "m"]),  # a times sign, units: heard
     ("fr", "On fait deux n comparaisons, 2n en tout.", ["n", "n"]),
     ("fr", "Le modèle n°3 et y = a + bx.", ["y", "a", "b", "x"]),
     ("fr", "Les k-nn et e puissance x.", ["k", "x"]),  # e is the constant
@@ -509,7 +509,7 @@ def _variables(text: str, lang: str) -> list[str]:
     # a, i, e: variables in a maths context only
     ("fr", "Soit a un réel, a et b deux constantes, le coefficient a, a chapeau.", ["a", "a", "b", "a", "a", "chapeau"]),
     ("fr", "Il a dit que e vaut deux virgule sept.", []),
-    ("fr", "Si a > 0 et a² < 4, a carré aussi ; le réel a, lui, a changé.", ["a", "a", "a"]),
+    ("fr", "Si a > 0 et a² < 4, a carré aussi ; le réel a, lui, a changé.", ["a", "a", "a", "a"]),
     ("en", "The sum over i, for each i, let i run; all I want is a cat.", ["i", "i", "i"]),
     ("en", "Let a be real; for i from 1 to n, the i-th term, x sub i, x_i, a and b.",
      ["a", "i", "n", "i", "x", "i", "x", "i", "a", "b"]),
@@ -582,6 +582,140 @@ def test_a_decimal_tail_is_compared_as_written_or_said():
     ok = dict(lang="fr", max_wer=0.2, rate=1.0, median_rate=0.0)
     assert qc.check_clip(["La pente vaut un virgule cinq."], "La pente vaut 1,50.", **ok)[1] == (
         "numbers differ: expected 1,5, heard 1,50"
+    )
+
+
+def test_a_variable_a_pronunciation_entry_rewrites_must_still_be_heard():
+    from forge.video.tts import spoken_text
+
+    rules = {"thêta": "téta"}
+
+    def check(sentence, heard):
+        spoken = spoken_text(sentence, rules)
+        return qc.check_clip([sentence, spoken], heard, "fr", max_wer=0.2, rate=1.0, median_rate=0.0)[1]
+
+    sentence = "L'estimateur de thêta est biaisé."
+    assert check(sentence, "L'estimateur de est biaisé.") == "variables differ: expected theta, heard none"
+    assert check(sentence, "L'estimateur de mu est biaisé.") == "variables differ: expected theta, heard mu"
+    for heard in ("téta", "teta", "tetha", "thêta", "θ"):
+        assert check(sentence, f"L'estimateur de {heard} est biaisé.") is None, heard
+    # The marks carry too: the hat must be heard.
+    assert check("L'estimateur thêta chapeau est biaisé.", "L'estimateur téta est biaisé.") == (
+        "variables differ: expected chapeau, heard none"
+    )
+    assert check("L'estimateur thêta chapeau est biaisé.", "L'estimateur θ̂ est biaisé.") is None
+    # A language read as digits and words has no variables to carry.
+    assert qc.check_clip(["Der Wert ist 5.", "Der Wert ist fünf."], "Der Wert ist 5.", "de",
+                         max_wer=0.2, rate=1.0, median_rate=0.0) == (0.0, None)
+
+
+def test_a_unit_or_times_sign_after_a_number_must_be_heard():
+    ok = dict(lang="fr", max_wer=0.2, rate=1.0, median_rate=0.0)
+    assert qc.check_clip(["La hauteur est de 3 m ici."], "La hauteur est de 3 ici.", **ok)[1] == (
+        "units differ: expected m, heard none"
+    )
+    assert qc.check_clip(["La hauteur est de 3 m ici."], "La hauteur est de 3 mètres ici.", **ok)[1] is None
+    assert qc.check_clip(["Le cours dure 2 h 30 en tout."], "Le cours dure 2 heures 30 en tout.", **ok)[1] is None
+    assert qc.check_clip(["On répète dix fois l'essai."], "On répète 10 x l'essai.", **ok)[1] is None
+    # x is never a unit: before a formula it is the variable, and so is any letter.
+    assert qc.check_clip(["y égale deux x plus trois"], "y égale deux plus trois", **ok)[1] == (
+        "variables differ: expected x, heard none"
+    )
+    assert qc.check_clip(["y égale 2x plus 3 ici"], "y égale 2m plus 3 ici", **ok)[1] == (
+        "variables differ: expected x, heard m"
+    )
+    assert [t.word for t in qc.tokens("In the 1990s.", "en") if t.variable] == []
+    assert [t.word for t in qc.tokens("H0 s'oppose à H1.", "fr") if t.variable] == ["h", "h"]
+
+
+def test_a_is_a_variable_in_the_usual_shapes_of_maths():
+    def variables(text, lang="fr"):
+        return [t.word for t in qc.tokens(text, lang) if t.variable]
+
+    for text in ("a au carré plus b", "a au cube", "a puissance n", "on note a la pente",
+                 "notons a la pente", "posons a égal deux", "la somme sur a des carrés",
+                 "la pente a est positive", "le coefficient a vaut deux"):
+        assert "a" in variables(text), text
+    for text in ("we denote by a the rate", "the variable a depends on x", "the sum over a of it",
+                 "the parameter a is estimated"):
+        assert "a" in variables(text, "en"), text
+    # The verb stays a word.
+    for text in ("il a n points", "on a x égale deux", "le coefficient a été estimé",
+                 "la variable a une loi normale", "la note a augmenté"):
+        assert "a" not in variables(text), text
+    assert "a" not in variables("the parameter a priori", "en")
+
+
+def test_opposite_words_and_negations_must_be_heard_as_written():
+    ok = dict(lang="fr", max_wer=0.2, rate=1.0, median_rate=0.0)
+    sentence = "La statistique est inférieure au seuil dans ce test."
+    assert qc.check_clip([sentence], "La statistique est supérieure au seuil dans ce test.", **ok)[1] == (
+        "opposite word: expected « inférieur », heard « supérieur »"
+    )
+    # Anywhere in the clip, and both ways.
+    assert qc.check_clip(["Le test est unilatéral à droite ici."], "Le test est unilatéral à gauche ici.",
+                         **ok)[1] == "opposite word: expected « droite », heard « gauche »"
+    # « sur » and « fois » only between two maths tokens.
+    assert qc.check_clip(["L'erreur vaut sigma sur racine de n."], "L'erreur vaut sigma fois racine de n.",
+                         **ok)[1] == "opposite word: expected « sur », heard « fois »"
+    assert qc.check_clip(["On compte sur dix essais."], "On compte dix fois les essais.", **ok)[1] != (
+        "opposite word: expected « sur », heard « fois »"
+    )
+    # The video's own groups.
+    classes = "La classe prédite est survie pour ce patient."
+    assert qc.check_clip([classes], "La classe prédite est décès pour ce patient.", **ok)[1] is None
+    assert qc.check_clip([classes], "La classe prédite est décès pour ce patient.", **ok,
+                         opposites=[["survie", "décès"]])[1] == "opposite word: expected « survie », heard « décès »"
+    # Negations: each as often as written; « ne » alone and the noun « pas » do not count.
+    assert qc.check_clip(["On ne rejette pas l'hypothèse nulle ici."], "On rejette l'hypothèse nulle ici.",
+                         **ok)[1] == "negation differs: expected 1 « pas », heard 0"
+    assert qc.check_clip(["On ne rejette pas l'hypothèse nulle ici."],
+                         "On rejette pas l'hypothèse nulle ici.", **ok)[1] is None
+    assert qc.check_clip(["Le pas de gradient vaut un dixième ici."], "Le pas de gradient vaut 1/10e ici.",
+                         **ok)[1] is None
+    en = dict(ok, lang="en")
+    assert qc.check_clip(["We do not reject the null hypothesis."], "We do reject the null hypothesis.",
+                         **en)[1] == "negation differs: expected 1 « not », heard 0"
+    contracted = "We don't reject the null hypothesis at the five percent level here."
+    assert qc.check_clip([contracted], contracted.replace("don't", "do not"), **en)[1] is None
+
+
+def test_letters_heard_glued_or_joined_are_the_spelt_term():
+    ok = dict(lang="fr", max_wer=0.2, rate=1.0, median_rate=0.0, spelt=["knn"])
+    for heard in ("K&N", "K et N", "KNN", "K N N", "K et N et N"):
+        assert qc.check_clip(["Les k-nn sont simples ici."], f"Les {heard} sont simples ici.", **ok)[1] is None
+    assert qc.check_clip(["Les k-nn sont simples ici."], "Les K&M sont simples ici.", **ok)[1] == (
+        "variables differ: expected knn, heard k, m"
+    )
+    # Without an entry, letters heard glued are still the letters written apart.
+    assert qc.check_clip(["Les variables sont i.i.d. ici."], "Les variables sont IID ici.", lang="fr",
+                         max_wer=0.2, rate=1.0, median_rate=0.0)[1] is None
+
+
+def test_greek_sound_alikes_count_only_where_the_letter_is():
+    ok = dict(lang="fr", max_wer=0.2, rate=1.0, median_rate=0.0)
+    for name, heard in (("rho", "rô"), ("phi", "fi"), ("psi", "psy"), ("khi", "ki"), ("tau", "to"),
+                        ("nu", "nue"), ("mu", "mue"), ("êta", "éta"), ("thêta", "téta")):
+        sentence = f"Le paramètre {name} est positif dans ce cas."
+        assert qc.check_clip([sentence], f"Le paramètre {heard} est positif dans ce cas.", **ok)[1] is None
+    # Never a free alias: « to » where no tau is expected is no Greek letter.
+    assert [t.word for t in qc.tokens("to", "fr") if t.variable] == []
+
+
+def test_more_glued_and_pronoun_letters():
+    def variables(text, lang="fr"):
+        return [t.word for t in qc.tokens(text, lang) if t.variable]
+
+    assert variables("the nth term, the kth and the ith", "en") == ["n", "k", "i"]
+    assert variables("xbar et xbarre") == ["x", "barre", "x", "barre"]
+    assert variables("son erreur y paraît trop faible") == []
+    assert variables("y égale deux, y chapeau, de y, en y") == ["y", "y", "chapeau", "y", "y"]
+    ok = dict(lang="fr", max_wer=0.2, rate=1.0, median_rate=0.0)
+    assert qc.check_clip(["La valeur ab égale cinq ici."], "La valeur ac égale cinq ici.", **ok)[1] == (
+        "variables differ: expected b, heard c"
+    )
+    assert qc.check_clip(["Le modèle est a plus bx ici."], "Le modèle est a plus by ici.", **ok)[1] == (
+        "variables differ: expected x, heard y"
     )
 
 
@@ -1863,6 +1997,20 @@ def test_a_take_too_quiet_to_use_is_silent_once_finished(tmp_path):
             ))
         finish_clip(raw, out)
         assert _silent(out) == silent, peak_db
+
+
+@needs_ffmpeg
+def test_the_videos_opposites_fail_a_clip_that_swaps_them(fake, tmp_path, monkeypatch):
+    sentence = "La classe prédite est survie pour ce patient."
+    heard = "La classe prédite est décès pour ce patient."
+    monkeypatch.setenv("FAKE_HEARD", json.dumps({sentence: {s: heard for s in ("1234", "1235", "1236")}}))
+    proj = _project(tmp_path / "plain", [_scene("a", sentence)])
+    assert _tts(proj) == 0  # an ordinary word: within the tolerance
+    proj = _project(tmp_path / "listed", [_scene("a", sentence)], '"opposites": [["survie", "décès"]]')
+    assert _tts(proj) == 1
+    assert json.loads((proj / "audio" / "qc.json").read_text())[_key(sentence)]["failed"] == (
+        "opposite word: expected « survie », heard « décès »"
+    )
 
 
 @needs_ffmpeg

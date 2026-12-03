@@ -13,15 +13,17 @@ one JSON object ``{"<n.m>": {"value": number|null, "text": str, "code": str|null
 (plus ``"values": {"<label>": number}`` for a Question with several ``answers``).
 
 ``score`` compares the answers with the verified exam: a Question's value (or each named
-value) matches when it is within ``REL`` or ``ABS`` of its key, or of the key ×100 or ÷100
-when the question speaks of a percentage or its ``answer_unit`` is ``either``; a Code item
+value) matches when it is within ``REL`` or ``ABS`` of its key, or read as the other form
+of a proportion (``_readings``: ÷100 against a fraction key, ×100 against a percent key)
+within ``REL`` of it; a Code item
 matches when every one of its checks passes with the solver's ``code`` in place of the
 reference code (``verify.run_solver_code``: verify's runner, under verify's limits);
 anything else is left for review.
 
 Each run is kept: ``sit-<k>.reply.txt``, ``sit-<k>.json``, ``sit-<k>.log``; ``sit.json``,
-``sit.log`` and ``sit.reply.txt`` are the last run's. ``sit.json`` records who answered
-(``claude``, or ``reply`` for a file given with ``--reply``) and, for a ``claude`` run,
+``sit.log`` and ``sit.reply.txt`` are the last run's. A sit from before runs were
+numbered (a ``sit.json`` without ``run``) is kept as ``sit-0.*``. ``sit.json`` records
+who answered (``claude``, or ``reply`` for a file given with ``--reply``) and, for a ``claude`` run,
 its ``fingerprint``: the files the solver read plus the answer keys and checks it was
 scored on. ``forge history add`` counts the exam as sat when the
 verified exam still has that fingerprint, so an edit the solver could not see (a
@@ -31,6 +33,7 @@ that ``selfcheck.predates_marking`` cannot be sat.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import math
@@ -43,7 +46,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from forge.exam.selfcheck import mentions_percent, predates_marking
+from forge.exam.selfcheck import asks_for_proportion, predates_marking
 from forge.exam.spec import Code, ExamSpec, Question, item_numbers, load_spec, same_label
 from forge.exam.textfmt import render_text
 from forge.exam.verify import BuildError, evaluate_answers, run_solver_code
@@ -70,10 +73,17 @@ PROMPT = (
     "as ANSWER_FORMAT.md describes, and no other text."
 )
 # Page layout: no meaning for the solver, and no reason to sit the paper again.
+_DIMENSION = (
+    r"\s*-?(?:\d+(?:[.,]\d+)?\s*(?:pt|cm|mm|em|ex|in|bp|pc|dd|cc|sp|mu)"
+    r"|(?:\d+(?:[.,]\d+)?\s*)?\\(?:baselineskip|textheight|textwidth|linewidth|columnwidth|parskip))\s*"
+)
 _LAYOUT = re.compile(
     r"\\(?:newpage|clearpage|cleardoublepage|pagebreak|nopagebreak|linebreak|nolinebreak|goodbreak|"
     r"filbreak|smallskip|medskip|bigskip|vfill|noindent)(?![A-Za-z])(?:\[[^\]]*\])?"
     r"|\\(?:vspace|enlargethispage|needspace|Needspace)\*?\{[^{}]*\}"
+    # any command whose arguments are all lengths: \hspace{1cm}, \rule{0pt}{2cm}, an author's \gap{12cm}
+    rf"|\\[A-Za-z]+\*?(?:\{{{_DIMENSION}\}})+"
+    rf"|(?<=\\\\)\[{_DIMENSION}\]"  # \\[6pt]: the line break stays, its space goes
 )
 _TAIL = 20  # lines of claude's output quoted when it fails
 
@@ -119,8 +129,9 @@ def paper_markdown(spec: ExamSpec, course: Course, values: dict[str, Any]) -> tu
 
 
 def strip_layout(text: str) -> str:
-    """``text`` without page-layout commands (``\\newpage``, ``\\vspace{..}``, ``\\medskip``...):
-    a line holding nothing else goes, every line loses its trailing spaces."""
+    """``text`` without page-layout commands (``\\newpage``, ``\\vspace{..}``, ``\\medskip``...,
+    and any command whose arguments are all lengths, an author's own included): a line
+    holding nothing else goes, every line loses its trailing spaces."""
     lines = []
     for line in text.splitlines():
         kept = _LAYOUT.sub("", line)
@@ -263,20 +274,41 @@ def folder_digest(folder: Path) -> str:
     return digest.hexdigest()
 
 
+def _scored_code(code: str) -> dict[str, Any]:
+    """What a Code item's reference code is to the scoring of a solver's code: the
+    signatures of its functions and the names it binds (``verify.run_solver_code`` takes
+    them out of the solver's namespace), never its body, which the solver does not see and
+    no expected value comes from."""
+    from forge.exam.selfcheck import defined
+
+    try:
+        tree = ast.parse(code)
+        functions, names, _ = defined(code)
+    except SyntaxError:
+        return {"code": code}
+    signatures = sorted(
+        f"{node.name}({ast.unparse(node.args)})"
+        for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    )
+    return {"signatures": signatures, "functions": sorted(functions), "names": sorted(names)}
+
+
 def fingerprint(digest: str, spec: ExamSpec, values: dict[str, Any]) -> str:
-    """What a sit was scored on: the solver's files (``folder_digest``), then per item the
-    answer keys (expressions, verified values, ``answer_unit``), the checks, the data checks
-    and the reference code. Nothing else of the spec: a solution, a marking line, a hint,
-    a ref, a trap or a pattern can change without making the sit stale."""
+    """What a sit was scored on: the solver's files (``folder_digest``: the paper as the
+    solver reads it, layout stripped), then per item the checks and the verified values of
+    the answer keys with their ``answer_unit``, or a Code item's signatures (``_scored_code``).
+    Nothing else of the spec: a solution, a marking line, a hint, a ref, a trap, a pattern,
+    a data check, the reference code's body or the wording of an answer expression that
+    keeps its value can change without making the sit stale."""
     keys = evaluate_answers(spec, values)
     scored = []
     for n, item in item_numbers(spec):
         entry: dict[str, Any] = {"item": n, "kind": item.kind, "checks": [c.model_dump() for c in item.checks]}
         if isinstance(item, Code):
-            entry |= {"code": item.code, "data_checks": [c.model_dump() for c in item.data_checks]}
+            entry |= {"code": _scored_code(item.code)}
         else:
             entry |= {
-                "keys": [[label, expr, keys.get(n, {}).get(label, (None, None))[0]] for label, expr in item.keys()],
+                "keys": [[label, keys.get(n, {}).get(label, (None, None))[0]] for label, _ in item.keys()],
                 "answer_unit": item.answer_unit,
             }
         scored.append(entry)
@@ -374,8 +406,27 @@ def _shown(value: Any) -> str:
     return text if len(text) <= 24 else text[:23] + "…"
 
 
-def _match_value(value: Any, want: float, percent: bool = False) -> tuple[str, str]:
-    """A solver's value against a key; with ``percent``, the key ×100 or ÷100 matches too."""
+def _readings(item: Question, want: float) -> tuple[float, ...]:
+    """The factors a solver's value may be read with, besides as given, before it is compared
+    with the key ``want``: 1/100 (a percentage given for a fraction key), 100 (a fraction given
+    for a percent key). From ``answer_unit`` when the spec sets it (``either``: both); when it
+    does not, only a key in [0, 1] of a question whose last sentence asks for a rate, a
+    proportion or a percentage is a fraction. A key of 0 has no other reading."""
+    if want == 0:
+        return ()
+    if "answer_unit" in item.model_fields_set:
+        unit = item.answer_unit
+    elif 0 <= want <= 1 and asks_for_proportion(item.prompt):
+        unit = "fraction"
+    else:
+        return ()
+    return {"fraction": (0.01,), "percent": (100.0,), "either": (0.01, 100.0)}[unit]
+
+
+def _match_value(value: Any, want: float, readings: tuple[float, ...] = ()) -> tuple[str, str]:
+    """A solver's value against a key: as given (within ``REL`` or ``ABS``), else read with one
+    of ``readings`` (``_readings``) within ``REL`` only: an absolute margin on a rescaled value
+    would let any small value match a small key."""
     if value is None:
         return "mismatch", f"no value given, expected {want:.6g}"
     got = _as_number(value)
@@ -385,11 +436,10 @@ def _match_value(value: Any, want: float, percent: bool = False) -> tuple[str, s
         return "mismatch", f"value {_shown(value)} is not finite, expected {want:.6g}"
     if math.isclose(got, want, rel_tol=REL, abs_tol=ABS):
         return "match", f"{got:.6g} against {want:.6g}"
-    if percent:  # compared on the key's scale
-        if math.isclose(got / 100, want, rel_tol=REL, abs_tol=ABS):
-            return "match", f"{got:.6g} against {want:.6g}: same value as a percentage"
-        if math.isclose(got * 100, want, rel_tol=REL, abs_tol=ABS):
-            return "match", f"{got:.6g} against {want:.6g}: same value as a fraction"
+    for factor in readings:  # compared on the key's scale
+        if math.isclose(got * factor, want, rel_tol=REL, abs_tol=0.0):
+            form = "a percentage" if factor < 1 else "a fraction"
+            return "match", f"{got:.6g} against {want:.6g}: same value as {form}"
     return "mismatch", f"{got:.6g}, expected {want:.6g} (rel {REL:g}, abs {ABS:g})"
 
 
@@ -408,11 +458,10 @@ def _score_question(
     failed = [err for _, err in keys.values() if err]
     if failed:
         return "review", None, f"the answer could not be evaluated: {failed[0]}"
-    percent = item.answer_unit == "either" or mentions_percent(item.prompt)
     if item.answer is not None:
         want = keys[None][0]
         assert want is not None
-        status, detail = _match_value(answer.get("value"), want, percent)
+        status, detail = _match_value(answer.get("value"), want, _readings(item, want))
         return status, want, detail
     given = _given_values(answer)
     expected: dict[str, float] = {}
@@ -422,7 +471,7 @@ def _score_question(
         want = keys[label][0]
         assert want is not None
         expected[label] = want
-        status, detail = _match_value(given.get(same_label(label)), want, percent)
+        status, detail = _match_value(given.get(same_label(label)), want, _readings(item, want))
         statuses.append(status)
         details.append(f"{label}: {detail}")
     return ("match" if all(s == "match" for s in statuses) else "mismatch"), expected, "; ".join(details)
@@ -467,9 +516,12 @@ def _indent(text: str) -> list[str]:
 
 
 def _value_cell(s: ItemScore, item: Question | Code) -> str:
+    """The solver's value as the table shows it: none for an item that asks for no value."""
     if isinstance(item, Code):
         code = s.answer.get("code")
         return "code" if isinstance(code, str) and code.strip() else "-"
+    if not item.keys():
+        return "-"
     if item.answers:
         given = _given_values(s.answer)
         labels = [same_label(a.label) for a in item.answers]
@@ -515,7 +567,7 @@ def sit_log(
         item = items[s.item]
         lines += ["", f"=== {s.kind.capitalize()} {s.item} ({s.points:g} pts): {s.status}", *_indent(s.detail)]
         lines += ["--- solver's text", *_indent(str(s.answer.get("text") or ""))]
-        if isinstance(item, Question):
+        if isinstance(item, Question) and item.keys():
             lines.append(f"--- solver's value{'s' if item.answers else ''}: {_value_cell(s, item)}")
         else:
             lines += ["--- solver's code", *_indent(str(s.answer.get("code") or ""))]
@@ -562,6 +614,25 @@ def write_results(
     return log
 
 
+def keep_unnumbered_run(exam_dir: Path) -> None:
+    """Copy a sit of the engine that did not number its runs (``sit.json`` without
+    ``run``) to ``sit-0.*``, before a new run replaces it; nothing when ``sit-0.json``
+    exists or the last sit is numbered."""
+    exam_dir = Path(exam_dir)
+    last = exam_dir / SIT_JSON
+    if not last.is_file() or (exam_dir / "sit-0.json").exists():
+        return
+    try:
+        numbered = "run" in json.loads(last.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        numbered = False  # unreadable: kept as run 0 too
+    if numbered:
+        return
+    for name, kept in ((SIT_JSON, "sit-0.json"), (SIT_LOG, "sit-0.log"), (REPLY_NAME, "sit-0.reply.txt")):
+        if (exam_dir / name).is_file():
+            shutil.copyfile(exam_dir / name, exam_dir / kept)
+
+
 def next_run(exam_dir: Path) -> int:
     """The number of the next sit of ``exam_dir``: one more than any ``sit-<k>.*`` kept."""
     runs = [int(m.group(1)) for p in Path(exam_dir).glob("sit-*.*") if (m := re.fullmatch(r"sit-(\d+)\..+", p.name))]
@@ -571,14 +642,19 @@ def next_run(exam_dir: Path) -> int:
 def sit_matches(exam_dir: Path, course_dir: Path) -> bool:
     """True when ``exam_dir`` holds the ``sit.json`` of a ``claude`` sit whose fingerprint is
     the verified exam's now (``verified_build``, then the solver's folder rebuilt); false
-    when it is missing, unreadable, from ``--reply`` or of other content."""
-    from forge.exam.render import verified_build
+    when it is missing, unreadable, from ``--reply`` or of other content. A sit written
+    before sits had a fingerprint is bound to the verify hashes it was scored against."""
+    from forge.exam.render import check_verified, verified_build
 
     try:
         data = json.loads((Path(exam_dir) / SIT_JSON).read_text(encoding="utf-8"))
     except (OSError, ValueError):  # missing, unreadable, not UTF-8 or not JSON: not sat
         return False
-    if not (isinstance(data, dict) and data.get("source") == "claude" and data.get("fingerprint")):
+    if not (isinstance(data, dict) and data.get("source") == "claude"):
+        return False
+    if "fingerprint" not in data:
+        return data.get("hashes") == check_verified(exam_dir, course_dir)["hashes"]
+    if not data["fingerprint"]:
         return False
     _, course, values = verified_build(exam_dir, course_dir)
     spec = load_spec(Path(exam_dir) / "spec.yaml")
@@ -606,6 +682,7 @@ def run_sit(exam_dir: Path, course_dir: Path, reply: Path | None = None) -> int:
         given = None if reply is None else Path(reply).read_text(encoding="utf-8")
     except (OSError, ValueError) as exc:
         given, unreadable = None, exc
+    keep_unnumbered_run(exam_dir)
     for name in (SIT_JSON, SIT_LOG, REPLY_NAME):  # a failed sit must not leave an old result behind
         (exam_dir / name).unlink(missing_ok=True)
     if unreadable is not None:
