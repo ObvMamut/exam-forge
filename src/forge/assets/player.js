@@ -107,11 +107,23 @@
     },
   };
 
-  var MIN_DRAWING = 180; // px: below this a widget's drawing is unreadable, the step scrolls instead
+  /* A viz step's drawing is never shrunk below MIN_SCALE of its natural size, nor so far that
+   * its smallest text falls under MIN_TEXT px on screen. From TWO_COLUMNS px of viewport
+   * width, a step whose widget and caption do not fit in one column puts the drawing on the
+   * left, the widget's controls on the right and the caption under one or the other. In one
+   * column the drawing shrinks for at most CAPTION_LINES lines of caption; what is left
+   * scrolls, with the ↓ cue. */
+  var MIN_SCALE = 0.75;
+  var MIN_TEXT = 10;
+  var TWO_COLUMNS = 1100;
+  var CAPTION_LINES = 2;
+  var SCROLL_PART = 0.85; // of the stage's height, per press, on a step taller than the stage
   var data = null;
   var L = LABELS.en;
-  var stage, bar, posEl, prevBtn, nextBtn;
+  var stage, bar, posEl, prevBtn, nextBtn, moreEl;
   var current = null; // { index, frag, view }
+  var scrollGoal = null; // where a smooth scroll of the stage is heading
+  var entering = false; // a step is being opened: it opens at its top
   var reducedMotion = false;
 
   function h(tag, cls, html) {
@@ -249,7 +261,8 @@
     var hint = text("span", "sub hint", L.playHint);
     hint.hidden = true;
     f.gutter.appendChild(hint);
-    if (step.caption_html != null) f.body.appendChild(h("div", "prose caption", H(step.caption_html)));
+    var caption = step.caption_html != null ? h("div", "prose caption", H(step.caption_html)) : null;
+    if (caption) f.body.appendChild(caption);
 
     var handle = null;
     var playFns = [];
@@ -294,30 +307,132 @@
       fitDrawing(true);
     }
 
-    /* The widget and its caption fit the stage without scrolling: the widget's drawing
-     * (its largest svg or canvas) scales down by what the step overflows, down to
-     * MIN_DRAWING px. `fresh` starts from the widget's own size (mount, window resize);
-     * otherwise the drawing only shrinks further (a readout that grew a line). */
-    var natural = new WeakMap();
-    function fitDrawing(fresh) {
-      var drawings = [].filter.call(mountEl.querySelectorAll("svg, canvas"), function (d) {
-        return d.parentNode && d.parentNode.tagName !== "SPAN" && !(d.parentNode.closest && d.parentNode.closest("svg"));
+    /* Room for the drawing (the widget's largest svg or canvas). `fresh` (mount, window
+     * resize) starts from the widget's own size and picks the layout; otherwise, in one
+     * column, the drawing only shrinks further, within its floor (a readout grew a line). */
+    var natural = null; // the drawing in one column, unshrunk: { node, height, floor }
+    function mainDrawing() {
+      var best = null, area = 0;
+      [].forEach.call(mountEl.querySelectorAll("svg, canvas"), function (d) {
+        if (!d.parentNode || d.parentNode.tagName === "SPAN" || (d.parentNode.closest && d.parentNode.closest("svg"))) return;
+        var r = d.getBoundingClientRect();
+        if (r.width * r.height > area) { area = r.width * r.height; best = d; }
       });
-      if (!drawings.length || !f.root.isConnected) return;
-      drawings.forEach(function (d) {
-        if (!natural.has(d)) natural.set(d, d.style.maxHeight);
-        if (fresh) d.style.maxHeight = natural.get(d);
+      return best;
+    }
+    /* The smallest widget text on screen, in px (Infinity when the drawing has none). */
+    function smallestText(d) {
+      var min = Infinity;
+      if (String(d.tagName).toLowerCase() !== "svg") return min;
+      [].forEach.call(d.querySelectorAll("text"), function (t) {
+        var m = t.getScreenCTM && t.getScreenCTM();
+        var size = parseFloat(window.getComputedStyle(t).fontSize);
+        if (m && size > 0 && t.getBoundingClientRect().width > 0) min = Math.min(min, size * Math.sqrt(m.a * m.a + m.b * m.b));
       });
-      var over = overflow();
-      if (over <= 1) return;
-      drawings.sort(function (a, b) { return b.getBoundingClientRect().height - a.getBoundingClientRect().height; });
-      for (var i = 0; i < drawings.length && over > 1; i++) {
-        var h = drawings[i].getBoundingClientRect().height;
-        var target = Math.max(MIN_DRAWING, Math.floor(h - over - 2));
-        if (target >= h) continue;
-        drawings[i].style.maxHeight = target + "px";
-        over = overflow();
+      return min;
+    }
+    function height(d) { return d.getBoundingClientRect().height; }
+    function shrink(d, ratio) {
+      d.style.maxHeight = ratio >= 1 ? natural.max : Math.floor(natural.height * ratio) + "px";
+    }
+    function columns(d, on, beside) {
+      // the drawing's ancestors inside the box step aside (display: contents) so that the
+      // drawing, the widget's other blocks and the caption share one grid: the drawing on
+      // the left, the widget's other blocks on the right, the caption under the drawing or,
+      // `beside`, under the blocks
+      var path = [];
+      for (var n = d.parentNode; n && n !== box; n = n.parentNode) path.push(n);
+      path.forEach(function (n) { n.classList.toggle("fw-flat", on); });
+      d.classList.toggle("fw-drawing", on);
+      f.root.classList.toggle("viz-2col", on);
+      if (caption) (on ? box : f.body).appendChild(caption);
+      var side = 0;
+      path.forEach(function (n) {
+        [].forEach.call(n.children, function (c) { if (c !== d && path.indexOf(c) < 0) side++; });
+      });
+      beside = !!(caption && beside);
+      side = Math.max(1, side + (beside ? 1 : 0));
+      d.style.gridRow = on ? "1 / span " + side : "";
+      if (caption) {
+        caption.style.gridRow = on ? String(beside ? side : side + 1) : "";
+        caption.style.gridColumn = on ? (beside ? "2" : "1") : "";
       }
+      // the last row beside the drawing takes what the drawing is taller than the blocks
+      box.style.gridTemplateRows = on
+        ? (side > 1 ? "repeat(" + (side - 1) + ", auto) " : "") + "minmax(0, 1fr)" + (caption && !beside ? " auto" : "")
+        : "";
+    }
+    function fitDrawing(fresh) {
+      if (!f.root.isConnected) return;
+      var d = mainDrawing();
+      if (!d) return;
+      if (!natural || natural.node !== d) fresh = true;
+      if (fresh) {
+        if (!d.hasAttribute("data-fw-max")) d.setAttribute("data-fw-max", d.style.maxHeight || "");
+        if (f.root.classList.contains("viz-2col")) columns(d, false);
+        f.root.classList.remove("viz-wide");
+        d.style.maxHeight = d.getAttribute("data-fw-max");
+        var px = smallestText(d);
+        if (px < MIN_TEXT) {
+          // text too small even unshrunk: lift the drawing's height cap, then (a narrow
+          // screen) let the step take the full width, its kind above it
+          d.style.maxHeight = "none";
+          px = smallestText(d);
+          if (px < MIN_TEXT) {
+            f.root.classList.add("viz-wide");
+            px = smallestText(d);
+          }
+        }
+        natural = {
+          node: d, height: height(d), max: d.style.maxHeight,
+          floor: Math.min(1, Math.max(MIN_SCALE, px < Infinity ? MIN_TEXT / px : 0)),
+        };
+      } else if (f.root.classList.contains("viz-2col")) {
+        return; // two columns: the right one scrolls if it must
+      }
+      var over = overflow();
+      if (over <= 1 || !(natural.height > 0)) return;
+      var current = height(d);
+      var fits = Math.min(1, (current - over - 2) / natural.height); // one column, everything on screen
+      if (fresh && window.innerWidth >= TWO_COLUMNS) {
+        // two columns, the caption under the drawing or beside it: the larger drawing with
+        // everything on screen wins, one column included; failing that, the one that leaves
+        // least below the stage's edge
+        var best = null;
+        [false, true].forEach(function (beside) {
+          if (beside && !caption) return;
+          columns(d, true, beside);
+          d.style.maxHeight = "none"; // as tall as the stage allows, its width allowing
+          var under = caption && !beside
+            ? caption.getBoundingClientRect().height + (parseFloat(window.getComputedStyle(caption).marginTop) || 0)
+            : 0;
+          var room = stage.getBoundingClientRect().bottom - d.getBoundingClientRect().top - boxBottom() - under - 8;
+          if (height(d) > room) d.style.maxHeight = Math.max(0, Math.floor(room)) + "px";
+          var v = { beside: beside, ratio: height(d) / natural.height, rest: Math.max(0, overflow()), max: d.style.maxHeight };
+          var fitsAll = v.rest <= 1;
+          if (v.ratio >= natural.floor && (!best ||
+              (fitsAll && (best.rest > 1 || v.ratio > best.ratio)) || (!fitsAll && best.rest > 1 && v.rest < best.rest))) best = v;
+          columns(d, false);
+          d.style.maxHeight = natural.max;
+        });
+        if (best && !(fits >= natural.floor && (best.rest > 1 || fits > best.ratio))) {
+          columns(d, true, best.beside);
+          d.style.maxHeight = best.max;
+          return;
+        }
+      }
+      if (fits >= natural.floor) return shrink(d, fits);
+      // the floor holds: the drawing shrinks for at most CAPTION_LINES of caption, the rest scrolls
+      var extra = 0;
+      if (caption) {
+        var line = parseFloat(window.getComputedStyle(caption).lineHeight) || 24;
+        extra = Math.max(0, caption.getBoundingClientRect().height - CAPTION_LINES * line);
+      }
+      shrink(d, Math.max(natural.floor, Math.min(1, (current - Math.max(0, over - extra) - 2) / natural.height)));
+    }
+    function boxBottom() {
+      var cs = window.getComputedStyle(box);
+      return (parseFloat(cs.paddingBottom) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
     }
     function overflow() {
       var top = stage.getBoundingClientRect().top - stage.scrollTop, low = 0;
@@ -380,7 +495,7 @@
   }
 
   function revealScroll(node) {
-    if (reducedMotion || !node.scrollIntoView) return;
+    if (entering || reducedMotion || !node.scrollIntoView) return;
     node.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
 
@@ -406,9 +521,68 @@
     var progress = total > 1 ? (index + (max ? frag / max : 0)) / (total - 1) : 1;
     bar.style.transform = "scaleX(" + Math.min(1, Math.max(0, progress)) + ")";
     bar.parentNode.setAttribute("aria-valuenow", String(Math.round(progress * 100)));
-    posEl.textContent = index + 1 + " " + L.of + " " + total;
-    prevBtn.disabled = index === 0 && frag === 0;
-    nextBtn.disabled = index === total - 1 && frag === max;
+    updateMore();
+  }
+
+  /* ------------------------------------------------- a step taller than the stage
+   * → / ↓ / Space / the next button reveal the step's fragments first, then scroll what
+   * is left below by SCROLL_PART of the stage; ← / ↑ scroll back up before leaving the
+   * step. While shown content is below the stage's edge, a fade with ↓ sits on that edge
+   * and the step counter ends with " · ↓". */
+
+  /* How far the shown content reaches below (dir > 0) or above (dir < 0) the stage's
+   * visible part once the scroll under way ends, in px. */
+  function rest(dir) {
+    if (!current || !stage.getBoundingClientRect || !(stage.clientHeight > 0)) return 0;
+    var pending = scrollGoal === null ? 0 : scrollGoal - stage.scrollTop;
+    if (dir < 0) return Math.max(0, stage.scrollTop + pending);
+    var body = current.view.root.querySelector(".body") || current.view.root;
+    var low = -Infinity;
+    var reach = function (e) {
+      var r = e.getBoundingClientRect();
+      if (r.height > 0) low = Math.max(low, r.bottom);
+    };
+    [].forEach.call(body.children, function (c) {
+      if (c.classList.contains("lines") || c.classList.contains("solution")) {
+        // fragments not shown yet take room but show nothing
+        [].forEach.call(c.querySelectorAll(".line.shown, .solution.shown > .solution-label"), reach);
+      } else reach(c);
+    });
+    if (low === -Infinity) return 0;
+    return Math.max(0, Math.ceil(low - stage.getBoundingClientRect().top - pending - stage.clientHeight));
+  }
+
+  function scrollStage(dir) {
+    var left = rest(dir);
+    if (left <= 8) return false;
+    var by = Math.min(left, Math.round(stage.clientHeight * SCROLL_PART));
+    scrollGoal = (scrollGoal === null ? stage.scrollTop : scrollGoal) + dir * by;
+    if (stage.scrollTo) stage.scrollTo({ top: scrollGoal, behavior: reducedMotion ? "auto" : "smooth" });
+    else stage.scrollTop = scrollGoal;
+    clearTimeout(scrollStage.timer);
+    scrollStage.timer = setTimeout(function () { scrollGoal = null; updateMore(); }, 1200); // a scroll cut short
+    updateMore();
+    return true;
+  }
+
+  function updateMore() {
+    if (!current || !posEl) return;
+    var more = rest(1) > 8;
+    var total = data.steps.length;
+    posEl.textContent = current.index + 1 + " " + L.of + " " + total + (more ? " · ↓" : "");
+    if (moreEl) moreEl.classList.toggle("on", more);
+    prevBtn.disabled = current.index === 0 && current.frag === 0 && rest(-1) <= 8;
+    nextBtn.disabled = current.index === total - 1 && current.frag === current.view.max() && !more;
+  }
+
+  function onStageScroll() {
+    if (scrollGoal !== null && Math.abs(stage.scrollTop - scrollGoal) < 2) scrollGoal = null;
+    if (onStageScroll.queued) return;
+    onStageScroll.queued = true;
+    (window.requestAnimationFrame || setTimeout)(function () {
+      onStageScroll.queued = false;
+      updateMore();
+    });
   }
 
   /* Show step `index` at fragment `frag` (Infinity = fully revealed). */
@@ -424,6 +598,7 @@
       var dir = direction || 0;
       if (dir && !reducedMotion) view.root.classList.add(dir > 0 ? "enter-next" : "enter-prev");
       stage.appendChild(view.root);
+      scrollGoal = null;
       stage.scrollTop = 0;
       if (dir && !reducedMotion) {
         void view.root.offsetWidth; // commit the start state, then let it transition
@@ -431,10 +606,21 @@
       }
       view.activate();
       current = { index: index, frag: 0, view: view };
+      if (window.ResizeObserver) {
+        // fonts, maths and widgets settle after the step opens: the ↓ cue follows
+        show.observer = show.observer || new ResizeObserver(function () { updateMore(); });
+        show.observer.disconnect();
+        show.observer.observe(view.root);
+      }
+      entering = true; // the step opens at its top, whatever fragment it opens at
     }
     var max = current.view.max();
     frag = Math.min(Math.max(0, frag), max);
-    current.view.apply(frag);
+    try {
+      current.view.apply(frag);
+    } finally {
+      entering = false;
+    }
     current.frag = frag;
     updateChrome(index, frag, max);
     writeHash(index, frag);
@@ -443,12 +629,14 @@
   function next() {
     if (!current) return;
     if (current.frag < current.view.max()) show(current.index, current.frag + 1);
+    else if (scrollStage(1)) return;
     else if (current.index < data.steps.length - 1) show(current.index + 1, 0, 1);
   }
 
   function prev() {
     if (!current) return;
     if (current.frag > 0) show(current.index, current.frag - 1);
+    else if (scrollStage(-1)) return;
     else if (current.index > 0) show(current.index - 1, Infinity, -1);
   }
 
@@ -532,6 +720,9 @@
     posEl = document.getElementById("position");
     prevBtn = document.getElementById("prev");
     nextBtn = document.getElementById("next");
+    moreEl = document.getElementById("more");
+    stage.addEventListener("scroll", onStageScroll, { passive: true });
+    window.addEventListener("resize", function () { updateMore(); });
     prevBtn.setAttribute("aria-label", L.prev);
     nextBtn.setAttribute("aria-label", L.next);
     // blur after a click so the arrow keys keep navigating

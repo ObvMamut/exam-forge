@@ -251,6 +251,37 @@ h2 { font-size: 1.55rem; line-height: 1.25; letter-spacing: -0.012em; margin-bot
 .viz-error { color: var(--kind-trap); margin: 0.5rem 0; }
 .step-viz .caption { margin-top: 0.9rem; }
 
+/* a viz step whose widget text would be too small takes the full width (viz-wide); a
+   crowded viz step on a wide screen: the drawing on the left, as tall as the stage allows,
+   the widget's controls and readouts on the right, the caption under the drawing or under
+   the controls (player.js, fitDrawing) */
+.step-viz.viz-2col, .step-viz.viz-wide { display: block; }
+.step-viz.viz-2col .gutter, .step-viz.viz-wide .gutter {
+  flex-direction: row; align-items: baseline; justify-content: flex-start; text-align: left; gap: 0.7rem; padding: 0 0 0.6rem;
+}
+.step-viz.viz-2col .gutter .sub, .step-viz.viz-wide .gutter .sub { max-width: none; }
+.step-viz.viz-2col .body, .step-viz.viz-wide .body { max-width: none; }
+.viz-2col .vizbox {
+  display: grid; grid-template-columns: minmax(0, 1fr) clamp(15rem, 32%, 24rem); column-gap: 1.5rem; align-items: start;
+}
+.viz-2col .vizbox .fw-flat { display: contents; }
+.viz-2col .vizbox .fw-flat > * { grid-column: 2; min-width: 0; max-width: 100%; }
+.viz-2col .vizbox .fw-flat > .fw-drawing { grid-column: 1; position: sticky; top: 0; align-self: start; }
+.viz-2col .vizbox .fw-flat > div { flex-wrap: wrap; }
+.viz-2col .vizbox table { display: block; overflow-x: auto; max-width: 100%; }
+.viz-2col .vizbox > .caption { min-width: 0; margin-top: 0.6rem; font-family: var(--serif); font-size: 0.95rem; line-height: 1.55; }
+
+/* more below: a fade over the stage's bottom edge, with an arrow (player.js) */
+footer { position: relative; }
+.more {
+  position: absolute; left: 0; right: 0; bottom: 100%; height: 3.2rem; pointer-events: none;
+  display: flex; align-items: flex-end; justify-content: center; padding-bottom: 0.2rem;
+  background: linear-gradient(to bottom, transparent, var(--bg) 85%);
+  font-family: var(--sans); font-size: 1.1rem; color: var(--accent);
+  opacity: 0; transition: opacity 0.25s;
+}
+.more.on { opacity: 1; }
+
 /* footer ------------------------------------------------------------------ */
 
 footer {
@@ -282,11 +313,12 @@ footer button:disabled { opacity: 0.35; cursor: default; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .step, .progress > div, .line, .solution, .plate .enclosing { transition: none; }
+  .step, .progress > div, .line, .solution, .plate .enclosing, .more { transition: none; }
   .plate .enclosing { filter: none; }
 }
 
 @media print {
+  .more { display: none; }
   body { overflow: visible; display: block; }
   #stage { overflow: visible; }
   .line, .solution, .plate .enclosing { opacity: 1; transform: none; filter: none; }

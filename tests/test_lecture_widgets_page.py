@@ -1,13 +1,18 @@
 """Every widget in the browser, through the page check of ``forge lecture check``.
 
 Per widget, one lecture: the defaults, a few harder parameter sets, the defaults in
-French with a decimal comma, and every label renamed to a marker. Then:
+French with a decimal point and again with a decimal comma, and every label renamed to a
+marker. Measured at 1280×900 and 1024×700. Then:
 
 - no text of the widget crosses its drawing's edge (the measured clip check), before
-  and after Space;
+  and after Space, and none is under 10 px on screen;
 - with every label renamed, the widget prints no letter of its own: each word and
   symbol it prints can be named through ``labels``;
-- with ``decimal: ","``, no number it prints has a decimal point.
+- with ``decimal: ","``, the widget prints what it prints with ``decimal: "."``, every
+  decimal point a comma (and a list of numbers separated by " ; ").
+
+Minutes in all: marked ``browser``. The default run keeps one quick case: one widget,
+its defaults only.
 """
 
 import json
@@ -25,6 +30,9 @@ from forge.lecture.check import check_page, find_browser
 ROOT = Path(__file__).resolve().parent.parent
 WIDGETS_DIR = ROOT / "src" / "forge" / "assets" / "widgets"
 WIDGETS = sorted(p.stem for p in WIDGETS_DIR.glob("*.json"))
+# "histogram:quick": the histogram's defaults only, Space not played: the one case of the
+# default test run
+CASES = ["histogram:quick"] + [pytest.param(name, marks=pytest.mark.browser) for name in WIDGETS]
 
 pytestmark = pytest.mark.skipif(
     find_browser() is None or shutil.which("node") is None, reason="needs node and Chromium"
@@ -97,15 +105,20 @@ def viz(name: str, params: dict, title: str) -> dict:
     return {"type": "viz", "title": title, "widget": name, "params": params, "caption_md": "Space plays it."}
 
 
-def lecture_for(name: str) -> tuple[dict, dict]:
-    """The lecture of one widget, and which steps are what."""
+def lecture_for(case: str) -> tuple[dict, dict]:
+    """The lecture of one widget ("name", or "name:quick" for its defaults only), and which
+    steps are what."""
+    name, _, quick = case.partition(":")
     keys, base = widget(name)
-    samples = [{**base, **p} for p in SAMPLES.get(name, [])]
+    samples = [] if quick else [{**base, **p} for p in SAMPLES.get(name, [])]
     steps = [viz(name, base, "Defaults")]
     steps += [viz(name, p, f"Sample {i + 1}") for i, p in enumerate(samples)]
-    comma = [viz(name, {**p, "lang": "fr", "decimal": ","}, "Virgule") for p in [base] + samples[:1]]
-    roles = {"comma": list(range(len(steps) + 1, len(steps) + len(comma) + 1))}
-    steps += comma
+    # the same French copies with a decimal point, then with a decimal comma
+    copies = [base] + samples[:1]
+    roles = {"dot": list(range(len(steps) + 1, len(steps) + len(copies) + 1))}
+    steps += [viz(name, {**p, "lang": "fr", "decimal": "."}, "Point") for p in copies]
+    roles["comma"] = list(range(len(steps) + 1, len(steps) + len(copies) + 1))
+    steps += [viz(name, {**p, "lang": "fr", "decimal": ","}, "Virgule") for p in copies]
     if keys:
         markers = {k: f"‹{k}›" for k in keys}
         steps.append(viz(name, {**base, **DATA_NAMES.get(name, {}), "labels": markers}, "Markers"))
@@ -125,11 +138,11 @@ def pages(tmp_path_factory, request):
 
     def run(name):
         data, roles = lecture_for(name)
-        d = root / name
+        d = root / name.replace(":", "-")
         d.mkdir()
         (d / "lecture.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         build_lecture(d)
-        return name, (check_page(d, text=True), roles)
+        return name, (check_page(d, play=":quick" not in name, text=True), roles)  # quick: Space not played
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         return dict(pool.map(run, names))
@@ -142,15 +155,22 @@ def texts_by_step(out) -> dict[int, list[str]]:
     return by_step
 
 
-@pytest.mark.parametrize("name", WIDGETS)
-def test_widget_text_stays_inside_its_drawing(pages, name):
+def states(out, step: int) -> dict[str, str]:
+    """The step's text per state ("", ".1", ".2"...), Space left out: what plays depends on time."""
+    return {where.split(".", 1)[1] if "." in where else "": text
+            for where, text in out.texts.items()
+            if where.split(" ")[0].lstrip("#").split(".")[0] == str(step) and not where.endswith(" space")}
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_widget_text_stays_inside_its_drawing_and_readable(pages, name):
     out, roles = pages[name]
     assert out.problems == []
-    assert [w for w in out.warnings if "crosses the drawing" in w] == []
+    assert [w for w in out.warnings if "crosses the drawing" in w or "under 10 px" in w] == []
     assert sorted(texts_by_step(out)) == list(range(1, roles["count"] + 1))
 
 
-@pytest.mark.parametrize("name", WIDGETS)
+@pytest.mark.parametrize("name", CASES)
 def test_every_word_a_widget_prints_is_a_label(pages, name):
     out, roles = pages[name]
     assert roles["keys"], f"{name} lists no labelKeys"
@@ -159,9 +179,17 @@ def test_every_word_a_widget_prints_is_a_label(pages, name):
     assert left == set(), f"{name} prints words no label names"
 
 
-@pytest.mark.parametrize("name", WIDGETS)
-def test_every_number_a_widget_prints_follows_decimal(pages, name):
+def with_comma(text: str) -> str:
+    """What a decimal comma makes of a text printed with a decimal point."""
+    text = re.sub(r"(\d), (?=[-−+]?\d)", r"\1 ; ", text)  # a list of numbers: "1.5, 2" -> "1,5 ; 2"
+    return re.sub(r"(\d)\.(?=\d)", r"\1,", text)
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_decimal_comma_changes_numbers_only(pages, name):
     out, roles = pages[name]
-    shown = texts_by_step(out)
-    points = {m for n in roles["comma"] for t in shown[n] for m in re.findall(r"\S*\d\.\d\S*", t)}
-    assert points == set(), f"{name} prints decimal points with decimal ','"
+    for dot, comma in zip(roles["dot"], roles["comma"]):
+        with_point, with_comma_ = states(out, dot), states(out, comma)
+        assert with_point and with_comma_.keys() == with_point.keys()
+        for state, text in with_comma_.items():
+            assert text == with_comma(with_point[state]), f"{name}, step {comma}{'.' + state if state else ''}"

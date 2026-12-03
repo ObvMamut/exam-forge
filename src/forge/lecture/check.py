@@ -3,7 +3,8 @@
 ``widgets`` runs each viz step's params through its widget's ``validate()``;
 ``sources`` looks for the people of the course in the lecture; ``refs`` resolves every
 slide reference to a page the course pack keeps; ``links`` looks for links and broken
-display maths; ``page`` steps through the page in headless Chromium and measures it.
+display maths; ``page`` steps through the page in headless Chromium and measures it, at
+each of ``SIZES`` (or the sizes given).
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
@@ -26,6 +27,7 @@ from forge.lecture.build import _EXTERNAL_REF, LectureError, _assets, _load_lect
 from forge.lecture.katex import _node
 
 CHECKS = ("widgets", "sources", "refs", "links", "page")
+SIZES = ("1280x900", "1024x700")  # viewports the page check measures by default
 BROWSERS = ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "chrome")
 # step fields that hold TeX, not prose: never searched for refs
 _TEX_KEYS = {"parts", "tex"}
@@ -33,16 +35,19 @@ _TEX_KEYS = {"parts", "tex"}
 
 @dataclass
 class Outcome:
-    """One check: problems fail it; warnings are measured defects to fix or explain."""
+    """One check: problems fail it; warnings are measured defects to fix or explain; notes
+    say what was measured."""
 
     name: str
     problems: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     texts: dict[str, str] = field(default_factory=dict)  # page check with text=True
+    notes: list[str] = field(default_factory=list)
+    widget_errors: list[tuple[int, str]] = field(default_factory=list)  # page: (step, message)
 
     def lines(self) -> list[str]:
         head = [f"{self.name}: {p}" for p in self.problems] or [f"{self.name} OK"]
-        return head + [f"WARNING: {w}" for w in self.warnings]
+        return head + [f"NOTE: {n}" for n in self.notes] + [f"WARNING: {w}" for w in self.warnings]
 
 
 def _script(name: str) -> str:
@@ -357,36 +362,64 @@ def find_browser() -> str | None:
     return next((path for name in BROWSERS if (path := shutil.which(name))), None)
 
 
+def _size(size: str) -> str:
+    if not re.fullmatch(r"[1-9]\d{2,4}x[1-9]\d{2,4}", size):
+        raise ValueError(f"a size is WIDTHxHEIGHT in px, e.g. 1280x900, not {size!r}")
+    return size
+
+
 def check_page(
     lecture_dir: Path,
     shots: Path | None = None,
-    size: str = "1280x900",
+    size: str | Sequence[str] = SIZES,
     play: bool = True,
     text: bool = False,
 ) -> Outcome:
+    """Step through the page at each size (one browser each, at once). Shots go to
+    ``shots/<WxH>/``; ``texts`` come from the first size."""
     out = Outcome("page")
+    sizes = [_size(size)] if isinstance(size, str) else [_size(s) for s in size]
     browser = find_browser()
     if browser is None:
         out.problems.append("no Chromium found (set CHROME to the browser's path)")
         return out
-    cmd = [_node(), _script("check_page.mjs"), str(lecture_dir / "index.html"), "--size", size]
-    if shots is not None:
-        cmd += ["--shots", str(shots)]
-    if not play:
-        cmd.append("--no-play")
-    if text:
-        cmd.append("--text")
-    proc = subprocess.run(
-        cmd, capture_output=True, text=True, encoding="utf-8", env={**os.environ, "CHROME": browser}
-    )
-    lines = proc.stdout.strip().splitlines()
-    if proc.returncode != 0 or not lines:
-        out.problems.append(f"the browser run failed: {proc.stderr.strip() or proc.returncode}")
-        return out
-    result = json.loads(lines[-1])
-    out.problems += result["problems"]
-    out.warnings += result["warnings"]
-    out.texts = result.get("texts", {})
+    runs = []
+    for wxh in sizes:
+        cmd = [_node(), _script("check_page.mjs"), str(lecture_dir / "index.html"), "--size", wxh]
+        if shots is not None:
+            cmd += ["--shots", str(Path(shots) / wxh)]
+        if not play:
+            cmd.append("--no-play")
+        if text and wxh == sizes[0]:
+            cmd.append("--text")
+        runs.append(subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+            env={**os.environ, "CHROME": browser},
+        ))
+    at = " and ".join(wxh.replace("x", "×") for wxh in sizes)
+    out.notes.append(f"measured at {at}")
+    errors: dict[tuple[int, str], None] = {}
+    for wxh, proc in zip(sizes, runs):
+        stdout, stderr = proc.communicate()
+        lines = stdout.strip().splitlines()
+        if proc.returncode != 0 or not lines:
+            out.problems.append(f"the browser run at {wxh} failed: {stderr.strip() or proc.returncode}")
+            continue
+        result = json.loads(lines[-1])
+        out.problems += [p for p in result["problems"] if p not in out.problems]
+        out.warnings += result["warnings"]
+        errors.update(dict.fromkeys((step, msg) for step, msg in result["widgetErrors"]))
+        if result["scrolling"]:
+            n = len(result["scrolling"])
+            out.notes.append(
+                f"at {wxh.replace('x', '×')}, {n} step{'s' if n > 1 else ''} between one and two "
+                f"screens tall scroll{'' if n > 1 else 's'} with the ↓ cue: "
+                + ", ".join(map(str, result["scrolling"]))
+            )
+        if "texts" in result:
+            out.texts = result["texts"]
+    out.widget_errors = list(errors)
+    out.problems = [f"step {step}: widget error: {msg}" for step, msg in out.widget_errors] + out.problems
     return out
 
 
@@ -404,16 +437,23 @@ def run_checks(
     course_dir: Path | None = None,
     people: Path | None = None,
     shots: Path | None = None,
+    sizes: Sequence[str] = SIZES,
 ) -> list[Outcome]:
     lecture_dir = Path(lecture_dir)
     _load_lecture(lecture_dir)  # a lecture.json that does not validate stops here
     data = json.loads((lecture_dir / "lecture.json").read_text(encoding="utf-8"))
+    widgets = check_widgets(lecture_dir)
+    page = check_page(lecture_dir, shots, sizes)
+    # a widget error the widgets check gave already is not repeated by the page check
+    for step, msg in page.widget_errors:
+        if any(p.startswith(f"step {step} (") and p.endswith(msg) for p in widgets.problems):
+            page.problems.remove(f"step {step}: widget error: {msg}")
     return [
-        check_widgets(lecture_dir),
+        widgets,
         check_sources(data, people),
         check_refs(data, course_dir),
         check_links(lecture_dir, data),
-        check_page(lecture_dir, shots),
+        page,
     ]
 
 
@@ -426,6 +466,7 @@ def _cmd_lecture_check(args: argparse.Namespace) -> int:
             course,
             Path(args.people) if args.people else None,
             Path(args.shots) if args.shots else None,
+            args.size or SIZES,
         )
     except (LectureError, RuntimeError, OSError, ValueError, yaml.YAMLError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -447,5 +488,13 @@ def register_check(lec_sub: argparse._SubParsersAction) -> None:
     check.add_argument(
         "--people", help="file listing the people of the course, one per line (kept out of the lecture)"
     )
-    check.add_argument("--shots", help="directory for a screenshot of every state of the page")
+    check.add_argument(
+        "--shots", help="directory for a screenshot of every state of the page, one folder per size"
+    )
+    check.add_argument(
+        "--size",
+        action="append",
+        metavar="WxH",
+        help="viewport to measure the page at, repeatable (default: " + " and ".join(SIZES) + ")",
+    )
     check.set_defaults(func=_cmd_lecture_check)
