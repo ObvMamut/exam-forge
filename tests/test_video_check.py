@@ -84,6 +84,14 @@ def test_check_reports_a_class_missing_from_scenes_py(tmp_path, capsys):
     assert "Outro" in out.err and "not defined in scenes.py" in out.err
 
 
+def test_check_without_scenes_py_says_so_in_one_line(tmp_path, capsys):
+    project = _project(tmp_path, "slides.py", ["Intro"])
+    (project / "scenes.py").unlink()
+    assert main(["video", "check", str(project)]) == 1
+    err = capsys.readouterr().err
+    assert err.splitlines() == [f"no scenes.py in {project}: write the scenes before checking them"]
+
+
 def test_check_reports_a_syntax_error(tmp_path, capsys):
     project = _project(tmp_path, "slides.py", ["Intro"])
     (project / "scenes.py").write_text("class Intro(:\n", encoding="utf-8")
