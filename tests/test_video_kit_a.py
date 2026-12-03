@@ -814,3 +814,41 @@ def test_block_renders(tmp_path, module):
     )
     videos = list((tmp_path / "media").glob("videos/scenes/*/Demo.mp4"))
     assert videos and videos[0].stat().st_size > 0
+
+
+def test_contingency_bars_keep_their_class_roles_through_a_swap():
+    """``roles`` fixes the colour of each level of the class variable (the columns): a
+    class keeps its colour when the bars regroup."""
+    bars = ContingencyBars(TABLE, ["$a$", "$b$"], ["$x$", "$y$", "$z$"],
+                           roles=["class1", "class0", "error"])
+    want = [ROLES[r].upper() for r in ("class1", "class0", "error")]
+    assert [_colour(bars.bars[1][j]) for j in range(3)] == want
+    _play(bars.swap_grouping())
+    assert [_colour(bars.bars[1][j]) for j in range(3)] == want
+    assert [_colour(bars.bars[0][j]) for j in range(3)] == want
+    legend = [_colour(item[0]) for item in bars.legend]
+    assert legend == want
+    with pytest.raises(ValueError, match="3 roles"):
+        ContingencyBars(TABLE, roles=["class0"])
+
+
+@pytest.mark.parametrize("where", ["ur", "ul", "below", None])
+def test_contingency_bars_legend_where_asked(where):
+    bars = ContingencyBars(TABLE, ["$a$", "$b$"], ["$x$", "$y$", "$z$"], legend=where)
+    if where is None:
+        assert len(bars.legend) == 0
+        return
+    axes = bars.axes
+    if where == "ur":
+        assert bars.legend.get_right()[0] == pytest.approx(axes.get_right()[0], abs=0.01)
+        assert bars.legend.get_bottom()[1] > axes.get_top()[1]
+    elif where == "ul":
+        assert bars.legend.get_left()[0] == pytest.approx(axes.get_left()[0], abs=0.01)
+        assert bars.legend.get_bottom()[1] > axes.get_top()[1]
+    else:
+        assert bars.legend.get_top()[1] < bars.group_labels.get_bottom()[1]
+    _play(bars.swap_grouping())  # the legend stays where it was asked for
+    if where == "below":
+        assert bars.legend.get_top()[1] < bars.group_labels.get_bottom()[1]
+    with pytest.raises(ValueError, match="legend"):
+        ContingencyBars(TABLE, legend="top")
