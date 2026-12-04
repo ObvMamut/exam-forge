@@ -18,6 +18,7 @@ from pathlib import Path
 import yaml
 
 FILE = "exam-forge.yaml"
+EXAMS = "exams"  # where the exam skill writes the exams it generates, in the workspace
 ROLES = ("lectures", "exams", "td")  # as forge sources scan names them
 MODELS = ("", "sonnet", "opus")  # the presets of the model selects; "" is Claude Code's default
 DEFAULT_COURSE = "course"
@@ -98,6 +99,23 @@ class Workspace:
     def roles(self) -> dict[str, list[str]]:
         """The roles that have paths, with them."""
         return {role: list(getattr(self, role)) for role in ROLES if getattr(self, role)}
+
+    def refusal(self, path: str) -> str | None:
+        """Why ``path`` (relative to the workspace, or absolute) cannot be a role's folder, or None:
+        the workspace itself, the course pack, the generated exams folder (``exams/``, written or
+        not yet) or any other output of exam-forge (``scan.generated``): a Build would read the
+        generated exams as sources."""
+        from forge.sources.scan import generated
+
+        target = (self.root / path).resolve()
+        if target == self.root:
+            return (f"{path} is the workspace itself, which holds the course pack and the generated exams: "
+                    "give the folders of your lectures, past exams and TD sheets")
+        if target == (self.root / EXAMS).resolve():
+            return (f"{EXAMS}/ is where exam-forge writes the exams it generates: keep your past papers "
+                    "in another folder")
+        what = generated(target, self.course_dir)
+        return f"{path} is {what}, exam-forge's output, not a source" if what else None
 
     def role_args(self) -> list[str]:
         """``--lectures=A --lectures=B --exams=C ...``, as forge sources and forge run ingest take

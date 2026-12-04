@@ -195,3 +195,47 @@ def test_record_refused_leaves_inputs_untouched(ws, capsys):
     before = target.read_bytes()
     code, _, _ = run(capsys, ws, "record", "--exams", str(ws / "nowhere"))
     assert code == 1 and target.read_bytes() == before
+
+
+TOY = Path(__file__).parents[1] / "examples" / "toy-course"
+EXAM_DIR = "exams/2026-12-04_final_d8"
+
+
+@pytest.fixture
+def toy_ws(tmp_path: Path, monkeypatch) -> Path:
+    """A copy of the toy course with what exam-forge writes in it: the course pack (refcard.pdf),
+    exams/history.json and a generated exam (spec.yaml, exam.py, its PDFs, build/), and a stray
+    exam folder elsewhere; the current directory is the workspace."""
+    import shutil
+
+    root = tmp_path / "toy"
+    shutil.copytree(TOY, root, ignore=shutil.ignore_patterns("src", "index"))
+    (root / "exams").mkdir()
+    (root / "exams" / "history.json").write_text("[]\n", encoding="utf-8")
+    for folder in (EXAM_DIR, "old/copy_d3"):
+        for name in ("spec.yaml", "exam.py", "sujet.pdf", "corrige.pdf", "indices.pdf", "build/sujet.pdf"):
+            (root / folder / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / folder / name).write_bytes(b"%PDF-1.4 generated")
+    (root / "old" / "notes.pdf").write_bytes(b"%PDF-1.4 a lecture")
+    monkeypatch.chdir(root)
+    return root
+
+
+def test_scan_skips_what_exam_forge_generated(toy_ws, capsys):
+    """The workspace root as a role: the course pack, the generated exams and any exam folder are
+    left out, so a Build never reads them as sources."""
+    assert main(["sources", "scan", "--lectures", ".", "--json"]) == 0
+    paths = [e["path"] for e in json.loads(capsys.readouterr().out)]
+    assert paths == ["annales.pdf", "course.pdf", "old/notes.pdf", "td.pdf"]
+
+
+@pytest.mark.parametrize("given, what", [
+    ("exams", "the generated exams (it holds history.json)"),
+    ("course", "the course pack"),
+    (EXAM_DIR, "a generated exam (spec.yaml and exam.py)"),
+])
+def test_scan_refuses_generated_output_given_as_a_role(toy_ws, capsys, given, what):
+    for command in ("scan", "record"):
+        assert main(["sources", command, "--exams", given]) == 1
+        assert capsys.readouterr().err == f"error: --exams {given} is {what}, exam-forge's output, not a source\n"
+    assert not (toy_ws / "course" / "sources" / "inputs.json").exists()

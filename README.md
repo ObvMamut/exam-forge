@@ -97,7 +97,9 @@ It opens on the Exams tab when `course/` holds a pack, on Sources when it does n
 
 1. **Sources.** Three lines: *Lectures* (notes, slides, labs), *Past exams* (past papers with
    their corrections) and *TD sheets* (exercise sheets with their corrections). Each takes
-   folders or files, separated by `;` (press Enter), or **Browse** to pick them. The table lists every PDF and
+   folders or files, separated by `;` (press Enter), or **Browse** to pick them. The workspace
+   folder itself, the course pack and `exams/`, where the generated exams go, are refused:
+   keep your past papers in a folder of their own. The table lists every PDF and
    notebook with its status since the last build: `new`, `changed`, `unchanged` or `removed`.
    **Build course index** asks first (it reads the new and changed files with Claude, on your
    subscription, and can take a large part of a weekly limit), then runs `forge run ingest`
@@ -654,7 +656,7 @@ The skills call these commands. You can also run them yourself.
 | `forge nb2txt <notebook.ipynb>` | a notebook as text, outputs dropped |
 | `forge course check <course>` | validate `course.yaml`, the manifest and `blueprint.json` |
 | `forge blueprint md <course>` | write `blueprint.md`, the readable version of the blueprint |
-| `forge sources scan [--course DIR] [--lectures PATH]... [--exams PATH]... [--td PATH]... [--json]` | every PDF and notebook under the folders (or the files) given with its role and its status against `sources/inputs.json`: `new`, `changed`, `unchanged`, or `removed` (recorded, gone from a folder given now); each option repeats and takes a folder or a file |
+| `forge sources scan [--course DIR] [--lectures PATH]... [--exams PATH]... [--td PATH]... [--json]` | every PDF and notebook under the folders (or the files) given with its role and its status against `sources/inputs.json`: `new`, `changed`, `unchanged`, or `removed` (recorded, gone from a folder given now); each option repeats and takes a folder or a file; exam-forge's own output (the course pack, a folder holding `history.json`, an exam folder with `spec.yaml` and `exam.py`) is skipped under a folder and refused as a role |
 | `forge sources record [--course DIR] [--lectures PATH]... [--exams PATH]... [--td PATH]...` | write `sources/inputs.json` (path, role, sha256) from the folders and files; the ingest skill's last step; the roles not given keep their entries |
 | `forge blueprint inventory <tsv> [--course DIR]` | check the ingest skill's item inventory (doc, item, points, kind): points and missing numbers per exercise; with `--course`, that each item is exactly one occurrence of a pattern of its kind |
 | `forge exam brief <kind> [-d N] [--chapters 1,2] [--sources exams,slides,td]` | what the exam skill plans from, short: the course's language, the definition of difficulty N, the structure of the real papers of that kind (as `forge exam stats`), the scope and its themes, the chapters, one line per candidate pattern (frequency per kind, `TD: n`, marks, the last exams using it), their capacity against the kind's item count and code share (exit 1 when they cannot fill an exam of the kind) and the docs to read whole; it reads the blueprint, never the search index |

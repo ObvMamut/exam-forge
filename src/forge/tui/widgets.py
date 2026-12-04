@@ -12,7 +12,7 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widget import Widget
-from textual.widgets import Button, DirectoryTree, Label, RichLog, Select, Static
+from textual.widgets import Button, DirectoryTree, Label, RichLog, Select, Static, Tree
 
 from forge.sources.scan import SUFFIXES
 from forge.tui.workspace import model_options
@@ -62,7 +62,16 @@ class ConfirmScreen(ModalScreen[bool]):
 
 
 class SourceTree(DirectoryTree):
-    """Folders, PDFs and notebooks; hidden entries left out."""
+    """Folders, PDFs and notebooks; hidden entries left out. The folder itself is not a line:
+    the cursor starts on its first child (never the workspace root, which is no source)."""
+
+    def __init__(self, path: str | Path, **kwargs: Any) -> None:
+        super().__init__(path, **kwargs)
+        self.show_root = False
+
+    def on_tree_node_expanded(self, event: Tree.NodeExpanded[Any]) -> None:
+        if event.node is self.root and self.cursor_line < 0 and self.root.children:  # loaded: first child
+            self.cursor_line = 0
 
     def filter_paths(self, paths: Iterable[Path]) -> Iterable[Path]:
         return [p for p in paths if not p.name.startswith(".") and (p.is_dir() or p.suffix.lower() in SUFFIXES)]

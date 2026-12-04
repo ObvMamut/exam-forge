@@ -611,6 +611,57 @@ def test_a_pack_without_its_inputs_offers_mark_not_build(ws):
 
 
 @needs_textual
+def test_workspace_refuses_its_own_output_as_a_role(ws):
+    from forge.tui.workspace import Workspace
+
+    workspace = Workspace.load(ws)
+    (ws / "papers").mkdir()
+    for path in (".", "./", str(ws), "course", "exams", "exams/"):
+        assert workspace.refusal(path), path  # the root, the pack, the exams folder (even before one is written)
+    (ws / "old" / "x_d3").mkdir(parents=True)
+    for name in ("spec.yaml", "exam.py"):
+        (ws / "old" / "x_d3" / name).write_text("", encoding="utf-8")
+    assert "a generated exam" in workspace.refusal("old/x_d3")
+    assert [workspace.refusal(p) for p in ("papers", "annales.pdf", "old", "..")] == [None] * 4
+
+
+@needs_textual
+def test_the_app_refuses_the_root_and_its_output_as_a_role(ws):
+    """Typing . or exams (or picking the root in Browse) leaves the role as it was, with a notice;
+    Browse opens on the root's children, never the root itself."""
+    from forge.tui.widgets import BrowseScreen, SourceTree
+
+    _roles(ws, exams=["annales.pdf"])
+
+    async def main():
+        app = make_app(ws)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("f1")
+            await until(pilot, lambda: app.query_one("#scan-table").row_count == 1)
+            for typed in (".", "exams", "course"):
+                field = app.query_one("#in-lectures")
+                field.focus()
+                field.value = f"{typed}; course.pdf"
+                await pilot.press("enter")
+                await pilot.pause()
+                assert field.value == "course.pdf"
+            assert app.workspace.lectures == ["course.pdf"]
+            notices = [n.message for n in app._notifications]
+            assert any("workspace itself" in n for n in notices) and any("exams/" in n for n in notices)
+            await until(pilot, lambda: app.query_one("#scan-table").row_count == 2)
+            await click(pilot, "#browse-td")
+            assert isinstance(app.screen, BrowseScreen)
+            tree = app.screen.query_one(SourceTree)
+            await until(pilot, lambda: tree.cursor_node is not None)
+            assert not tree.show_root and tree.cursor_node.data.path == ws / "course"  # the first child
+            await click(pilot, "#browse-add")
+            assert app.workspace.td == [] and "course pack" in list(app._notifications)[-1].message
+            await settle(app)
+
+    asyncio.run(main())
+
+
+@needs_textual
 def test_build_runs_ingest_then_the_index(ws, tmp_path, monkeypatch):
     _roles(ws, lectures=["course.pdf"], exams=["annales.pdf"])
     stream = tmp_path / "ingest.jsonl"

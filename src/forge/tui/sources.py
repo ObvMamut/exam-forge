@@ -187,12 +187,21 @@ class SourcesPane(Vertical):
     # --- the roles --------------------------------------------------------------------
 
     def set_paths(self, role: str, paths: list[str]) -> None:
+        """The role's paths become ``paths``, but those the workspace refuses (``refusal``: the
+        workspace itself, the course pack, the generated exams), each with a notice."""
         ws = self.app.workspace
-        if paths == getattr(ws, role):
+        kept = []
+        for path in paths:
+            why = ws.refusal(path)
+            if why:
+                self.app.notify(why, title="Not a source", severity="warning")
+            else:
+                kept.append(path)
+        self.query_one(f"#in-{role}", Input).value = join_paths(kept)
+        if kept == getattr(ws, role):
             return
-        setattr(ws, role, paths)
+        setattr(ws, role, kept)
         self.app.save_workspace()
-        self.query_one(f"#in-{role}", Input).value = join_paths(paths)
         self.scan()
 
     @on(Input.Submitted)

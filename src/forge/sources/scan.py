@@ -16,6 +16,10 @@ outside the workspace is written ``../...``. A role not given to a command is le
 ``scan`` neither lists nor removes its files, ``record`` keeps its entries. A file under two
 given folders takes the role of the deeper one; a file given by name takes its own role. The
 same folder or file given under two roles is an error.
+
+exam-forge's own output is never a source (``generated``): under a folder given, the course
+pack, the generated exams (a folder holding ``history.json``) and any exam folder (``spec.yaml``
+and ``exam.py``) are left out; given as a role itself, one of them is an error.
 """
 
 from __future__ import annotations
@@ -79,26 +83,44 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _sources(folder: Path) -> list[Path]:
-    """The PDFs and notebooks under ``folder``, hidden folders (``.ipynb_checkpoints``) left out."""
-    return [
-        path
-        for path in sorted(folder.rglob("*"))
-        if path.suffix.lower() in SUFFIXES
-        and path.is_file()
-        and not any(part.startswith(".") for part in path.relative_to(folder).parts[:-1])
-    ]
+def generated(folder: Path, course_dir: Path) -> str | None:
+    """What exam-forge wrote ``folder`` as, if it did: the course pack (``course_dir``), the
+    generated exams (a folder holding ``history.json``) or one generated exam (``spec.yaml`` and
+    ``exam.py``); None for any other folder."""
+    folder = Path(folder).resolve()
+    if folder == Path(course_dir).resolve():
+        return "the course pack"
+    if (folder / "history.json").is_file():
+        return "the generated exams (it holds history.json)"
+    if (folder / "spec.yaml").is_file() and (folder / "exam.py").is_file():
+        return "a generated exam (spec.yaml and exam.py)"
+    return None
+
+
+def _sources(folder: Path, course_dir: Path) -> list[Path]:
+    """The PDFs and notebooks under ``folder``, hidden folders (``.ipynb_checkpoints``) and
+    exam-forge's own output (``generated``) left out."""
+    found = []
+    for top, dirs, files in os.walk(folder):
+        here = Path(top)
+        dirs[:] = [d for d in dirs if not d.startswith(".") and generated(here / d, course_dir) is None]
+        found += [here / name for name in files if Path(name).suffix.lower() in SUFFIXES and (here / name).is_file()]
+    return sorted(found)
 
 
 Inputs = Mapping[str, Sequence[Path]]  # role: the folders and files given for it
 
 
-def _given(role: str, path: Path) -> list[Path]:
+def _given(role: str, path: Path, course_dir: Path) -> list[Path]:
     """The sources ``path`` stands for: the PDFs and notebooks under a folder, or the file
-    itself; ValueError for a path that is neither, or a file of another type."""
+    itself; ValueError for a path that is neither, a file of another type, or exam-forge's
+    own output."""
     root = Path(path).resolve()
     if root.is_dir():
-        return _sources(root)
+        what = generated(root, course_dir)
+        if what:
+            raise ValueError(f"--{role} {path} is {what}, exam-forge's output, not a source")
+        return _sources(root, course_dir)
     if not root.is_file():
         raise ValueError(f"--{role} {path}: no such folder or file")
     if root.suffix.lower() not in SUFFIXES:
@@ -121,7 +143,7 @@ def _current(course_dir: Path, inputs: Inputs) -> dict[str, tuple[str, str]]:
             if roles.setdefault(root, role) != role:
                 raise ValueError(f"{path} is given as both --{roles[root]} and --{role}")
             depth = len(root.parts)
-            for file in _given(role, Path(path)):
+            for file in _given(role, Path(path), course_dir):
                 if file not in owner or depth > owner[file][0]:
                     owner[file] = (depth, role)
     return {_relative(file, workspace): (role, _sha256(file)) for file, (_, role) in owner.items()}
