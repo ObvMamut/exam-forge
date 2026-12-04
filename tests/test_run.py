@@ -375,17 +375,26 @@ def test_the_exit_code_is_claudes(claude, monkeypatch, capsys):
     assert "claude ended without a result" in capsys.readouterr().err
 
 
-def test_cancel_terminates_child_and_cancels_reservation(claude, tmp_path):
-    """SIGTERM mid-run (the TUI's Cancel): claude stopped, the plan cancelled, nothing written, 130."""
+def _default_signals() -> None:
+    """In a child: SIGINT and SIGHUP back to their defaults, whatever the test run ignores."""
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP], ids=["SIGTERM", "SIGHUP"])
+def test_cancel_terminates_child_and_cancels_reservation(claude, tmp_path, sig):
+    """SIGTERM mid-run (the TUI's Cancel) or SIGHUP (the terminal closed): claude stopped,
+    the plan cancelled, nothing written, 130."""
     pidfile = tmp_path / "claude.pid"
     env = {**os.environ, "FAKE_CLAUDE_STOP_AFTER": str(RESERVED), "FAKE_CLAUDE_PIDFILE": str(pidfile)}
     proc = subprocess.Popen([sys.executable, "-m", "forge.cli", "run", "exam", "final", "-d", "8"], cwd=claude.dir,
-                            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            preexec_fn=_default_signals)
     try:
         _wait_for(pidfile)
         [entry] = history.load_entries(claude.dir / "exams" / "history.json")
         assert entry.planned and (claude.dir / EXAM).is_dir()
-        proc.send_signal(signal.SIGTERM)
+        proc.send_signal(sig)
         out, err = proc.communicate(timeout=60)
     finally:
         proc.kill()
@@ -414,15 +423,61 @@ def test_cancel_kills_a_child_that_ignores_sigterm(claude, tmp_path, monkeypatch
         os.kill(os.getpid(), signal.SIGINT)
 
     threading.Thread(target=interrupt, daemon=True).start()
+    # SIGINT as in a terminal, whatever the test run inherited (a background job ignores it)
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
         assert main(["run", "exam", "final"]) == 130
+        assert signal.getsignal(signal.SIGINT) is signal.default_int_handler  # put back
     finally:
         finished.set()
+        signal.signal(signal.SIGINT, previous)
     assert _gone(int(pidfile.read_text(encoding="utf-8")))
     assert f"cancelled {EXAM}" in capsys.readouterr().out
     assert history.load_entries(claude.dir / "exams" / "history.json") == []
     assert not list(claude.dir.rglob("run*.json"))
-    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+
+
+def test_an_error_while_reading_stops_claude_and_cancels_the_reservation(claude, tmp_path, monkeypatch):
+    """The reader's stdout closed (the TUI quit): claude stopped, the plan cancelled, the error raised."""
+    pidfile = tmp_path / "claude.pid"
+    monkeypatch.setenv("FAKE_CLAUDE_STOP_AFTER", str(RESERVED))
+    monkeypatch.setenv("FAKE_CLAUDE_PIDFILE", str(pidfile))
+    feed = Progress.feed
+
+    def broken_pipe(self, line):
+        out = feed(self, line)
+        if self.exam_dir is not None:  # the reservation seen, claude asleep after it
+            _wait_for(pidfile)
+            raise BrokenPipeError("the reader went away")
+        return out
+
+    monkeypatch.setattr(Progress, "feed", broken_pipe)
+    with pytest.raises(BrokenPipeError):
+        run_skill("exam", ["final"], claude.dir)
+    assert _gone(int(pidfile.read_text(encoding="utf-8")))
+    assert history.load_entries(claude.dir / "exams" / "history.json") == []
+    assert not (claude.dir / EXAM).exists()
+    assert not list(claude.dir.rglob("run*.json"))
+
+
+def test_signals_the_launcher_ignores_stay_ignored():
+    """A background job's SIGINT and nohup's SIGHUP stay ignored; SIGTERM is always handled."""
+    previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)}
+    try:
+        for ignored in (signal.SIG_IGN, signal.SIG_DFL):
+            signal.signal(signal.SIGINT, ignored)
+            signal.signal(signal.SIGHUP, ignored)
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            with run._Stop().handling() as stop:
+                expected = signal.SIG_IGN if ignored is signal.SIG_IGN else stop
+                assert signal.getsignal(signal.SIGINT) is expected
+                assert signal.getsignal(signal.SIGHUP) is expected
+                assert signal.getsignal(signal.SIGTERM) is stop
+            assert signal.getsignal(signal.SIGINT) is ignored and signal.getsignal(signal.SIGHUP) is ignored
+            assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 # --- the history entry --------------------------------------------------------------------
