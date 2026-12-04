@@ -524,6 +524,75 @@ def test_an_error_while_reading_stops_claude_and_cancels_the_reservation(claude,
     assert not list(claude.dir.rglob("run*.json"))
 
 
+def _reserved_then(*events):
+    """The sample's lines up to its reservation (done), then ``events``."""
+    head = [json.loads(line) for line in SAMPLE.read_text(encoding="utf-8").splitlines()[:RESERVED]]
+    return [*head, *events]
+
+
+@pytest.mark.parametrize("ending, exit_code, why", [
+    ([result(is_error=True, subtype="error_during_execution", result="API Error: usage limit reached")], 0,
+     "claude ended the run with an error (error_during_execution)"),
+    ([], 1, "claude ended without a result (exit code 1)"),
+    ([result()], 0, "claude stopped before forge history add"),
+])
+def test_a_run_that_ends_before_its_exam_is_recorded_cancels_its_plan(claude, monkeypatch, capsys, ending,
+                                                                      exit_code, why):
+    """The usage limit mid-run, a crash, or claude stopping early: the plan is not left planned
+    (it would block its patterns for 24 h), no run.json, nothing in the history, exit non-zero."""
+    claude.stream(*_reserved_then(*ending))
+    monkeypatch.setenv("FAKE_CLAUDE_EXIT", str(exit_code))
+
+    assert main(["run", "exam", "final", "-d", "8"]) == 1
+
+    captured = capsys.readouterr()
+    assert f"cancelled {EXAM}: its plan and its empty directory are removed" in captured.out
+    assert not [line for line in captured.out.splitlines() if line.startswith("run: ")]
+    assert captured.err.splitlines()[-1] == (
+        f"error: {why}: the exam was not recorded, its plan is cancelled and no run.json is written")
+    assert history.load_entries(claude.dir / "exams" / "history.json") == []
+    assert not (claude.dir / EXAM).exists()
+    assert not list(claude.dir.rglob("run*.json"))
+
+
+def test_a_failed_run_keeps_what_it_wrote_but_not_its_plan(claude, monkeypatch, tmp_path, capsys):
+    """Files already written stay (the student may look at them); the plan goes, no run.json."""
+    files = tmp_path / "files.json"
+    files.write_text(json.dumps({f"{EXAM}/exam.py": "SEED = 1\n"}), encoding="utf-8")
+    monkeypatch.setenv("FAKE_CLAUDE_FILES", str(files))
+    claude.stream(*_reserved_then(result(is_error=True, subtype="error_max_turns", result="")))
+
+    assert main(["run", "exam", "final"]) == 1
+
+    out = capsys.readouterr().out
+    assert f"cancelled {EXAM}: its plan is removed (the directory is not empty: kept)" in out
+    assert "tokens: 10 input (0 cached), 5 output · 2 s" in out.splitlines()  # what it cost, all the same
+    assert history.load_entries(claude.dir / "exams" / "history.json") == []
+    assert sorted(p.name for p in (claude.dir / EXAM).iterdir()) == ["exam.py"]
+
+
+def test_a_signal_before_the_reserve_result_still_cancels_the_plan(claude, tmp_path):
+    """The reserve ran (its tool_use was issued) but its result had not streamed when SIGTERM
+    came: the pending reserve names the folder, and its plan is cancelled."""
+    pidfile = tmp_path / "claude.pid"
+    env = {**os.environ, "FAKE_CLAUDE_STOP_AFTER": str(RESERVED - 1), "FAKE_CLAUDE_PIDFILE": str(pidfile)}
+    proc = subprocess.Popen([sys.executable, "-m", "forge.cli", "run", "exam", "final", "-d", "8"], cwd=claude.dir,
+                            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            preexec_fn=_default_signals)
+    try:
+        _wait_for(pidfile)
+        [entry] = history.load_entries(claude.dir / "exams" / "history.json")
+        assert entry.planned
+        proc.send_signal(signal.SIGTERM)
+        out, _ = proc.communicate(timeout=60)
+    finally:
+        proc.kill()
+    assert proc.returncode == 130
+    assert f"cancelled {EXAM}: its plan and its empty directory are removed" in out
+    assert history.load_entries(claude.dir / "exams" / "history.json") == []
+    assert not (claude.dir / EXAM).exists()
+
+
 def test_signals_the_launcher_ignores_stay_ignored():
     """A background job's SIGINT and nohup's SIGHUP stay ignored; SIGTERM is always handled."""
     previous = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)}

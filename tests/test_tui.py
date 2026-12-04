@@ -462,6 +462,34 @@ def test_cancel_sends_sigterm(ws, monkeypatch, tmp_path):
 
 
 @needs_textual
+def test_a_run_ending_in_error_shows_failed_and_leaves_no_plan(ws, monkeypatch, tmp_path):
+    """The usage limit mid-run: forge run cancels the plan; the app says the run failed."""
+    lines = (FIXTURES / "stream_sample.jsonl").read_text(encoding="utf-8").splitlines()[:RESERVED]
+    error = {"type": "result", "subtype": "error_during_execution", "is_error": True, "duration_ms": 1500,
+             "num_turns": 3, "result": "API Error: usage limit reached", "usage": {"input_tokens": 10}}
+    stream = tmp_path / "error.jsonl"
+    stream.write_text("\n".join([*lines, json.dumps(error)]) + "\n", encoding="utf-8")
+    monkeypatch.setenv("FAKE_CLAUDE_STREAM", str(stream))
+
+    async def main():
+        app = make_app(ws)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            await pilot.press("ctrl+g")
+            title = app.query_one("#run-title")
+            await until(pilot, lambda: text_of(title).strip() and not text_of(title).startswith("Writing"))
+            assert text_of(title).startswith("The run failed")
+            assert not app.query_one("#result-card").display
+            await pilot.press("f3")
+            await pilot.pause()
+            assert app.query_one("#history-table").row_count == 0
+
+    asyncio.run(main())
+    assert history.load_entries(ws / "exams" / "history.json") == []
+    assert not (ws / EXAM).exists() and not list(ws.rglob("run*.json"))
+
+
+@needs_textual
 def test_quitting_during_a_run_cancels_it_first(ws, monkeypatch, tmp_path):
     from forge.tui.widgets import ConfirmScreen
 

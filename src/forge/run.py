@@ -25,10 +25,14 @@ At the end it prints the result text and one line of tokens and time, and writes
 ``tokens``, ``is_error``) in the exam folder (ingest: ``run-ingest.json`` in the course
 pack), and copies tokens, seconds and model into the exam's history entry. When it wrote
 the file, the last line is ``run: <its absolute path>`` (the terminal app reads the result
-from there). Exit code:
+from there). An exam run whose reservation is still ``planned`` at the end (an error, the
+usage limit, claude stopping before ``forge history add``) failed: its plan is cancelled
+(``forge history cancel``: the folder goes only when empty), no ``run.json`` is written and
+the history gets nothing; the error line says why, the exit code is non-zero. Exit code:
 claude's, 1 when the result says ``is_error``. SIGTERM, SIGINT or SIGHUP stops claude (its
 process group gets SIGTERM, then SIGKILL after ``KILL_AFTER`` seconds), writes nothing,
-cancels the exam's reservation if it is still only ``planned``, and exits 130; SIGINT and
+cancels the exam's reservation if it is still only ``planned`` (``Progress.reservation``: a
+``reserve`` whose result had not come yet counts), and exits 130; SIGINT and
 SIGHUP stay ignored when the launcher ignored them (a background job, ``nohup``). An error
 while reading claude's stream (stdout closed, say) stops claude and cancels the same way.
 
@@ -244,6 +248,15 @@ class Progress:
             return [out]
         return []
 
+    def reservation(self) -> tuple[str, str | None] | None:
+        """(exam folder, ``--history`` or None) of the run's exam: the one the last successful
+        ``forge history reserve|add`` named, else one a ``reserve`` names whose result has not
+        come (a signal, or the end of the stream, cut it short): that reserve may have run."""
+        if self.exam_dir is not None:
+            return self.exam_dir, self.history
+        pending = [target for _, target in self._calls.values() if target and target[0] == "reserve"]
+        return (pending[-1][1], pending[-1][2]) if pending else None
+
     def _follow(self, action: str, exam_dir: str, history: str | None) -> None:
         if action in ("reserve", "add"):
             self.exam_dir, self.history = exam_dir, history
@@ -313,10 +326,10 @@ def _course_arg(args: list[str]) -> str:
     return "course"
 
 
-def _history_file(cwd: Path, progress: Progress) -> Path:
-    if progress.history:
-        return cwd / progress.history
-    return (cwd / str(progress.exam_dir)).resolve().parent / "history.json"
+def _history_file(cwd: Path, exam_dir: str, history: str | None) -> Path:
+    if history:
+        return cwd / history
+    return (cwd / exam_dir).resolve().parent / "history.json"
 
 
 def _write_json(path: Path, data: Mapping[str, Any]) -> None:
@@ -352,25 +365,30 @@ def _record(skill: str, args: list[str], cwd: Path, progress: Progress, run: dic
         return None
     if skill == "exam":
         try:
-            history.set_run(_history_file(cwd, progress), folder, run)
+            history.set_run(_history_file(cwd, str(progress.exam_dir), progress.history), folder, run)
         except (OSError, ValueError) as exc:
             print(f"warning: {exc}", file=sys.stderr)
     return target
 
 
-def _cancel(cwd: Path, progress: Progress) -> None:
-    """Cancel the exam's reservation if it is still only ``planned``."""
+def _cancel(cwd: Path, progress: Progress) -> bool:
+    """Cancel the exam's reservation (``Progress.reservation``) if it is still only ``planned``:
+    whether it was."""
     from forge.exam import history
 
-    if progress.exam_dir is None:
-        return
-    folder, path = cwd / progress.exam_dir, _history_file(cwd, progress)
+    reserved = progress.reservation()
+    if reserved is None:
+        return False
+    exam_dir, history_arg = reserved
+    folder, path = cwd / exam_dir, _history_file(cwd, exam_dir, history_arg)
     try:
         entry = history.find_entry(path, folder)
         if entry is not None and entry.planned:  # said with the folder as the run named it
-            print(history.cancel(path, folder).replace(str(folder), progress.exam_dir, 1), flush=True)
+            print(history.cancel(path, folder).replace(str(folder), exam_dir, 1), flush=True)
+            return True
     except (OSError, ValueError) as exc:
         print(f"warning: {exc}", file=sys.stderr)
+    return False
 
 
 # --- the child ------------------------------------------------------------------------
@@ -471,21 +489,33 @@ def run_skill(skill: str, args: list[str], cwd: Path, model: str | None = None) 
         print("error: cancelled: claude was stopped, no run.json written", file=sys.stderr)
         return CANCELLED
     result = progress.result
-    if result is None:
-        print(f"error: claude ended without a result (exit code {code})", file=sys.stderr)
-        return code or 1
-    text = result.get("result")
-    if isinstance(text, str) and text.strip():
-        print(text.rstrip(), flush=True)
-    run = run_record(skill, args, progress.model or model or "", started, result, time.monotonic() - clock)
-    written = _record(skill, args, cwd, progress, run)
-    print(summary_line(run["tokens"], run["seconds"]), flush=True)
-    if written is not None:
-        print(f"run: {written}", flush=True)
-    if run["is_error"]:
-        print(f"error: claude ended the run with an error ({result.get('subtype', 'error')})", file=sys.stderr)
-        return 1
-    return code
+    run = None
+    if result is not None:
+        text = result.get("result")
+        if isinstance(text, str) and text.strip():
+            print(text.rstrip(), flush=True)
+        run = run_record(skill, args, progress.model or model or "", started, result, time.monotonic() - clock)
+    if run is None:
+        failure, exit_code = f"claude ended without a result (exit code {code})", code or 1
+    elif run["is_error"]:
+        failure, exit_code = f"claude ended the run with an error ({result.get('subtype', 'error')})", 1
+    else:
+        failure, exit_code = None, code
+    if skill == "exam" and _cancel(cwd, progress):  # still planned: forge history add never ran
+        if run is not None:
+            print(summary_line(run["tokens"], run["seconds"]), flush=True)
+        why = failure or (f"claude exited with code {code}" if code else "claude stopped before forge history add")
+        print(f"error: {why}: the exam was not recorded, its plan is cancelled and no run.json is written",
+              file=sys.stderr)
+        return exit_code or 1
+    if run is not None:
+        written = _record(skill, args, cwd, progress, run)
+        print(summary_line(run["tokens"], run["seconds"]), flush=True)
+        if written is not None:  # right after the tokens line: the app reads it there
+            print(f"run: {written}", flush=True)
+    if failure:
+        print(f"error: {failure}", file=sys.stderr)
+    return exit_code
 
 
 # --- CLI ------------------------------------------------------------------------------
