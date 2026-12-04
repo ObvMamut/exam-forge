@@ -109,6 +109,30 @@ def test_missing_textual_message(call, tmp_path):
     assert not list(tmp_path.iterdir())  # no workspace file written
 
 
+@pytest.mark.parametrize("argv", [["-h"], ["--help"]])
+@pytest.mark.parametrize("call", ["from forge.tui import main; raise SystemExit(main({argv}))",
+                                  "from forge.cli import main; raise SystemExit(main(['tui'] + {argv}))"],
+                         ids=["exam-forge", "forge tui"])
+def test_help_prints_the_usage_and_never_opens_the_app(call, argv, tmp_path):
+    """Run with Textual present: the app must not start (it would hang or draw on stdout)."""
+    proc = subprocess.run([sys.executable, "-c", call.format(argv=argv)], capture_output=True, text=True,
+                          cwd=tmp_path, check=False, timeout=60, stdin=subprocess.DEVNULL)
+    assert (proc.returncode, proc.stderr) == (0, "")
+    assert "current folder" in proc.stdout and "forge tui" in proc.stdout and "exam-forge[tui]" in proc.stdout
+    assert not list(tmp_path.iterdir())  # no workspace file written
+
+
+@pytest.mark.parametrize("call", ["from forge.tui import main; raise SystemExit(main(['anything']))",
+                                  "from forge.cli import main; raise SystemExit(main(['tui', 'anything']))"],
+                         ids=["exam-forge", "forge tui"])
+def test_an_unknown_argument_prints_the_usage_and_exits_2(call, tmp_path):
+    proc = subprocess.run([sys.executable, "-c", call], capture_output=True, text=True, cwd=tmp_path,
+                          check=False, timeout=60, stdin=subprocess.DEVNULL)
+    assert (proc.returncode, proc.stdout) == (2, "")
+    assert "anything" in proc.stderr and "exam-forge[tui]" in proc.stderr
+    assert not list(tmp_path.iterdir())
+
+
 def test_python_m_forge_is_the_cli():
     proc = subprocess.run([sys.executable, "-m", "forge", "--version"], capture_output=True, text=True, check=False)
     assert (proc.returncode, proc.stdout.strip()) == (0, "0.1.0")
