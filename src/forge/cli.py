@@ -24,6 +24,7 @@ COMMANDS: tuple[tuple[str, str, str], ...] = (
     ("pages", "forge.sources.pdfsplit", "extract a PDF page by page with an index"),
     ("split", "forge.sources.pdfsplit", "split course sources per sources/manifest.yaml"),
     ("nb2txt", "forge.sources.notebooks", "convert a notebook to text (outputs dropped)"),
+    ("sources", "forge.sources.scan", "the course's input folders by role: what is new or changed"),
     ("course", "forge.blueprint", "course configuration commands"),
     ("blueprint", "forge.blueprint", "blueprint commands"),
     ("verify", "forge.exam.verify", "run every check of an exam and write verify.log (exit 1 on errors)"),
