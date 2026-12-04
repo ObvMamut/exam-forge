@@ -23,8 +23,8 @@ never work around a check in a skill.
 ## Commands
 
 ```bash
-uv sync --extra video                     # dev env with manim
-uv run --extra video pytest -q            # default run: ~3000 tests, about 12 minutes
+uv sync --extra video --extra tui         # dev env with manim and Textual (the terminal app)
+uv run --extra video --extra tui pytest -q   # default run: ~3000 tests, about 12 minutes
 uv run --extra video pytest tests/test_tts.py tests/test_qc_corpus.py -q   # run the files you touched first
 uv run --extra video pytest -m slow       # renders real scenes; needs manim, dvisvgm, ffmpeg, forge setup-video
 uv run pytest -m browser                  # whole lectures in Chromium (minutes)

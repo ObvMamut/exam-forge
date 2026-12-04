@@ -1,0 +1,108 @@
+"""The workspace file, ``exam-forge.yaml``, in the folder the app opens in.
+
+It says where the course's inputs are, by role (``lectures``, ``exams``, ``td``: each a list
+of folders or files, relative to the workspace when inside it), where the course pack is
+(``course``, default ``course``) and which model ``forge run`` asks for (``model``: ``""`` for
+the Claude Code default, ``sonnet`` or ``opus``). The app creates it on its first save. A
+hand-written file may give a role as one path or null.
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+FILE = "exam-forge.yaml"
+ROLES = ("lectures", "exams", "td")  # as forge sources scan names them
+MODELS = ("", "sonnet", "opus")
+DEFAULT_COURSE = "course"
+
+
+def _paths(value: object, key: str) -> list[str]:
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [value] if value.strip() else []
+    if isinstance(value, list) and all(isinstance(v, str) for v in value):
+        return [v for v in value if v.strip()]
+    raise ValueError(f"{FILE}: {key} must be a path or a list of paths")
+
+
+@dataclass
+class Workspace:
+    root: Path
+    lectures: list[str] = field(default_factory=list)
+    exams: list[str] = field(default_factory=list)
+    td: list[str] = field(default_factory=list)
+    course: str = DEFAULT_COURSE
+    model: str = ""
+
+    @property
+    def file(self) -> Path:
+        return self.root / FILE
+
+    @property
+    def course_dir(self) -> Path:
+        return self.root / self.course
+
+    @classmethod
+    def load(cls, root: Path) -> Workspace:
+        """The workspace of ``root``: its file's values, the defaults when it has none;
+        ValueError (one line) for a file that is not a workspace."""
+        root = Path(root).resolve()
+        path = root / FILE
+        if not path.is_file():
+            return cls(root)
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except yaml.YAMLError as exc:
+            raise ValueError(f"{FILE}: not valid YAML ({' '.join(str(exc).split())})") from None
+        if not isinstance(data, dict):
+            raise ValueError(f"{FILE}: expected a mapping of lectures, exams, td, course, model")
+        course = data.get("course") or DEFAULT_COURSE
+        model = data.get("model") or ""
+        if not isinstance(course, str) or not isinstance(model, str):
+            raise ValueError(f"{FILE}: course and model must be text")
+        return cls(root, *(_paths(data.get(role), role) for role in ROLES), course=course, model=model)
+
+    def save(self) -> Path:
+        """Write the file, whole or not at all."""
+        data = {role: list(getattr(self, role)) for role in ROLES}
+        data |= {"course": self.course, "model": self.model}
+        text = ("# exam-forge workspace: the folders or files of each role, the course pack, the model\n"
+                + yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
+        fd, tmp = tempfile.mkstemp(dir=self.root, prefix=f".{FILE}.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(text)
+            os.replace(tmp, self.file)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
+        return self.file
+
+    def roles(self) -> dict[str, list[str]]:
+        """The roles that have paths, with them."""
+        return {role: list(getattr(self, role)) for role in ROLES if getattr(self, role)}
+
+    def role_args(self) -> list[str]:
+        """``--lectures A --lectures B --exams C ...``, as forge sources and forge run ingest take them."""
+        return [arg for role, paths in self.roles().items() for path in paths for arg in (f"--{role}", path)]
+
+    def course_args(self) -> list[str]:
+        """``--course DIR`` when the pack is not the default one."""
+        return [] if self.course == DEFAULT_COURSE else ["--course", self.course]
+
+    def shown(self, path: Path | str) -> str:
+        """``path`` as the workspace stores it: relative when inside the workspace."""
+        path = Path(path)
+        if not path.is_absolute():
+            return path.as_posix()
+        try:
+            return path.resolve().relative_to(self.root).as_posix() or "."
+        except ValueError:
+            return str(path)

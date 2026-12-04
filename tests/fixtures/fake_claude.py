@@ -10,6 +10,8 @@ exam, is simulated (the entry stops being ``planned``).
 ``$FAKE_CLAUDE_STOP_AFTER=<n>``: after n lines, write the pid to ``$FAKE_CLAUDE_PIDFILE``
 and sleep (a run cancelled mid-way); ``$FAKE_CLAUDE_IGNORE_TERM=1`` ignores SIGTERM then.
 ``$FAKE_CLAUDE_EXIT``: the exit code (default 0).
+``$FAKE_CLAUDE_FILES``: a JSON file of ``{path: text}`` written (relative to the current
+directory) just before the ``result`` event: the files a real run leaves in the exam folder.
 """
 
 import json
@@ -49,6 +51,12 @@ def act(words: list[str]) -> None:
         path.write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8")
 
 
+def write_files(spec: Path) -> None:
+    for name, text in json.loads(spec.read_text(encoding="utf-8")).items():
+        Path(name).parent.mkdir(parents=True, exist_ok=True)
+        Path(name).write_text(text, encoding="utf-8")
+
+
 def main() -> int:
     log = os.environ.get("FAKE_CLAUDE_LOG")
     if log:
@@ -58,11 +66,14 @@ def main() -> int:
     stop_after = int(os.environ.get("FAKE_CLAUDE_STOP_AFTER") or 0)
     for n, line in enumerate(stream.read_text(encoding="utf-8").splitlines(), 1):
         try:
-            words = history_command(json.loads(line))
+            event = json.loads(line)
         except ValueError:
-            words = None
+            event = {}
+        words = history_command(event)
         if words:
             act(words)
+        if os.environ.get("FAKE_CLAUDE_FILES") and event.get("type") == "result":
+            write_files(Path(os.environ["FAKE_CLAUDE_FILES"]))
         sys.stdout.write(line + "\n")
         sys.stdout.flush()
         if n == stop_after:

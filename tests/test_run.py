@@ -323,8 +323,9 @@ def test_run_json_and_history_tokens(claude, capsys):
     out = capsys.readouterr().out.splitlines()
     assert out[0] == "→ forge exam stats final --course course"
     assert "  ✗ error: 2.1: pattern 'histogram-cod' is not in the blueprint" in out
-    assert out[-2].startswith("Exam written: exams/2026-12-04_final_d8/sujet.pdf")
-    assert out[-1] == "tokens: 41.2k input (35.0k cached), 6.1k output · 12 min 47 s"
+    assert out[-3].startswith("Exam written: exams/2026-12-04_final_d8/sujet.pdf")
+    assert out[-2] == "tokens: 41.2k input (35.0k cached), 6.1k output · 12 min 47 s"
+    assert out[-1] == f"run: {claude.dir / EXAM / 'run.json'}"  # what the app reads the result from
     record = json.loads((claude.dir / EXAM / "run.json").read_text(encoding="utf-8"))
     started = record.pop("started")
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d", started)
@@ -352,7 +353,8 @@ def test_ingest_run_writes_run_ingest_json_in_the_course(claude, capsys):
     assert (record["skill"], record["args"], record["model"]) == ("ingest", ["notes.pdf", "--course", "pack"],
                                                                    "claude-opus-4-5")
     assert (record["seconds"], record["turns"], record["is_error"]) == (1.5, 1, False)
-    assert capsys.readouterr().out.splitlines()[-2:] == ["done", "tokens: 10 input (0 cached), 5 output · 2 s"]
+    assert capsys.readouterr().out.splitlines()[-3:] == [
+        "done", "tokens: 10 input (0 cached), 5 output · 2 s", f"run: {claude.dir / 'pack' / 'run-ingest.json'}"]
 
 
 def test_is_error_exit_1(claude, capsys):
@@ -361,6 +363,7 @@ def test_is_error_exit_1(claude, capsys):
     assert main(["run", "exam", "final"]) == 1
 
     captured = capsys.readouterr()
+    # no exam folder reserved: no run.json, so no run: line
     assert captured.out.splitlines()[-2:] == ["API Error: overloaded", "tokens: 10 input (0 cached), 5 output · 2 s"]
     assert "error_during_execution" in captured.err
 
@@ -401,6 +404,7 @@ def test_cancel_terminates_child_and_cancels_reservation(claude, tmp_path, sig):
     assert proc.returncode == 130
     assert _gone(int(pidfile.read_text(encoding="utf-8")))
     assert f"cancelled {EXAM}: its plan and its empty directory are removed" in out
+    assert not [line for line in out.splitlines() if line.startswith("run: ")]
     assert "cancelled" in err
     assert history.load_entries(claude.dir / "exams" / "history.json") == []
     assert not (claude.dir / EXAM).exists()
@@ -509,3 +513,13 @@ def test_ingest_takes_folder_arguments_as_one_prompt():
     assert command[2] == "/exam-forge:ingest --lectures 'my notes' --exams annales --td tds"
     for rule in ("Bash(forge sources scan *)", "Bash(forge sources record *)"):
         assert rule in command
+
+
+def test_ingest_passes_repeated_roles_and_files_through_unchanged(claude, capsys):
+    """Roles can share a folder: each option repeated, a file as well as a folder."""
+    claude.stream(init(), result())
+    args = ["--lectures", "pdfs/slides", "--lectures", "pdfs/notes.pdf", "--exams", "pdfs/papers.pdf",
+            "--course", "course"]
+    assert main(["run", "ingest", *args]) == 0
+    [call] = claude.calls()
+    assert call["argv"][1] == "/exam-forge:ingest " + " ".join(args)

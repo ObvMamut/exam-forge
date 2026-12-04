@@ -46,6 +46,7 @@ COMMANDS: tuple[tuple[str, str, str], ...] = (
     ("exam", "forge.exam.commands", "helpers of the exam skill: brief, stats of the real papers, selfcheck, sit"),
     ("index", "forge.index", "build the course pack's search index (for forge search)"),
     ("search", "forge.index", "search the course pack's text (BM25 over the index of forge index build)"),
+    ("tui", "forge.tui", "open the terminal app in this folder: sources, exams, history (needs the tui extra)"),
 )
 
 

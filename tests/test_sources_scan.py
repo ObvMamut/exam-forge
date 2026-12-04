@@ -130,11 +130,59 @@ def test_scan_text_output_and_summary(ws, capsys):
     ]
 
 
+@pytest.fixture
+def mixed(tmp_path: Path) -> Path:
+    """A workspace whose roles share a folder: the slides in a folder, the notes and the
+    past papers side by side."""
+    for name in ("pdfs/slides/ch1.pdf", "pdfs/slides/ch2.pdf", "pdfs/notes.pdf", "pdfs/papers.pdf",
+                 "pdfs/readme.txt"):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(name.encode())
+    return tmp_path
+
+
+MIXED = ["--lectures", "pdfs/slides", "--lectures", "pdfs/notes.pdf", "--exams", "pdfs/papers.pdf"]
+
+
+def test_roles_repeat_and_take_files(mixed, capsys, monkeypatch):
+    monkeypatch.chdir(mixed)
+    code, out, err = run(capsys, mixed, "scan", *MIXED, "--json")
+    assert (code, err) == (0, "")
+    assert {e["path"]: (e["role"], e["status"]) for e in json.loads(out)} == {
+        "pdfs/slides/ch1.pdf": ("lectures", "new"),
+        "pdfs/slides/ch2.pdf": ("lectures", "new"),
+        "pdfs/notes.pdf": ("lectures", "new"),
+        "pdfs/papers.pdf": ("exams", "new"),
+    }
+    assert run(capsys, mixed, "record", *MIXED)[0] == 0
+    assert set(scan_json_args(capsys, mixed, *MIXED).values()) == {("lectures", "unchanged"), ("exams", "unchanged")}
+    # the lectures given without the notes file: it was recorded as a lecture, so it is removed
+    got = scan_json_args(capsys, mixed, "--lectures", "pdfs/slides", "--exams", "pdfs/papers.pdf")
+    assert got["pdfs/notes.pdf"] == ("lectures", "removed")
+
+
+def scan_json_args(capsys, ws: Path, *args: str) -> dict[str, tuple[str, str]]:
+    code, out, err = run(capsys, ws, "scan", *args, "--json")
+    assert (code, err) == (0, "")
+    return {e["path"]: (e["role"], e["status"]) for e in json.loads(out)}
+
+
+def test_a_file_given_wins_over_the_folder_holding_it(mixed, capsys, monkeypatch):
+    monkeypatch.chdir(mixed)
+    got = scan_json_args(capsys, mixed, "--lectures", "pdfs", "--exams", "pdfs/papers.pdf")
+    assert got["pdfs/papers.pdf"] == ("exams", "new")
+    assert got["pdfs/notes.pdf"] == got["pdfs/slides/ch1.pdf"] == ("lectures", "new")
+
+
 @pytest.mark.parametrize("args, message", [
     ([], "give at least one of --lectures, --exams, --td"),
-    (["--td", "nowhere"], "error: --td nowhere is not a folder"),
+    (["--td", "nowhere"], "error: --td nowhere: no such folder or file"),
+    (["--exams", "td/notes.txt"], "error: --exams td/notes.txt is not a PDF or a notebook"),
+    (["--lectures", "td", "--td", "td"], "error: td is given as both --lectures and --td"),
 ])
-def test_scan_errors_are_one_line(ws, capsys, args, message):
+def test_scan_errors_are_one_line(ws, capsys, monkeypatch, args, message):
+    monkeypatch.chdir(ws)
     code, out, err = run(capsys, ws, "scan", *args)
     assert (code, out) == (1, "")
     assert err.startswith(message if message.startswith("error") else f"error: {message}")

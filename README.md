@@ -433,10 +433,12 @@ so the exam history stays valid.
 
 It also takes the three folders of a course by role, `--lectures DIR` (notes, slides,
 labs), `--exams DIR` (past papers with their corrections) and `--td DIR` (TD exercise
-sheets with their corrections), each optional:
+sheets with their corrections), each optional. Each option may repeat and name a file as
+well as a folder, for roles that share a folder:
 
 ```bash
 forge run ingest --lectures lectures --exams annales --td tds
+forge run ingest --lectures pdfs/slides --lectures pdfs/notes.pdf --exams pdfs/papers.pdf
 ```
 
 The folder gives each file a strong hint of what it is. The run starts with
@@ -473,7 +475,7 @@ runs), and may not run `forge run` again. It prints one line per step (`→ forg
 …`, then `✓` or `✗`), the skill's report, and what the run used:
 `tokens: 41.2k input (35.0k cached), 6.1k output · 12 min 47 s`, also saved in
 `run.json` in the exam folder (ingest: `course/run-ingest.json`) and in the exam's
-history entry. `--model sonnet` (or `opus`, or a full model name) picks the model;
+history entry; a last line `run: <path>` names that file. `--model sonnet` (or `opus`, or a full model name) picks the model;
 without it, your Claude Code default. Ctrl-C stops the run, writes no `run.json`, and
 cancels the exam folder it reserved unless the exam was already recorded. The lecture
 and video skills run `node`, `python3` or `ffmpeg` for their checks, so run them inside
@@ -515,8 +517,8 @@ The skills call these commands. You can also run them yourself.
 | `forge nb2txt <notebook.ipynb>` | a notebook as text, outputs dropped |
 | `forge course check <course>` | validate `course.yaml`, the manifest and `blueprint.json` |
 | `forge blueprint md <course>` | write `blueprint.md`, the readable version of the blueprint |
-| `forge sources scan [--course DIR] [--lectures DIR] [--exams DIR] [--td DIR] [--json]` | every PDF and notebook under the folders with its role and its status against `sources/inputs.json`: `new`, `changed`, `unchanged`, or `removed` (recorded, gone from a folder given now) |
-| `forge sources record [--course DIR] [--lectures DIR] [--exams DIR] [--td DIR]` | write `sources/inputs.json` (path, role, sha256) from the folders; the ingest skill's last step; the roles not given keep their entries |
+| `forge sources scan [--course DIR] [--lectures PATH]... [--exams PATH]... [--td PATH]... [--json]` | every PDF and notebook under the folders (or the files) given with its role and its status against `sources/inputs.json`: `new`, `changed`, `unchanged`, or `removed` (recorded, gone from a folder given now); each option repeats and takes a folder or a file |
+| `forge sources record [--course DIR] [--lectures PATH]... [--exams PATH]... [--td PATH]...` | write `sources/inputs.json` (path, role, sha256) from the folders and files; the ingest skill's last step; the roles not given keep their entries |
 | `forge blueprint inventory <tsv> [--course DIR]` | check the ingest skill's item inventory (doc, item, points, kind): points and missing numbers per exercise; with `--course`, that each item is exactly one occurrence of a pattern of its kind |
 | `forge exam brief <kind> [-d N] [--chapters 1,2] [--sources exams,slides,td]` | what the exam skill plans from, short: the course's language, the definition of difficulty N, the structure of the real papers of that kind (as `forge exam stats`), the scope and its themes, the chapters, one line per candidate pattern (frequency per kind, `TD: n`, marks, the last exams using it) and the docs to read whole; it reads the blueprint, never the search index |
 | `forge exam brief <kind> --patterns id,id [--chapters 1,2] [--sources ...]` | the details of the patterns an exam plan chose: description, first three pitfalls, refs, TD exercises, and their chapters' notation and out-of-scope topics, each chapter once; an unknown pattern, one marked out of scope, or one outside the given scope is an error |
