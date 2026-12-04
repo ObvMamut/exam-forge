@@ -2,6 +2,8 @@ import fnmatch
 import json
 import os
 import re
+import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -207,6 +209,37 @@ def test_a_model_name_starting_with_a_dash_is_refused(claude, capsys):
     assert exc.value.code == 2
     assert "model name" in capsys.readouterr().err
     assert not (claude.dir.parent / "claude-calls.jsonl").exists()
+
+
+TOY = Path(__file__).parents[1] / "examples" / "toy-course"
+
+
+@pytest.mark.parametrize("course", ["course", "pack"])
+def test_a_scope_too_thin_is_refused_before_claude_starts(claude, capsys, course):
+    """The brief's capacity check, run before the session: a scope that cannot fill the kind's
+    paper costs nothing (chapter 3's TD-practised patterns: no code one)."""
+    shutil.copytree(TOY / "course", claude.dir / course)
+    extra = ["--course", course] if course != "course" else []
+    assert main(["run", "exam", "final", "-d", "5", *extra, "--chapters", "3", "--sources", "td"]) == 1
+    assert capsys.readouterr().err == (
+        "error: scope too thin for a final: 0 code patterns fill at most 0 Code items, it needs 2: "
+        "widen the scope (more chapters or sources)\n")
+    assert not (claude.dir.parent / "claude-calls.jsonl").exists()
+
+
+@pytest.mark.parametrize("args", [
+    ["final", "-d", "5", "--chapters", "1", "--sources", "td"],  # enough: 4 patterns, 1 code
+    ["final", "--chapters", "one"],  # cannot be parsed: the skill decides
+    ["final", "--chapters", "9"],  # not the capacity check's to refuse
+    ["midterm"],  # no paper of the kind
+    ["--seed", "3", "--instructions", "more code", "final", "--no-sit"],
+])
+def test_the_capacity_check_lets_the_rest_through(claude, args):
+    shutil.copytree(TOY / "course", claude.dir / "course")
+    claude.stream(init(), result())
+    main(["run", "exam", *args])
+    [call] = claude.calls()
+    assert call["argv"][1] == "/exam-forge:exam " + shlex.join(args)
 
 
 def _matches(rule: str, command: str) -> bool:

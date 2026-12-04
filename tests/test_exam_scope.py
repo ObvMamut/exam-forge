@@ -80,7 +80,8 @@ def test_selfcheck_refuses_source_outside_sources(exam):
     set_scope(exam, {"sources": ["slides", "td"]})
     problems = selfcheck(exam, COURSE)
     assert problems[0] == (
-        "Question 1.1: pattern 'mean-variance' is from source exams, outside the scope (sources slides, td)"
+        "Question 1.1: pattern 'mean-variance' is from source exams, which no TD sheet practises, outside the scope "
+        "(sources slides, td)"
     )
     assert len(problems) == 3
     set_scope(exam, {"sources": ["exams", "td"]})  # td is a valid scope even where no pattern is a TD one
@@ -172,8 +173,9 @@ def test_stats_sources_filter_patterns(toy_with_midterm, capsys):
     assert "trimmed-mean" in out and "least-squares-coefficients" not in out
     _, out, _ = stats(capsys, toy_with_midterm, "--chapters", "2", "--sources", "exams")
     assert "r-squared" in out and "trimmed-mean" not in out and "sample-mean" not in out
-    _, out, _ = stats(capsys, toy_with_midterm, "--sources", "td")  # no TD pattern: matches nothing, valid
-    assert "scope: sources: td" in out and "least-squares-coefficients" not in out
+    _, out, _ = stats(capsys, toy_with_midterm, "--sources", "td")  # what the toy's sheets practise
+    assert "scope: sources: td" in out and "least-squares-coefficients" in out
+    assert "slope-interpretation-prediction" not in out  # no sheet practises it
 
 
 @pytest.mark.parametrize(

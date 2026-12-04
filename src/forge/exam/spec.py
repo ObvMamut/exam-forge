@@ -5,10 +5,15 @@ from __future__ import annotations
 import re
 import unicodedata
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from forge.blueprint import Pattern
 
 
 class _Strict(BaseModel):
@@ -167,6 +172,21 @@ class Exercise(_Strict):
 
 
 SOURCES = ("exams", "slides", "td")  # where a pattern comes from (``Pattern.source``)
+
+
+def in_sources(pattern: Pattern, sources: Sequence[str] | None) -> bool:
+    """Whether ``pattern`` is in a scope's ``sources`` (none or empty: no restriction). ``exams``
+    and ``slides`` take the patterns of that source; ``td`` takes the patterns the TD sheets
+    practise: the ``td`` ones and any other with ``td_refs`` (an exercise students trained on)."""
+    if not sources:
+        return True
+    return pattern.source in sources or ("td" in sources and bool(pattern.td_refs))
+
+
+def outside_sources(pattern: Pattern, sources: Sequence[str]) -> str:
+    """Why ``pattern`` is not in ``sources``: ``from source exams, outside the scope (sources td)``."""
+    which = ", which no TD sheet practises" if "td" in sources else ""
+    return f"from source {pattern.source}{which}, outside the scope (sources {', '.join(sources)})"
 
 
 class Scope(_Strict):

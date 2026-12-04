@@ -21,6 +21,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, Checkbox, ContentSwitcher, Input, Label, Select, Static, Switch, TextArea
 
 from forge.course import Course, course_warnings, level_text
+from forge.exam.spec import in_sources
 from forge.run import summary_line
 from forge.tui import runner
 from forge.tui.widgets import OutputLog, live, model_select
@@ -30,7 +31,7 @@ if TYPE_CHECKING:
     from forge.tui.app import ExamForgeApp
 
 SOURCES = ("exams", "td", "slides")  # Pattern.source, in the order the form shows them
-SOURCE_LABELS = {"exams": "Past exams", "td": "TD sheets", "slides": "Lectures"}
+SOURCE_LABELS = {"exams": "Past exams", "td": "TD sheets: patterns practised in the TD sheets", "slides": "Lectures"}
 SCALE = 10
 DEFAULT_DIFFICULTY = 5
 SIT_NOTE = "(writing; the blind sit is not counted)"
@@ -207,9 +208,9 @@ class ExamsPane(Vertical):
             kind.value = previous if previous in kinds else ("final" if "final" in kinds else kinds[0])
             await chapters.mount_all(Checkbox(f"{c.n}. {c.title}", name=str(c.n), compact=True)
                                      for c in course.blueprint.chapters)
-            present = {p.source for p in course.blueprint.patterns}
+            patterns = course.blueprint.patterns
             await sources.mount_all(Checkbox(SOURCE_LABELS[s], name=s, compact=True)
-                                    for s in SOURCES if s in present)
+                                    for s in SOURCES if any(in_sources(p, [s]) for p in patterns))
         self.show_level()
         self.update_state()
 

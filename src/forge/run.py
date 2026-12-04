@@ -4,7 +4,9 @@
 current directory (the course workspace), ``forge run ingest ...`` runs
 ``/exam-forge:ingest ...``; ``--model`` is passed to claude only when given. A ``-h`` or
 ``--help`` after the skill prints this command's help, and a ``--model`` after it is refused:
-both would otherwise reach the skill's prompt and start a session. Each skill has
+both would otherwise reach the skill's prompt and start a session. An exam whose scope its
+course pack cannot fill (``scope_refusal``: the capacity check of ``forge exam brief``) is
+refused before claude starts. Each skill has
 its allow-list in ``ALLOWED_TOOLS``: the commands its SKILL.md runs (for ingest, exactly
 those, as ``tests/test_run.py`` checks). The lecture and video skills run checks (node,
 ffmpeg, python3) these lists block, so they run inside Claude Code.
@@ -495,6 +497,39 @@ def _skill(name: str) -> str:
     return name
 
 
+class _Parser(argparse.ArgumentParser):
+    """An argparse parser whose errors raise ValueError (no usage printed, no exit)."""
+
+    def error(self, message: str) -> Any:
+        raise ValueError(message)
+
+
+def scope_refusal(args: list[str], cwd: Path) -> str | None:
+    """Why the exam skill arguments ``args`` ask for a scope its course pack cannot fill (the
+    capacity check ``forge exam brief`` makes, ``stats.scope_capacity``), or None: also when
+    they cannot be parsed or the pack cannot be read, which the skill then reports."""
+    import yaml
+
+    from forge.course import load_course
+    from forge.exam.spec import parse_chapters, parse_sources
+    from forge.exam.stats import scope_capacity
+
+    parser = _Parser(add_help=False)
+    parser.add_argument("kind")
+    for option in ("--course", "--chapters", "--sources", "--seed", "--instructions"):
+        parser.add_argument(option)
+    parser.add_argument("-d", type=int)
+    parser.add_argument("--no-sit", action="store_true")
+    try:
+        known, _ = parser.parse_known_args(args)
+        chapters = parse_chapters(known.chapters) if known.chapters is not None else None
+        sources = parse_sources(known.sources) if known.sources is not None else None
+        course = load_course(cwd / (known.course or "course"))
+        return scope_capacity(course, known.kind, chapters, sources).short()
+    except (OSError, ValueError, yaml.YAMLError):
+        return None
+
+
 def _model(name: str) -> str:
     if name.startswith("-"):
         raise argparse.ArgumentTypeError(f"a model name never starts with '-': {name!r}")
@@ -510,6 +545,11 @@ def _cmd_run(args: argparse.Namespace) -> int:
     if any(arg == "--model" or arg.startswith("--model=") for arg in args.args):
         print(f"error: --model goes before the skill: forge run --model NAME {args.skill} ...", file=sys.stderr)
         return 1
+    if args.skill == "exam":  # a scope that cannot work costs no session
+        short = scope_refusal(args.args, Path.cwd())
+        if short:
+            print(f"error: {short}", file=sys.stderr)
+            return 1
     try:
         return run_skill(args.skill, args.args, Path.cwd(), model=args.model)
     except FileNotFoundError:

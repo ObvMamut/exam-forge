@@ -82,8 +82,11 @@ def test_brief_scope_lists_only_scoped_patterns(toy, capsys):
 
     _, out, _ = run(capsys, toy, "--sources", "slides")
     assert ids(out) == ["trimmed-mean"] and "scope: sources: slides" in out
-    _, out, _ = run(capsys, toy, "--sources", "td")  # the toy's TD-only patterns
-    assert ids(out) == ["scale-change-effect", "line-through-mean-point", "margin-level-and-n"]
+    _, out, _ = run(capsys, toy, "--sources", "td")  # what the toy's sheets practise, asked by a paper or not
+    assert ids(out) == ["sample-mean", "code-groupby-statistics", "sample-variance-sd", "scale-change-effect",
+                        "r-squared", "code-linear-fit", "least-squares-coefficients", "line-through-mean-point",
+                        "proportion-confidence-interval", "proportion-estimate-se", "sample-size-margin",
+                        "margin-level-and-n"]
     _, out, _ = run(capsys, toy)  # unscoped: the chapters of the final's themes, every pattern but the dropped one
     assert "scope: the whole course" in out and len(ids(out)) == 16 and "geometric-mean" not in out
 
@@ -125,6 +128,51 @@ def test_brief_details_print_only_the_named_patterns(toy, capsys):
     assert lines[-1] == "  ch2 Simple linear regression" and "  ch3 " not in out
 
 
+@pytest.mark.parametrize("scope, numbers", [
+    ([], (15, 4, 6, 2)),
+    (["--chapters", "1"], (5, 2, 6, 2)),
+    (["--chapters", "1", "--sources", "td"], (4, 1, 6, 2)),
+    (["--chapters", "3", "--sources", "td"], (4, 0, 6, 2)),  # enough items, no code
+    (["--chapters", "2", "--sources", "slides"], (0, 0, 6, 2)),  # the toy has no slides pattern
+])
+def test_scope_capacity_on_the_toy_final(scope, numbers):
+    """Candidates (and code ones) against the fewest items (and Code items) a final takes: the
+    real papers' mean - 2 = 6 items, and the code share's lower bound, 0.23 x 6 -> 2."""
+    from forge.exam.spec import parse_chapters, parse_sources
+    from forge.exam.stats import scope_capacity
+
+    opts = dict(zip(scope[::2], scope[1::2]))
+    chapters = parse_chapters(opts["--chapters"]) if "--chapters" in opts else None
+    sources = parse_sources(opts["--sources"]) if "--sources" in opts else None
+    cap = scope_capacity(load_course(TOY), "final", chapters, sources)
+    assert (cap.candidates, cap.code, cap.items, cap.code_items) == numbers
+    assert (cap.short() is None) == (numbers[0] * 2 >= numbers[2] and numbers[1] * 2 >= numbers[3])
+
+
+def test_brief_prints_its_capacity(capsys):
+    code, out, err = run(capsys, TOY, "--chapters", "1", "--sources", "td")
+    assert (code, err) == (0, "")
+    assert ("capacity: 4 candidate patterns (1 code) fill at most 8 items (2 Code); a final needs at least "
+            "6 items (2 Code)") in out.splitlines()
+
+
+@pytest.mark.parametrize("scope, reason", [
+    (["--chapters", "3", "--sources", "td"],
+     "error: scope too thin for a final: 0 code patterns fill at most 0 Code items, it needs 2: "
+     "widen the scope (more chapters or sources)"),
+    (["--chapters", "2", "--sources", "slides"],
+     "error: scope too thin for a final: 0 candidate patterns fill at most 0 items, it needs 6; 0 code patterns "
+     "fill at most 0 Code items, it needs 2: widen the scope (more chapters or sources)"),
+])
+def test_brief_refuses_a_scope_too_thin(capsys, scope, reason):
+    """A scope whose candidates cannot fill the kind's paper (a pattern fills at most two items):
+    the list is printed, then one line on stderr, exit 1; the skill stops before reserving."""
+    code, out, err = run(capsys, TOY, *scope)
+    assert code == 1
+    assert err == reason + "\n"
+    assert any(line.startswith("capacity: ") for line in out.splitlines())
+
+
 @pytest.mark.parametrize(
     "option, message",
     [
@@ -132,8 +180,9 @@ def test_brief_details_print_only_the_named_patterns(toy, capsys):
         (["--patterns", "geometric-mean"], "error: pattern 'geometric-mean' is marked out_of_scope"),
         (["--patterns", "sample-mean,r-squared", "--chapters", "1"],
          "error: pattern 'r-squared' is from chapter 2, outside the scope (chapters 1)"),
-        (["--patterns", "sample-mean", "--sources", "slides,td"],
-         "error: pattern 'sample-mean' is from source exams, outside the scope (sources slides, td)"),
+        (["--patterns", "code-numpy-mean-variance", "--sources", "slides,td"],
+         "error: pattern 'code-numpy-mean-variance' is from source exams, which no TD sheet practises, outside the "
+         "scope (sources slides, td)"),
         (["--patterns", "sample-mean,"], "error: patterns: an empty id"),
         (["--patterns", "sample-mean", "--chapters", "7"], "error: chapter 7 is not in the blueprint"),
     ],

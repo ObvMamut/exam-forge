@@ -6,11 +6,13 @@ course's definition of it (``level_text``); the kind's structure, the very secti
 stats`` prints (``stats.structure``); the scope; the themes in scope; the titles of the chapters
 in scope; one line per candidate pattern; the docs to read whole: the latest paper of the kind
 (subject and correction), the reference card, the labs by variant. The chapters in scope are
-``chapters`` when given, else those of the kind's themes. The candidates are the patterns of those
-chapters (and of ``sources`` when given) that are not ``out_of_scope``, in ``stats.scope_patterns``
-order; a line gives the chapter, id, kind and title, the frequency per kind of paper (or the
-source), items and mean points, ``TD: n``, a ``not in this year's slides`` mark and ``used: <dir>``
-for the last exams using it. No description, pitfall, ref or notation: those are the details'.
+``chapters`` when given, else those of the kind's themes. The candidates (``stats.candidates``) are
+the patterns of those chapters (and of ``sources`` when given) that are not ``out_of_scope``, in
+``stats.scope_patterns`` order; a line gives the chapter, id, kind and title, the frequency per kind
+of paper (or the source), items and mean points, ``TD: n``, a ``not in this year's slides`` mark and
+``used: <dir>`` for the last exams using it. No description, pitfall, ref or notation: those are the
+details'. After them, the capacity line (``stats.scope_capacity``): what the candidates can fill
+against what the kind needs; ``forge exam brief`` exits 1 when they cannot fill it.
 
 The details (``details``), read once the plan has chosen its patterns: for each pattern named,
 its description, first ``PITFALLS`` pitfalls, refs and sheet exercises; then for each chapter of
@@ -26,12 +28,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from forge.exam.spec import in_sources, outside_sources
 from forge.exam.stats import (
+    candidates,
+    chapters_in_scope,
     check_scope,
     kind_papers,
     last_line,
+    scope_capacity,
     scope_line,
-    scope_patterns,
     scoped_themes,
     structure,
     theme_lines,
@@ -66,7 +71,7 @@ def brief(
     out += [scope_line(chapters, sources) if scoped else "scope: the whole course", ""]
     themes = scoped_themes(course, kind, chapters)
     out += theme_lines(themes, len(papers))
-    in_scope = sorted(set(chapters) if chapters else {c for _, t in themes for c in t.chapters})
+    in_scope = chapters_in_scope(themes, chapters)
     titles = {c.n: c.title for c in bp.chapters}
     out += ["", "chapters in scope:", *(f"  ch{n} {titles.get(n, '')}".rstrip() for n in in_scope)]
 
@@ -75,9 +80,7 @@ def brief(
                  "papers with it / papers of the kind, or the source of a pattern no paper asks; items, "
                  "mean points" + ("; used by the last exams" if last else "")
                  + "); their details: forge exam brief <kind> --patterns <id>,<id>:")]
-    for p, freq in scope_patterns(course, kind, in_scope, sources):
-        if p.out_of_scope:
-            continue
+    for p, freq in candidates(course, kind, in_scope, sources):
         facts = [freq]
         if p.occurrences:
             n = len(p.occurrences)
@@ -91,6 +94,7 @@ def brief(
         out.append(f"  ch{p.chapter} {p.id} ({p.kind}) {p.title} · {' · '.join(facts)}")
     if last:
         out.append(last_line(last))
+    out += ["", scope_capacity(course, kind, chapters, sources).line()]
     out += ["", *_docs_to_read(course, kind, papers)]
     return "\n".join(out) + "\n"
 
@@ -121,9 +125,8 @@ def details(
         if chapters and p.chapter not in chapters:
             raise ValueError(f"pattern {pid!r} is from chapter {p.chapter}, outside the scope "
                              f"(chapters {', '.join(map(str, chapters))})")
-        if sources and p.source not in sources:
-            raise ValueError(f"pattern {pid!r} is from source {p.source}, outside the scope "
-                             f"(sources {', '.join(sources)})")
+        if sources and not in_sources(p, sources):
+            raise ValueError(f"pattern {pid!r} is {outside_sources(p, sources)}")
         chosen.append(p)
     out = _head(course, level)
     out += ["", "patterns (description: what a full answer contains; the first pitfalls; refs; sheet exercises):"]

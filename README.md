@@ -105,7 +105,8 @@ It opens on the Exams tab when `course/` holds a pack, on Sources when it does n
    patterns each has. Later builds read only what is `new` or `changed`. The *Model* line
    (default, `sonnet` or `opus`) is the model every run asks for.
 2. **Exams.** Pick the kind (`final`, `midterm`...), tick the chapters and the sources to
-   draw from (none ticked: all), set the difficulty with `-` and `+` (1 to 10; the course's
+   draw from (none ticked: all; *TD sheets* means the patterns practised in the TD sheets,
+   asked by a past paper or not), set the difficulty with `-` and `+` (1 to 10; the course's
    definition of the level is shown beside it), add instructions in your own words, and press
    **Generate**. The line `$ forge run exam final -d 8 --chapters 1 ...` under the form is
    the command it will run. *Blind sit* is on by default: a second, fresh Claude sits the paper
@@ -122,7 +123,7 @@ It opens on the Exams tab when `course/` holds a pack, on Sources when it does n
  Chapters      None ticked: every chapter.
                [ ] 1. Mean and variance   [x] 2. Simple linear regression   [ ] 3. ...
  Draw from     None ticked: every source.
-               [x] Past exams   [ ] TD sheets
+               [x] Past exams   [ ] TD sheets: patterns practised in the TD sheets
  Difficulty    [ - ]  8/10  [ + ]   Multi-step derivations, results not given ...
  Instructions  more code, no figure in exercise 2
  Blind sit     [on]   Model  default   Seed  random
@@ -159,7 +160,10 @@ result card, give `tokens: 41.2k input (35.0k cached), 6.1k output · 12 min 47 
 includes the cached tokens). The same figures are saved in `run.json` in the exam folder
 (`course/run-ingest.json` for a Build), in the History tab, and in the exam's entry of
 `history.json`. They count the session that wrote the exam; the blind sit is another session
-and is not counted. Choose a smaller scope (a chapter, one source) to make a run shorter.
+and is not counted. Choose a smaller scope (a chapter, one source) to make a run shorter. A
+scope too thin to fill the kind's paper (one pattern fills at most two questions, and the
+paper needs its share of code questions) is refused before the session starts, at no cost:
+the log says what is missing.
 
 **Cancel.** **Cancel** in the run view, or `Ctrl+Q` and its confirmation, stops the run. The
 exam folder it reserved is removed unless the exam was already recorded, no `run.json` is
@@ -536,7 +540,7 @@ The toy course has TD sheets (`td.pdf`, typeset from `src/td.tex`), so the other
 can be tried on it too. These commands only read the pack, so they cost nothing:
 
 ```bash
-forge exam stats final --sources td      # what the three sheets add: three skills no paper asks
+forge exam stats final --sources td      # what the three sheets practise; three skills no paper asks
 forge exam brief final --chapters 3      # what the exam skill plans from, for chapter 3
 forge index build                        # the search index, course/index/ (not committed)
 forge search "margin of error" --kinds td -k 2
@@ -585,8 +589,8 @@ forge run exam final -d 5
 ```
 
 To restrict an exam to some chapters, to some sources of questions (`exams`: asked by past
-papers, `slides`: taught this year, never asked, `td`: from the exercise sheets) or to
-follow your own instructions, add the arguments; the quotes matter:
+papers, `slides`: taught this year, never asked, `td`: practised in the TD sheets, asked by a
+paper or not) or to follow your own instructions, add the arguments; the quotes matter:
 
 ```bash
 forge run exam final -d 8 --chapters 1,2 --instructions "more code, no figure in exercise 2"
@@ -595,7 +599,8 @@ forge run exam final -d 8 --chapters 1,2 --instructions "more code, no figure in
 The exam keeps the kind's structure (exercises, points, duration), and its themes and
 questions come only from those chapters, drawn from the papers of every kind. The scope is
 written under `scope:` in `spec.yaml` and checked by `forge verify`; the report says how
-each instruction was applied, or why not.
+each instruction was applied, or why not. A scope whose patterns cannot fill the kind's
+paper (`forge exam brief` prints the `capacity:` line) is refused before claude starts.
 
 `forge run exam [args]` runs the exam skill headless with `claude -p`, in the current
 folder; `forge run ingest [args]` runs the ingest skill. The run may use `forge` and
@@ -650,7 +655,7 @@ The skills call these commands. You can also run them yourself.
 | `forge sources scan [--course DIR] [--lectures PATH]... [--exams PATH]... [--td PATH]... [--json]` | every PDF and notebook under the folders (or the files) given with its role and its status against `sources/inputs.json`: `new`, `changed`, `unchanged`, or `removed` (recorded, gone from a folder given now); each option repeats and takes a folder or a file |
 | `forge sources record [--course DIR] [--lectures PATH]... [--exams PATH]... [--td PATH]...` | write `sources/inputs.json` (path, role, sha256) from the folders and files; the ingest skill's last step; the roles not given keep their entries |
 | `forge blueprint inventory <tsv> [--course DIR]` | check the ingest skill's item inventory (doc, item, points, kind): points and missing numbers per exercise; with `--course`, that each item is exactly one occurrence of a pattern of its kind |
-| `forge exam brief <kind> [-d N] [--chapters 1,2] [--sources exams,slides,td]` | what the exam skill plans from, short: the course's language, the definition of difficulty N, the structure of the real papers of that kind (as `forge exam stats`), the scope and its themes, the chapters, one line per candidate pattern (frequency per kind, `TD: n`, marks, the last exams using it) and the docs to read whole; it reads the blueprint, never the search index |
+| `forge exam brief <kind> [-d N] [--chapters 1,2] [--sources exams,slides,td]` | what the exam skill plans from, short: the course's language, the definition of difficulty N, the structure of the real papers of that kind (as `forge exam stats`), the scope and its themes, the chapters, one line per candidate pattern (frequency per kind, `TD: n`, marks, the last exams using it), their capacity against the kind's item count and code share (exit 1 when they cannot fill an exam of the kind) and the docs to read whole; it reads the blueprint, never the search index |
 | `forge exam brief <kind> --patterns id,id [--chapters 1,2] [--sources ...]` | the details of the patterns an exam plan chose: description, first three pitfalls, refs, TD exercises, and their chapters' notation and out-of-scope topics, each chapter once; an unknown pattern, one marked out of scope, or one outside the given scope is an error |
 | `forge index build [--course DIR] [--force]` | cut every document of the course pack into chunks (a slide page, a past paper's or a TD sheet's exercise or item, a block of a lab) with their chapters and write the search index, `course/index/`; it says `up to date` and writes nothing when no document, `blueprint.json` or manifest changed |
 | `forge search "<words>" [--chapters 1,2] [--kinds slides,td,exams,chapter,lab] [-k 6] [--max-chars 6000]` | the chunks that best match the words (BM25, accents and stop words ignored, French and English), each under `== <doc> <loc> (<kind>, ch. N) score S`; local and deterministic, no model and no network; refuses (`index missing or stale: run forge index build`) when a document changed since the index was built |

@@ -12,17 +12,20 @@ With ``chapters`` and/or ``sources`` (a scoped exam) the kind's structure stays,
 themes and patterns are those of the scoped chapters, from the papers of every kind plus the
 patterns the slides and the TDs add, each with its frequency per kind. A pattern that exercise
 sheets practise (``td_refs``) ends its line with ``TD: n``; the TDs never count in a frequency.
+The source ``td`` takes every pattern the sheets practise (``spec.in_sources``).
 
 ``forge exam brief`` (``brief.py``) prints the same sections through the same functions:
-``structure``, ``scope_line``, ``scoped_themes`` and ``theme_lines``, ``scope_patterns``.
+``structure``, ``scope_line``, ``scoped_themes`` and ``theme_lines``, ``scope_patterns``; and
+``candidates`` and ``scope_capacity``, whether those candidates can fill an exam of the kind.
 """
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
-from forge.exam.spec import SOURCES
+from forge.exam.spec import SOURCES, in_sources
 
 if TYPE_CHECKING:
     from forge.blueprint import Pattern, Theme
@@ -31,6 +34,8 @@ if TYPE_CHECKING:
 
 MIX_TOLERANCE = 0.25  # accepted code share: the real mean ±25 %
 RECENT = 3  # history entries whose patterns count as used
+ITEM_SLACK = 2  # the exam skill's item count: the real papers' mean ±2
+PER_PATTERN = 2  # the exam skill's rule: one pattern fills at most two items
 
 
 def report(
@@ -152,14 +157,11 @@ def structure(course: Course, kind: str) -> list[str]:
     if fmt is not None:
         out.append(f"format: {fmt.exercises} exercises, {fmt.total_points:g} points, {fmt.duration}")
     out += ["", "structure (per exercise: items, points on the format's scale, Q/C, chapters):"]
-    shares, counts = [], []
     for doc in order:
         total = papers[doc].get("total")
         scale = fmt.total_points / float(total) if fmt is not None and total else 1.0
         rows = [row for ex in items[doc].values() for row in ex]
         code = sum(1 for row in rows if row[0] == "code")
-        shares.append(code / len(rows) if rows else 0.0)
-        counts.append(len(rows))
         out.append(f"  {doc}: {len(rows)} items, {code} code")
         for ex in sorted(items[doc]):
             ex_rows = items[doc][ex]
@@ -169,6 +171,7 @@ def structure(course: Course, kind: str) -> list[str]:
                 f"    exercise {ex}: {len(ex_rows)} items, {sum(r[1] for r in ex_rows) * scale:g} pt, "
                 f"{q} Q / {len(ex_rows) - q} C, chapters {chs}"
             )
+    shares, counts = paper_mix(course, kind)
     mean = sum(shares) / n
     return out + [
         "",
@@ -178,6 +181,20 @@ def structure(course: Course, kind: str) -> list[str]:
         f"items per paper: {', '.join(map(str, counts))} -> mean {sum(counts) / n:.1f}",
         "",
     ]
+
+
+def paper_mix(course: Course, kind: str) -> tuple[list[float], list[int]]:
+    """Each real paper of ``kind``'s code share (code items / items) and item count, papers by id."""
+    bp = course.blueprint
+    assert bp is not None
+    papers = kind_papers(course, kind)
+    kinds: dict[str, list[str]] = {doc: [] for doc in sorted(papers)}
+    for p in bp.patterns:
+        for o in p.occurrences:
+            if o.doc in papers:
+                kinds[o.doc].append(p.kind)
+    shares = [rows.count("code") / len(rows) if rows else 0.0 for rows in kinds.values()]
+    return shares, [len(rows) for rows in kinds.values()]
 
 
 def scope_line(chapters: list[int] | None, sources: list[str] | None) -> str:
@@ -266,7 +283,7 @@ def scope_patterns(
     papers = {k: sum(1 for v in docs.values() if v == k) for k in kinds}
     rows = []
     for p in bp.patterns:
-        if (chapters and p.chapter not in chapters) or (sources and p.source not in sources):
+        if (chapters and p.chapter not in chapters) or not in_sources(p, sources):
             continue
         hits = {k: len({o.doc for o in p.occurrences if docs.get(o.doc) == k}) for k in kinds}
         rows.append((p, hits))
@@ -280,3 +297,66 @@ def scope_patterns(
             freq = "no paper"
         out.append((p, freq))
     return out
+
+
+def chapters_in_scope(themes: list[tuple[int, Theme]], chapters: list[int] | None) -> list[int]:
+    """The chapters an exam draws from: ``chapters`` when given, else those of the kind's themes."""
+    return sorted(set(chapters) if chapters else {c for _, t in themes for c in t.chapters})
+
+
+def candidates(
+    course: Course, kind: str, chapters: list[int], sources: list[str] | None
+) -> list[tuple[Pattern, str]]:
+    """The patterns an exam of ``kind`` may draw from: ``scope_patterns`` of the chapters in scope
+    (``chapters_in_scope``) and of ``sources``, those marked ``out_of_scope`` left out."""
+    return [(p, freq) for p, freq in scope_patterns(course, kind, chapters, sources) if not p.out_of_scope]
+
+
+class Capacity(NamedTuple):
+    """What a scope's candidates can fill against what an exam of ``kind`` needs."""
+
+    kind: str
+    candidates: int  # candidate patterns
+    code: int  # of them, code patterns
+    items: int  # the fewest items the kind takes: the real papers' mean - ITEM_SLACK
+    code_items: int  # the fewest Code items those take: the lower bound of the code share
+
+    def line(self) -> str:
+        """``capacity: 4 candidate patterns (1 code) fill at most 8 items (2 Code); a final needs
+        at least 6 items (2 Code)``."""
+        return (f"capacity: {_count(self.candidates, 'candidate pattern')} ({self.code} code) fill at most "
+                f"{self.candidates * PER_PATTERN} items ({self.code * PER_PATTERN} Code); a {self.kind} needs at "
+                f"least {self.items} items ({self.code_items} Code)")
+
+    def short(self) -> str | None:
+        """Why the candidates cannot fill an exam of the kind (one line), or None when they can."""
+        reasons = []
+        if self.candidates * PER_PATTERN < self.items:
+            reasons.append(f"{_count(self.candidates, 'candidate pattern')} fill at most "
+                           f"{self.candidates * PER_PATTERN} items, it needs {self.items}")
+        if self.code * PER_PATTERN < self.code_items:
+            reasons.append(f"{_count(self.code, 'code pattern')} fill at most {self.code * PER_PATTERN} Code "
+                           f"items, it needs {self.code_items}")
+        if not reasons:
+            return None
+        return (f"scope too thin for a {self.kind}: {'; '.join(reasons)}: widen the scope (more chapters or "
+                "sources)")
+
+
+def _count(n: int, noun: str) -> str:
+    return f"{n} {noun}{'' if n == 1 else 's'}"
+
+
+def scope_capacity(course: Course, kind: str, chapters: list[int] | None, sources: list[str] | None) -> Capacity:
+    """The capacity of the scope ``chapters`` and ``sources`` (none: the whole course) for an exam
+    of ``kind``: its ``candidates`` (the brief's list), each filling at most ``PER_PATTERN`` items,
+    against the fewest items the exam skill accepts (the real papers' mean - ``ITEM_SLACK``) and
+    the Code items those need (the lower bound of the code share). ValueError as ``check_scope``
+    and ``kind_papers``."""
+    check_scope(course, chapters, sources)
+    shares, counts = paper_mix(course, kind)
+    items = max(1, math.ceil(sum(counts) / len(counts) - ITEM_SLACK - 1e-9))
+    code_items = max(0, math.ceil((1 - MIX_TOLERANCE) * sum(shares) / len(shares) * items - 1e-9))
+    chosen = [p for p, _ in candidates(course, kind, chapters_in_scope(scoped_themes(course, kind, chapters),
+                                                                        chapters), sources)]
+    return Capacity(kind, len(chosen), sum(1 for p in chosen if p.kind == "code"), items, code_items)

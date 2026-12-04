@@ -33,9 +33,9 @@ the code computed, a claim about a figure that nothing tested.
 - `--no-sit`: skip the sit (step 9). The report says it was skipped.
 - `--chapters 1,2`: only these chapters of the blueprint. Absent or empty: all of them.
 - `--sources exams,slides,td`: only the patterns from these sources (`exams`: asked by the
-  past papers; `slides`: taught this year, never asked; `td`: from the exercise sheets).
-  Absent or empty: all of them. A source with no pattern in the blueprint simply gives
-  nothing.
+  past papers; `slides`: taught this year, never asked; `td`: the patterns practised in the
+  TD sheets, asked by a paper or not). Absent or empty: all of them. A source with no
+  pattern in the blueprint simply gives nothing.
 - `--instructions "..."`: free text from the user, in quotes: what to stress, avoid or add
   ("more code", "no figure in exercise 2"). Follow each instruction unless it breaks a hard
   rule below (an unverified number, a pattern marked `out_of_scope`, personal data, a
@@ -164,14 +164,25 @@ a fraction of the tokens.
      exercises practise it; `not in this year's slides` when no slide teaches it
      (`in_slides: false`); `used: <dir>` when one of the last 3 exams of
      `exams/history.json` uses it (`(planned)` for an exam being written);
+   - `capacity: 4 candidate patterns (1 code) fill at most 8 items (2 Code); a final needs at
+     least 6 items (2 Code)`: what the candidates can fill (one pattern fills at most two
+     items, 3c) against the kind's fewest items (the real papers' mean - 2, 3a) and Code
+     items (the code share's lower bound, 3d);
    - the docs to read: the latest paper of this kind (subject and correction), the reference
      card, the labs by `meta.variant`.
+
+   When the candidates cannot fill the paper, the list ends with `error: scope too thin for
+   a <kind>: ...` and exits 1: **stop here, before reserving** (nothing is written), and
+   report that line, the scope and what the list holds. Never stretch a pattern past two
+   items or bring in one outside the scope to make up for it.
 
    With `--chapters` or `--sources` (a scoped exam), the structure section and the code
    share are those of the kind, unchanged; the themes are only those that share a chapter
    with the scope, and the patterns those of the scoped chapters and sources **from the
-   papers of every kind**, plus the `slides` and `td` patterns of those chapters. An unknown
-   chapter or source is an error: stop and tell the user, nothing is written.
+   papers of every kind**, plus the `slides` and `td` patterns of those chapters. The source
+   `td` takes every pattern the sheets practise: the `td` ones and the paper patterns with a
+   `TD: n`. An unknown chapter or source is an error: stop and tell the user, nothing is
+   written.
 3. **The details of the plan's patterns.** Once the plan has chosen its patterns (step 3),
    read their details, every pattern of the plan in one call, with the scope options of the
    list:

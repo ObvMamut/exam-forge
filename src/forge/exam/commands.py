@@ -39,8 +39,9 @@ def _cmd_brief(args: argparse.Namespace) -> int:
     from forge.exam.brief import brief, details, parse_patterns
     from forge.exam.history import abandoned_line, live_entries, recent
     from forge.exam.spec import parse_chapters, parse_sources
-    from forge.exam.stats import RECENT
+    from forge.exam.stats import RECENT, scope_capacity
 
+    short = None
     try:
         chapters = parse_chapters(args.chapters) if args.chapters is not None else None
         sources = parse_sources(args.sources) if args.sources is not None else None
@@ -51,12 +52,16 @@ def _cmd_brief(args: argparse.Namespace) -> int:
         else:
             text = brief(course, args.kind, args.d, recent(Path(args.history), RECENT), chapters, sources)
             line = abandoned_line(live_entries(Path(args.history))[1])
+            short = scope_capacity(course, args.kind, chapters, sources).short()
     except (OSError, ValueError, yaml.YAMLError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(text, end="")
     if line:
         print(line)
+    if short:  # the list is printed, so the report can say what the scope holds
+        print(f"error: {short}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -109,16 +114,17 @@ def register(sub: argparse._SubParsersAction) -> None:
     )
     stats.add_argument(
         "--sources", metavar="S,S",
-        help="restrict the patterns to these sources among exams, slides, td (default: all)",
+        help="restrict the patterns to these sources among exams, slides, td (td: every pattern the TD "
+        "sheets practise) (default: all)",
     )
     stats.set_defaults(func=_cmd_stats)
 
     br = esub.add_parser(
         "brief",
         help="what the exam skill plans from: the course's language, the level's definition, the kind's "
-        "structure, the scope, the themes, one line per candidate pattern, the docs to read; with "
-        "--patterns, the details of those patterns (description, pitfalls, refs) and their chapters' "
-        "notation and out-of-scope topics",
+        "structure, the scope, the themes, one line per candidate pattern, their capacity, the docs to read "
+        "(exit 1 when the candidates cannot fill an exam of the kind); with --patterns, the details of those "
+        "patterns (description, pitfalls, refs) and their chapters' notation and out-of-scope topics",
     )
     br.add_argument("kind", help="exam kind, a key of formats in course.yaml (e.g. final)")
     br.add_argument("--course", default="course", help="course directory (default: ./course)")
@@ -136,7 +142,8 @@ def register(sub: argparse._SubParsersAction) -> None:
     )
     br.add_argument(
         "--sources", metavar="S,S",
-        help="only the patterns from these sources among exams, slides, td (default: all)",
+        help="only the patterns from these sources among exams, slides, td (td: every pattern the TD "
+        "sheets practise) (default: all)",
     )
     br.add_argument(
         "--patterns", metavar="ID,ID",

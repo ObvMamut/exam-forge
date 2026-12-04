@@ -284,7 +284,8 @@ def test_exams_tab_lists_toy_chapters(ws):
             assert [str(c.label) for c in checks] == [
                 "1. Mean and variance", "2. Simple linear regression", "3. Estimating a proportion"]
             sources = list(app.query("#sources Checkbox"))
-            assert [str(c.label) for c in sources] == ["Past exams", "TD sheets", "Lectures"]  # the toy pack has TD sheets
+            assert [str(c.label) for c in sources] == [  # the toy pack has TD sheets
+                "Past exams", "TD sheets: patterns practised in the TD sheets", "Lectures"]
             assert text_of(app.query_one("#command")) == "$ forge run exam final -d 5"
             checks[1].value = True
             sources[0].value = True
@@ -292,6 +293,29 @@ def test_exams_tab_lists_toy_chapters(ws):
             assert text_of(app.query_one("#command")) == "$ forge run exam final -d 5 --chapters 2 --sources exams"
 
     asyncio.run(main())
+
+
+@needs_textual
+def test_a_scope_too_thin_is_refused_in_the_log(ws):
+    """Chapter 3's TD-practised patterns have no code one: forge run refuses before claude starts."""
+
+    async def main():
+        app = make_app(ws)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            for box in app.query("#chapters Checkbox"):
+                box.value = box.name == "3"
+            for box in app.query("#sources Checkbox"):
+                box.value = box.name == "td"
+            await pilot.pause()
+            assert text_of(app.query_one("#command")) == "$ forge run exam final -d 5 --chapters 3 --sources td"
+            await pilot.press("ctrl+g")
+            await until(pilot, lambda: not app.running and len(app.query_one("#exam-log").output) > 1)
+            assert app.query_one("#exam-log").output[1].startswith("error: scope too thin for a final: 0 code patterns")
+            assert not app.query_one("#result-card").display
+
+    asyncio.run(main())
+    assert not (ws.parent / "claude-calls.jsonl").exists()
 
 
 @needs_textual

@@ -56,7 +56,17 @@ from typing import TYPE_CHECKING
 import jinja2
 from jinja2 import nodes
 
-from forge.exam.spec import Code, ExamSpec, Figure, Question, Text, item_numbers, load_spec
+from forge.exam.spec import (
+    Code,
+    ExamSpec,
+    Figure,
+    Question,
+    Text,
+    in_sources,
+    item_numbers,
+    load_spec,
+    outside_sources,
+)
 
 if TYPE_CHECKING:
     from forge.blueprint import Blueprint
@@ -653,7 +663,8 @@ def check_spec(spec: ExamSpec, blueprint: Blueprint | None = None, *, presence: 
 
 def _scope_problems(spec: ExamSpec, blueprint: Blueprint, labelled: list) -> list[str]:
     """The rules of ``spec.scope`` (none without one): each scope chapter is in the blueprint,
-    and each item's pattern is from a scoped chapter and a scoped source."""
+    and each item's pattern is from a scoped chapter and a scoped source (``spec.in_sources``:
+    ``td`` takes every pattern the TD sheets practise)."""
     scope = spec.scope
     if scope is None:
         return []
@@ -673,11 +684,8 @@ def _scope_problems(spec: ExamSpec, blueprint: Blueprint, labelled: list) -> lis
                 f"{label}: pattern {it.pattern!r} is from chapter {pattern.chapter}, outside the scope "
                 f"(chapters {', '.join(map(str, scope.chapters))})"
             )
-        if scope.sources and pattern.source not in scope.sources:
-            problems.append(
-                f"{label}: pattern {it.pattern!r} is from source {pattern.source}, outside the scope "
-                f"(sources {', '.join(scope.sources)})"
-            )
+        if scope.sources and not in_sources(pattern, scope.sources):
+            problems.append(f"{label}: pattern {it.pattern!r} is {outside_sources(pattern, scope.sources)}")
     return problems
 
 

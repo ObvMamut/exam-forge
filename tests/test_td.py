@@ -200,12 +200,15 @@ def test_stats_shows_td_practice(toy, capsys):
     assert row.rstrip().endswith("TD: 2")
     assert "residual-plot" not in out.split("slides, per chapter")[0]  # no paper asks it
     assert "only in the TDs: residual-plot" in out
-    # scoped to the TD source: the TD-only pattern, marked td, with its practice; no paper pattern
+    # scoped to the TD source: what the sheets practise, the TD-only pattern (marked td) and the
+    # paper pattern a sheet exercise practises (with its frequency); no pattern no sheet practises
     code, out, _ = stats(capsys, toy, "--sources", "td")
     assert code == 0
     assert "scope: sources: td" in out
     [row] = [line for line in out.splitlines() if " residual-plot " in line]
     assert " td " in row and row.rstrip().endswith("TD: 1")
+    [row] = [line for line in out.splitlines() if " r-squared " in line]
+    assert "final 2/2" in row and row.rstrip().endswith("TD: 2")
     assert "least-squares-coefficients" not in out
     # exams and td together: the exam pattern shows its frequency and its TD practice
     _, out, _ = stats(capsys, toy, "--chapters", "2", "--sources", "exams,td")
@@ -230,3 +233,23 @@ def test_selfcheck_scope_sees_td_patterns(toy):
     assert "from source td, outside the scope (sources exams)" in problem
     Spec.scope = Scope(sources=["td"])
     assert _scope_problems(Spec, course.blueprint, [("2.1", None, Item)]) == []
+
+    class Practised:  # a paper pattern a sheet exercise practises: in a td scope
+        pattern = "r-squared"
+
+    class Unpractised:  # a paper pattern no sheet practises: outside it
+        pattern = "least-squares-coefficients"
+
+    [problem] = _scope_problems(Spec, course.blueprint, [("1.1", None, Practised), ("1.2", None, Unpractised)])
+    assert problem == ("1.2: pattern 'least-squares-coefficients' is from source exams, which no TD sheet "
+                       "practises, outside the scope (sources td)")
+
+
+def test_in_sources_td_means_practised_in_the_sheets(toy):
+    from forge.exam.spec import in_sources
+
+    by_id = {p.id: p for p in load_course(toy).blueprint.patterns}
+    assert in_sources(by_id["residual-plot"], ["td"]) and in_sources(by_id["r-squared"], ["td"])
+    assert not in_sources(by_id["least-squares-coefficients"], ["td"])
+    assert in_sources(by_id["r-squared"], ["exams"]) and not in_sources(by_id["residual-plot"], ["exams", "slides"])
+    assert all(in_sources(p, []) and in_sources(p, None) for p in by_id.values())  # no restriction
