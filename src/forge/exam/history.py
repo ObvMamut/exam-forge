@@ -18,6 +18,8 @@ what the plan shares with the last 3 other entries. ``forge history add`` replac
 ``forge history cancel <exam_dir>`` removes it (and the directory, when still empty).
 A planned entry older than ``ABANDONED`` was never written: ``recent``, ``reserve``,
 ``forge exam stats`` and selfcheck's function names ignore it, and say so.
+At the end of a ``forge run exam``, ``set_run`` copies the run's tokens, seconds and
+model (its ``run.json``) into the entry.
 Each change to the file holds a lock on its directory while it reads and writes.
 """
 
@@ -28,10 +30,11 @@ import json
 import os
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -54,6 +57,11 @@ class HistoryEntry(BaseModel):
     sat: bool = False  # the solver's sit.json bound to the recorded spec existed (older entries: false)
     planned: bool = False  # reserved by ``reserve``, not written yet
     functions: list[str] = []  # the functions the Code items define (older entries: none)
+    # What the ``forge run`` that wrote it used (``set_run``; written inside Claude Code,
+    # or older: none): input, output, cache_read, cache_creation tokens; wall time; model.
+    tokens: dict[str, int] = {}
+    seconds: float | None = None
+    model: str = ""
 
 
 def load_entries(history_path: Path) -> list[HistoryEntry]:
@@ -216,6 +224,27 @@ def cancel(history_path: Path, exam_dir: Path) -> str:
             return f"cancelled {exam_dir}: its plan and its empty directory are removed"
     kept = " (the directory is not empty: kept)" if exam_dir.is_dir() else ""
     return f"cancelled {exam_dir}: its plan is removed{kept}"
+
+
+def find_entry(history_path: Path, exam_dir: Path) -> HistoryEntry | None:
+    """The entry of ``exam_dir`` in ``history_path``, if it has one."""
+    where = _where(Path(history_path), Path(exam_dir))
+    return next((e for e in load_entries(history_path) if e.dir == where), None)
+
+
+def set_run(history_path: Path, exam_dir: Path, run: Mapping[str, Any]) -> None:
+    """Copy ``tokens``, ``seconds`` and ``model`` of a ``forge run`` (its ``run.json``) into
+    the entry of ``exam_dir``. ValueError when ``exam_dir`` has no entry."""
+    history_path = Path(history_path)
+    where = _where(history_path, Path(exam_dir))
+    fields = {"tokens": run.get("tokens") or {}, "seconds": run.get("seconds"), "model": run.get("model") or ""}
+    with _locked(history_path):
+        entries = load_entries(history_path)
+        if not any(e.dir == where for e in entries):
+            raise ValueError(f"{exam_dir} is not in {history_path}")
+        _write(history_path, [
+            HistoryEntry.model_validate(e.model_dump() | fields) if e.dir == where else e for e in entries
+        ])
 
 
 def _now() -> str:
