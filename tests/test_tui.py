@@ -126,7 +126,7 @@ def _form(**fields):
 @needs_textual
 @pytest.mark.parametrize("fields, command", [
     ({}, "forge run exam final -d 5"),
-    ({"difficulty": 10, "model": "opus"}, "forge run --model opus exam final -d 10"),
+    ({"difficulty": 10, "model": "opus"}, "forge run --model=opus exam final -d 10"),
     ({"kind": "midterm", "difficulty": 1, "course": "pack"}, "forge run exam midterm -d 1 --course pack"),
     ({"chapters": [2, 1, 2]}, "forge run exam final -d 5 --chapters 1,2"),
     ({"sources": ["slides", "td", "exams"]}, "forge run exam final -d 5 --sources exams,td,slides"),
@@ -135,7 +135,7 @@ def _form(**fields):
     ({"instructions": "  \n "}, "forge run exam final -d 5"),
     ({"model": "sonnet", "difficulty": 8, "chapters": [3], "sources": ["exams"], "instructions": "more code",
       "seed": 4242, "sit": False, "course": "my course"},
-     ("forge run --model sonnet exam final -d 8 --course 'my course' --chapters 3 --sources exams "
+     ("forge run --model=sonnet exam final -d 8 --course 'my course' --chapters 3 --sources exams "
       "--instructions 'more code' --seed 4242 --no-sit")),
 ])
 def test_exam_command_builder(fields, command):
@@ -211,10 +211,26 @@ def test_workspace_created_and_reloaded(tmp_path):
 
 
 @needs_textual
+def test_role_paths_are_passed_as_one_argument(tmp_path, monkeypatch, capsys):
+    """A path starting with '-' is never read as an option: --role=PATH."""
+    from forge.cli import main
+    from forge.tui.workspace import Workspace
+
+    (tmp_path / "-slides").mkdir()
+    (tmp_path / "-slides" / "ch1.pdf").write_bytes(b"%PDF-1.4 x")
+    monkeypatch.chdir(tmp_path)  # the app runs forge in the workspace
+    ws = Workspace(tmp_path, lectures=["-slides"], exams=["papers"])
+    assert ws.role_args() == ["--lectures=-slides", "--exams=papers"]
+    assert main(["sources", "scan", "--course", "course", *ws.role_args()[:1]]) == 0
+    assert "-slides/ch1.pdf" in capsys.readouterr().out
+
+
+@needs_textual
 @pytest.mark.parametrize("text, message", [
     ("lectures: {a: 1}", "lectures must be a path or a list of paths"),
     ("model: [opus, sonnet]", "model must be one name (sonnet, opus or a full model name), not ['opus', 'sonnet']"),
     ("model: claude opus", "model must be one name (sonnet, opus or a full model name), not 'claude opus'"),
+    ("model: -x", "model must be one name (sonnet, opus or a full model name), not '-x'"),
 ])
 def test_a_workspace_file_that_is_not_one_is_refused(tmp_path, capsys, text, message):
     from forge.tui.app import run
@@ -240,7 +256,7 @@ def test_a_full_model_name_from_the_file_is_kept(ws, monkeypatch):
             await pilot.pause()
             for select in ("#exam-model", "#sources-model"):
                 assert app.query_one(select).value == "claude-opus-4-5"
-            assert text_of(app.query_one("#command")) == "$ forge run --model claude-opus-4-5 exam final -d 5"
+            assert text_of(app.query_one("#command")) == "$ forge run --model=claude-opus-4-5 exam final -d 5"
             await pilot.press("ctrl+g")
             await until(pilot, lambda: app.query_one("#result-card").display)
 
@@ -562,7 +578,7 @@ def test_build_runs_ingest_then_the_index(ws, tmp_path, monkeypatch):
             summary = app.query_one("#build-summary")
             await until(pilot, lambda: text_of(summary) != "" and not app.running)
             log = app.query_one("#build-log").output
-            assert log[0] == "$ forge run ingest --lectures course.pdf --exams annales.pdf"
+            assert log[0] == "$ forge run ingest --lectures=course.pdf --exams=annales.pdf"
             assert "$ forge index build --course course" in log
             assert any(line.startswith("course/index: ") and "chunks" in line for line in log)
             assert text_of(summary).splitlines() == [
@@ -576,6 +592,6 @@ def test_build_runs_ingest_then_the_index(ws, tmp_path, monkeypatch):
 
     asyncio.run(main())
     [call] = claude_calls(ws)
-    assert call["argv"][1] == "/exam-forge:ingest --lectures course.pdf --exams annales.pdf"
+    assert call["argv"][1] == "/exam-forge:ingest --lectures=course.pdf --exams=annales.pdf"
     assert (ws / "course" / "run-ingest.json").is_file()
     assert (ws / "course" / "index" / "chunks.jsonl").is_file()

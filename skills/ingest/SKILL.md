@@ -27,7 +27,8 @@ directory and say which ones you took.
 `--exams` the past papers and their corrections, `--td` the TD exercise sheets and their
 corrections; each may be absent, and each may be given several times, naming a folder or a
 single file (`--lectures slides --lectures notes.pdf --exams papers.pdf`: notes and papers
-share a folder). A file found under one of them has a **role**, a strong
+share a folder). An option may come as one word, `--lectures=<dir>` (the terminal app writes
+them so, as a path may start with `-`): pass it on in that form. A file found under one of them has a **role**, a strong
 hint of its kind (table in step 2): lectures give `chapter`, `slides`, `lab` or `refcard`;
 exams give `exam_subject` or `exam_correction`; td gives `td` or `td_correction`. Read the
 file anyway: a mismatch (a correction in the lectures folder) is yours to settle and
@@ -86,7 +87,7 @@ since the last run, giving exactly the options you were given (each as many time
 the same folders and files):
 
 ```bash
-forge sources scan --course <course> --lectures <dir> --exams <dir> --td <dir>
+forge sources scan --course <course> --lectures=<dir> --exams=<dir> --td=<dir>
 ```
 
 Each PDF and notebook comes with its role and a status against `<course>/sources/inputs.json`:
@@ -524,7 +525,7 @@ Only with `--lectures`, `--exams` or `--td`, as the very last step, once `course
 and the report are done: record the folders so the next run reads only what changes.
 
 ```bash
-forge sources record --course <course> --lectures <dir> --exams <dir> --td <dir>
+forge sources record --course <course> --lectures=<dir> --exams=<dir> --td=<dir>
 ```
 
 Give exactly the options you were given, as in step 0b. It writes

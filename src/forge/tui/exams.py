@@ -54,13 +54,13 @@ class ExamForm:
 
 
 def exam_command(form: ExamForm) -> list[str]:
-    """``forge run [--model M] exam <kind> -d N [--course DIR] [--chapters 1,2]
+    """``forge run [--model=M] exam <kind> -d N [--course DIR] [--chapters 1,2]
     [--sources exams,td] [--instructions TEXT] [--seed S] [--no-sit]``, one argument per
     item (no shell: the instructions stay one argument whatever they hold; their lines and
     spaces are joined into one line)."""
     if not 1 <= form.difficulty <= SCALE:
         raise ValueError(f"difficulty {form.difficulty} is not in 1..{SCALE}")
-    command = ["forge", "run", *(["--model", form.model] if form.model else []),
+    command = ["forge", "run", *([f"--model={form.model}"] if form.model else []),
                "exam", form.kind, "-d", str(form.difficulty)]
     if form.course != DEFAULT_COURSE:
         command += ["--course", form.course]

@@ -304,7 +304,7 @@ class SourcesPane(Vertical):
         self.query_one("#build-log", OutputLog).reset()
         summary = self.query_one("#build-summary", Static)
         summary.update("")
-        ingest = ["forge", "run", *(["--model", ws.model] if ws.model else []), "ingest", *ws.role_args(),
+        ingest = ["forge", "run", *([f"--model={ws.model}"] if ws.model else []), "ingest", *ws.role_args(),
                   *ws.course_args()]
         self.app.running = True
         run_file: Path | None = None

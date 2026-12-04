@@ -70,8 +70,6 @@ line (`N passed`), not only the exit code.
   a worker or the caller's side of that protocol in this checkout while a run is going.
 - `pgrep -f "forge video tts"` matches the shell that runs it: check for a running
   synthesis by the worker process, not by the command line.
-- `forge run exam|ingest` hands every later argument to the skill: `forge run exam --help`
-  starts a real `claude -p` session. Use `forge run --help`.
 - Many tests copy `examples/toy-course/`: a change to it moves pinned counts (chunks, patterns
   in the app's summary, `tests/fixtures/golden/stats_toy_final.txt`); `tests/test_td.py`
   builds its TD cases on a copy with the toy's own sheets stripped (`without_td`).

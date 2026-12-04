@@ -2,7 +2,9 @@
 
 ``forge run [--model NAME] exam final -d 3`` runs ``/exam-forge:exam final -d 3`` in the
 current directory (the course workspace), ``forge run ingest ...`` runs
-``/exam-forge:ingest ...``; ``--model`` is passed to claude only when given. Each skill has
+``/exam-forge:ingest ...``; ``--model`` is passed to claude only when given. A ``-h`` or
+``--help`` after the skill prints this command's help, and a ``--model`` after it is refused:
+both would otherwise reach the skill's prompt and start a session. Each skill has
 its allow-list in ``ALLOWED_TOOLS``: the commands its SKILL.md runs (for ingest, exactly
 those, as ``tests/test_run.py`` checks). The lecture and video skills run checks (node,
 ffmpeg, python3) these lists block, so they run inside Claude Code.
@@ -493,7 +495,21 @@ def _skill(name: str) -> str:
     return name
 
 
+def _model(name: str) -> str:
+    if name.startswith("-"):
+        raise argparse.ArgumentTypeError(f"a model name never starts with '-': {name!r}")
+    return name
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
+    # Every argument after the skill goes to its prompt: a help flag or a --model there
+    # would start a session the user did not mean (or on a model they did not choose).
+    if any(arg in ("-h", "--help") for arg in args.args):
+        args.run_parser.print_help()
+        return 0
+    if any(arg == "--model" or arg.startswith("--model=") for arg in args.args):
+        print(f"error: --model goes before the skill: forge run --model NAME {args.skill} ...", file=sys.stderr)
+        return 1
     try:
         return run_skill(args.skill, args.args, Path.cwd(), model=args.model)
     except FileNotFoundError:
@@ -511,9 +527,11 @@ def register(sub: argparse._SubParsersAction) -> None:
         ),
     )
     p.add_argument(
-        "--model", metavar="NAME",
-        help="the model claude uses: an alias (sonnet, opus) or a full name (default: your Claude Code default)",
+        "--model", metavar="NAME", type=_model,
+        help="the model claude uses: an alias (sonnet, opus) or a full name (default: your Claude Code default); "
+        "it goes before the skill",
     )
     p.add_argument("skill", type=_skill, choices=SKILLS, help=f"exam or ingest; {_ELSEWHERE}")
-    p.add_argument("args", nargs=argparse.REMAINDER, help="arguments passed to the skill")
-    p.set_defaults(func=_cmd_run)
+    p.add_argument("args", nargs=argparse.REMAINDER,
+                   help="arguments passed to the skill (-h or --help among them prints this help)")
+    p.set_defaults(func=_cmd_run, run_parser=p)

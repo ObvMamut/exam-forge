@@ -182,6 +182,33 @@ def test_cli_run_help_names_exam_and_ingest(capsys):
     assert "run lecture and video inside Claude Code" in out
 
 
+@pytest.mark.parametrize("args", [["exam", "--help"], ["exam", "final", "-h"], ["ingest", "--lectures", "x", "-h"]])
+def test_help_after_the_skill_prints_runs_help_and_starts_no_session(claude, capsys, args):
+    """A help flag after the skill is the user asking for help, never a prompt for claude."""
+    assert main(["run", *args]) == 0
+    out = " ".join(capsys.readouterr().out.split())
+    assert "{exam,ingest}" in out and "--model NAME" in out
+    assert not (claude.dir.parent / "claude-calls.jsonl").exists()
+
+
+@pytest.mark.parametrize("args", [["exam", "final", "-d", "3", "--model", "opus"], ["exam", "final", "--model=opus"],
+                                  ["ingest", "notes.pdf", "--model", "sonnet"]])
+def test_model_after_the_skill_is_refused(claude, capsys, args):
+    """``--model`` after the skill would reach the skill's prompt and leave claude on its default."""
+    assert main(["run", *args]) == 1
+    assert capsys.readouterr().err == (
+        f"error: --model goes before the skill: forge run --model NAME {args[0]} ...\n")
+    assert not (claude.dir.parent / "claude-calls.jsonl").exists()
+
+
+def test_a_model_name_starting_with_a_dash_is_refused(claude, capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["run", "--model=-x", "exam", "final"])
+    assert exc.value.code == 2
+    assert "model name" in capsys.readouterr().err
+    assert not (claude.dir.parent / "claude-calls.jsonl").exists()
+
+
 def _matches(rule: str, command: str) -> bool:
     """Whether a ``Bash(...)`` rule covers ``command`` (``*`` matches any text)."""
     m = re.fullmatch(r"Bash\((.*)\)", rule)

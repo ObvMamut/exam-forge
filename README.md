@@ -604,8 +604,8 @@ runs), and may not run `forge run` again. It prints one line per step (`→ forg
 …`, then `✓` or `✗`), the skill's report, and what the run used:
 `tokens: 41.2k input (35.0k cached), 6.1k output · 12 min 47 s`, also saved in
 `run.json` in the exam folder (ingest: `course/run-ingest.json`) and in the exam's
-history entry; a last line `run: <path>` names that file. `--model sonnet` (or `opus`, or a full model name) picks the model;
-without it, your Claude Code default. Ctrl-C stops the run, writes no `run.json`, and
+history entry; a last line `run: <path>` names that file. `--model sonnet` (or `opus`, or a full model name), before
+the skill (`forge run --model opus exam final`), picks the model; without it, your Claude Code default. Ctrl-C stops the run, writes no `run.json`, and
 cancels the exam folder it reserved unless the exam was already recorded. The lecture
 and video skills run `node`, `python3` or `ffmpeg` for their checks, so run them inside
 Claude Code.
@@ -660,7 +660,7 @@ The skills call these commands. You can also run them yourself.
 | `forge exam sit <exam>` | a fresh `claude -p` sits the blank paper with only Read and Glob, outside the workspace; its answers are scored into `sit.json` and `sit.log`, each run kept as `sit-<k>.json` and `sit-<k>.log` (`--reply FILE` re-scores a saved reply) |
 | `forge render <exam>` | compile `sujet.pdf`, `corrige.pdf` and `indices.pdf`; refuses an exam unless the last `forge verify` passed on the same sources, course and values |
 | `forge history reserve <exam> ... -d N [--scale 10] [--chapters 1,2] [--sources ...]`, `forge history cancel <exam>`, `forge history add <exam>`, `forge history recent` | reserve the directory and the plan of an exam being written, drop a plan, record generated exams, list the recent ones |
-| `forge run [--model NAME] exam\|ingest [args]` | run the exam or ingest skill headless with `claude -p`; progress, tokens and time (`run.json`); everything after `exam` or `ingest` goes to the skill, so `forge run exam --help` starts a real run: ask `forge run --help` |
+| `forge run [--model NAME] exam\|ingest [args]` | run the exam or ingest skill headless with `claude -p`; progress, tokens and time (`run.json`); everything after `exam` or `ingest` goes to the skill, but `-h` or `--help` there prints this command's help, and `--model` there is refused (it goes before the skill): neither starts a session |
 | `forge tui`, `exam-forge` | open the terminal app in this folder (Sources, Exams, History); needs the `tui` extra, see [The app](#the-app) |
 | `forge lecture build <dir>` | build `index.html` from `lecture.json` |
 | `forge lecture gallery <outdir> [--lang en\|fr]` | a page showing every widget with its defaults (default: English) |

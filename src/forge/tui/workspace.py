@@ -4,8 +4,8 @@ It says where the course's inputs are, by role (``lectures``, ``exams``, ``td``:
 of folders or files, relative to the workspace when inside it), where the course pack is
 (``course``, default ``course``) and which model ``forge run`` asks for (``model``: ``""`` for
 the Claude Code default, ``sonnet``, ``opus``, or any model name ``claude --model`` takes, such
-as a full one written by hand). The app creates it on its first save. A hand-written file may
-give a role as one path or null.
+as a full one written by hand; one word, not starting with ``-``). The app creates it on its
+first save. A hand-written file may give a role as one path or null.
 """
 
 from __future__ import annotations
@@ -75,7 +75,7 @@ class Workspace:
         model = data.get("model") or ""
         if not isinstance(course, str):
             raise ValueError(f"{FILE}: course must be a folder name")
-        if not isinstance(model, str) or any(c.isspace() for c in model):
+        if not isinstance(model, str) or any(c.isspace() for c in model) or model.startswith("-"):
             raise ValueError(f"{FILE}: model must be one name (sonnet, opus or a full model name), not {model!r}")
         return cls(root, *(_paths(data.get(role), role) for role in ROLES), course=course, model=model)
 
@@ -100,8 +100,9 @@ class Workspace:
         return {role: list(getattr(self, role)) for role in ROLES if getattr(self, role)}
 
     def role_args(self) -> list[str]:
-        """``--lectures A --lectures B --exams C ...``, as forge sources and forge run ingest take them."""
-        return [arg for role, paths in self.roles().items() for path in paths for arg in (f"--{role}", path)]
+        """``--lectures=A --lectures=B --exams=C ...``, as forge sources and forge run ingest take
+        them (one argument each: a path starting with ``-`` is never read as an option)."""
+        return [f"--{role}={path}" for role, paths in self.roles().items() for path in paths]
 
     def course_args(self) -> list[str]:
         """``--course DIR`` when the pack is not the default one."""
