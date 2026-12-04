@@ -201,14 +201,15 @@ def test_headless_lists_let_the_exam_skill_sit_its_paper():
 
 def skill_commands(text: str) -> list[str]:
     """Every shell command a SKILL.md gives: the lines of its bash blocks (continuations
-    joined, comments left out) and its inline `forge ...` spans."""
+    joined, comments left out) and its inline `forge ...` spans but `forge run`, which
+    starts the headless run itself."""
     commands = []
-    for lang, body in re.findall(r"^```(\w*)\n(.*?)^```", text, re.S | re.M):
+    for lang, body in re.findall(r"^[ \t]*```(\w*)\n(.*?)^[ \t]*```", text, re.S | re.M):
         assert lang in ("", "bash", "yaml", "json", "tex", "latex"), f"a {lang} block: the headless run cannot run it"
         if lang == "bash":
             lines = body.replace("\\\n", " ").splitlines()
             commands += [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")]
-    return commands + re.findall(r"`(forge [^`]+)`", text)
+    return commands + [span for span in re.findall(r"`(forge [^`]+)`", text) if not span.startswith("forge run ")]
 
 
 def test_ingest_allowlist_is_minimal():
@@ -218,8 +219,11 @@ def test_ingest_allowlist_is_minimal():
     assert set(ALLOWED_TOOLS["ingest"]) - set(rules) == {"Read", "Write", "Edit", "Glob", "Grep"}
     assert commands
     for command in commands:
-        assert not re.search(r"[|;&<>`]|\$\(", command), f"a compound command a rule cannot allow: {command}"
-        assert any(_matches(rule, command) for rule in rules), f"not allowed headless: {command}"
+        shell = re.sub(r"<[\w.-]+>", "x", command)  # placeholders such as <course> are not redirections
+        assert not re.search(r"[|;&<>`]|\$\(", shell), f"a compound command a rule cannot allow: {command}"
+        # a bare mention (`forge split`) is the command with its arguments to come
+        assert any(_matches(rule, command) or _matches(rule, f"{command} x") for rule in rules), (
+            f"not allowed headless: {command}")
         assert not any(_matches(rule, command) for rule in DISALLOWED_TOOLS)
     for rule in rules:
         assert any(_matches(rule, command) for command in commands), f"{rule} allows what the skill never runs"

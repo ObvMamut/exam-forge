@@ -21,6 +21,11 @@ splits one skill into five patterns produces exams that do not look like the rea
 `course/` in the current directory unless `--course` names another directory. With no
 inputs, use the PDFs in the current directory and say which ones you took.
 
+**Headless runs** (`forge run ingest notes.pdf annales.pdf`) allow only the `forge`
+commands below and `pdftoppm`, plus the Read, Write, Edit, Glob and Grep tools.
+Everything below uses only those: Glob lists files, Grep searches them, the Write tool
+creates directories; no `python3`, `find`, `grep` or chained shell commands.
+
 ## Hard rules
 
 - **Never modify an input file.** PDFs and notebooks are read-only. Never write inside a
@@ -160,19 +165,19 @@ docs:
 
 ### 3. Add notebook docs
 
-For each notebook folder given, list the notebooks:
-
-```bash
-find <folder> -name '*.ipynb' -not -path '*/.ipynb_checkpoints/*' -not -name 'Untitled*' | sort
-```
+For each notebook folder given, list the notebooks with Glob (`**/*.ipynb` in the
+folder), leaving out those under `.ipynb_checkpoints/` and the `Untitled*` ones.
 
 - Drop scratch duplicates of another notebook (names containing `copy`, `copie`,
   `Copy of`, `-backup`...). Keep everything else.
 - **One doc per notebook**, kind `lab`. A solution or "expected" version and the
   student's own version are separate docs, with ids built from the file names.
-- **`meta.variant` comes from the content, not the file name.** Count the non-empty code
-  cells (below); a file named "expected" or "solution" can hold only the statement and
-  its saved outputs, and a student file can be untouched.
+- **`meta.variant` comes from the content, not the file name.** Read each notebook with
+  `forge nb2txt <nb.ipynb>` (markdown and code, **outputs dropped**: a statement
+  notebook's expected outputs do not reach `sources/docs`) and count its code cells,
+  each a block fenced as `python`, and the empty ones; a file named "expected" or
+  "solution" can hold only the statement and its saved outputs, and a student file can
+  be untouched.
 
   | variant | content |
   |---|---|
@@ -180,18 +185,8 @@ find <folder> -name '*.ipynb' -not -path '*/.ipynb_checkpoints/*' -not -name 'Un
   | `student` | the student's own attempt, code cells filled in |
   | `solution` | complete reference code |
   | `other` | not course material (a generic tool tutorial): no `chapter`, and keep it out of `chapters[].doc_ids` |
-
-  ```bash
-  python3 -c 'import json,sys
-  for f in sys.argv[1:]:
-      cells = [c for c in json.load(open(f))["cells"] if c["cell_type"] == "code"]
-      full = sum(1 for c in cells if "".join(c["source"]).strip())
-      print(f"{full:3d}/{len(cells):3d} non-empty code cells  {f}")' <notebooks...>
-  ```
 - Set `meta.chapter` when the lab clearly matches one chapter (same topic as the sheet).
 - Use the absolute path: notebook folders usually live outside the workspace.
-- `forge nb2txt <nb.ipynb>` previews a notebook as text (markdown + code, **outputs
-  dropped**: a statement notebook's expected outputs do not reach `sources/docs`).
 
 ### 4. Split
 
@@ -212,11 +207,8 @@ page's transcript, when there is one, follows its text under a line
 
 `pdftotext` returns almost nothing for a slide whose content is one image, so whatever
 it teaches is missing from `sources/docs` until you write it down. For each `slides`
-doc, list the pages to transcribe:
-
-```bash
-grep needs_transcription <course>/sources/pages/<stem>/index.md
-```
+doc, list the pages to transcribe: the lines of `<course>/sources/pages/<stem>/index.md`
+that say `needs_transcription` (Grep).
 
 For each page N it lists:
 
@@ -242,12 +234,10 @@ For each page N it lists:
    `% slide error: <the correct line>`; never fix it silently.
 
 Then run `forge split <course>` again, and check that each deck's text has one
-`[transcribed from the image on this page]` line per transcript file:
-
-```bash
-grep -c '^\[transcribed from the image on this page\]' <course>/sources/docs/<doc-id>.txt
-ls <course>/sources/transcripts/<doc-id> | wc -l
-```
+`[transcribed from the image on this page]` line per transcript file: Grep counts the
+lines matching `^\[transcribed from the image on this page\]` in
+`<course>/sources/docs/<doc-id>.txt` (count mode), Glob lists
+`<course>/sources/transcripts/<doc-id>/*.tex`.
 
 ### 5. Write `course.yaml`
 
@@ -300,36 +290,26 @@ Work in this order. Each step feeds the next.
 
 **a. Inventory every item.** For each `exam_correction` doc, list every numbered item
 with its points and what it asks. Items are whatever the papers number: `Question 2.3
-(1 pt.)`, `Code 1.4 (2 pt.)`, `Exercise 3(b) [4 marks]`... Find them with a regex adapted
-to the papers, then read the text around each one: the regex finds labels, only reading
-tells you the skill. Save the inventory as `<scratch>/inventory.tsv`, one row per item:
-`doc  item  points  kind` (`kind` = `question` or `code`). Example for
-`Question n.m (k pt.)` / `Code n.m (k pt.)` labels:
+(1 pt.)`, `Code 1.4 (2 pt.)`, `Exercise 3(b) [4 marks]`... Find them with Grep and a regex
+adapted to the papers (for `Question n.m (k pt.)` / `Code n.m (k pt.)` labels:
+`(Question|Code) \d+\.\d+ \(\d+(?:[.,]\d+)? pts?\.?\)` over
+`<course>/sources/docs/*-correction.txt`), then read the text around each one: the regex
+finds labels, only reading tells you the skill. Write the inventory to
+`<scratch>/inventory.tsv`, one row per item, tab-separated: `doc  item  points  kind`
+(`doc` = the correction id, `item` = the label number such as `2.3`, `kind` = `question`
+or `code`).
+
+Check the inventory against the papers:
 
 ```bash
-for doc in <course>/sources/docs/*-correction.txt; do
-  id=$(basename "$doc" .txt)
-  grep -ohP '(Question|Code) \d+\.\d+ \(\d+(?:[.,]\d+)? pts?\.?\)' "$doc" | sort -u |
-    perl -ne 'print "'"$id"'\t$2\t$3\t".lc($1)."\n" if /(\w+) (\d+\.\d+) \(([\d.,]+)/'
-done | sort -t$'\t' -k1,1 -k2,2V > <scratch>/inventory.tsv
+forge blueprint inventory <scratch>/inventory.tsv
 ```
 
-Check the inventory against the papers: no gaps in the numbering, and points per
-exercise equal to the total printed in the exercise heading. `pdftotext` can split a
-label across lines or drop it next to a figure; find the missing ones by reading.
-
-```python
-# python3 check_inventory.py <scratch>/inventory.tsv
-import collections, csv, sys
-pts, nums = collections.Counter(), collections.defaultdict(set)
-for doc, item, points, kind in csv.reader(open(sys.argv[1]), delimiter="\t"):
-    ex, n = item.split(".")
-    pts[doc, ex] += float(points.replace(",", "."))
-    nums[doc, ex].add(int(n))
-for key in sorted(pts):
-    gaps = sorted(set(range(1, max(nums[key]) + 1)) - nums[key])
-    print(*key, "points", pts[key], "gaps", gaps)   # compare with each "Exercise n ... k pt."
-```
+It prints, per correction and exercise, the number of items, their points and the item
+numbers missing from the sequence (`n.m` = item m of exercise n), and refuses a row given
+twice. There must be no gap, and the points of each exercise must equal the total
+printed in its heading. `pdftotext` can split a label across lines or drop it next to a
+figure; find the missing ones by reading.
 
 **b. Group items into patterns.** A pattern is one skill a student must have, stated
 independently of the exercise's context:
@@ -379,20 +359,13 @@ belongs to exactly one theme.
 blueprint: every inventory row must be exactly one occurrence of a pattern of the same
 kind, and nothing else.
 
-```python
-# python3 check_coverage.py <course>/blueprint.json <scratch>/inventory.tsv
-import csv, json, sys
-bp = json.load(open(sys.argv[1]))
-inv = {(r[0], r[1]): r[3] for r in csv.reader(open(sys.argv[2]), delimiter="\t")}
-occ = [(o["doc"], o["item"], p["kind"]) for p in bp["patterns"] for o in p["occurrences"]]
-keys = [(d, i) for d, i, _ in occ]
-print("missing:", sorted(set(inv) - set(keys)))
-print("extra:", sorted(set(keys) - set(inv)))
-print("duplicated:", sorted({k for k in keys if keys.count(k) > 1}))
-print("wrong kind:", sorted((d, i) for d, i, k in occ if inv.get((d, i), k) != k))
+```bash
+forge blueprint inventory <scratch>/inventory.tsv --course <course>
 ```
 
-All four lists must be empty.
+It lists the items missing from the blueprint, the occurrences not in the inventory,
+those in more than one occurrence and those of another kind than the inventory's, and
+exits 1 until all four are empty (`coverage OK`).
 
 **g. Read the slides against the blueprint.** Only when the course has `slides` docs.
 Read each deck in `sources/docs/<doc-id>.txt`, transcripts included, next to the
@@ -459,7 +432,7 @@ per chapter, and on a re-run what changed against `blueprint.prev.json`.
 | An exam split at its exercise headings | A document starts at a title page only |
 | Occurrences pointing at subject docs | Occurrences and theme occurrences cite `exam_correction` ids only |
 | One pattern per item | Merge by skill; check the top of `blueprint.md` |
-| Items silently missing | Inventory + the coverage script in 6f |
+| Items silently missing | Inventory + `forge blueprint inventory --course` in 6f |
 | `year_label: "Année 2024-2025"` | Replace the year with `{year}` |
 | `pdf: notes.pdf` resolved from the wrong directory | Paths are relative to the course dir: `../notes.pdf` |
 | Format guessed ("finals are 3 h") | Read it off the most recent paper |
