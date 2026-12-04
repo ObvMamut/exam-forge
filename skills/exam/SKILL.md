@@ -20,7 +20,8 @@ from it. Each hard rule below blocks one way of getting there: a number computed
 a check that compares the solution with itself, a printed value that is not the value
 the code computed, a claim about a figure that nothing tested.
 
-**Arguments:** `<kind> [-d 1..10] [--seed N] [--course <dir>] [--no-sit]`
+**Arguments:** `<kind> [-d 1..10] [--seed N] [--course <dir>] [--no-sit] [--chapters 1,2]
+[--sources exams,slides,td] [--instructions "..."]`
 
 - `kind`: a key of `formats` in `course.yaml` (e.g. `final`, `midterm`). Required.
 - `-d`: difficulty, 1 to 10, default `5` (5 = like the real papers). Papers made before the
@@ -30,6 +31,20 @@ the code computed, a claim about a figure that nothing tested.
   `forge exam selfcheck`, `forge exam sit` and every `forge verify` and `forge render`
   (`--course <dir>`).
 - `--no-sit`: skip the sit (step 9). The report says it was skipped.
+- `--chapters 1,2`: only these chapters of the blueprint. Absent or empty: all of them.
+- `--sources exams,slides,td`: only the patterns from these sources (`exams`: asked by the
+  past papers; `slides`: taught this year, never asked; `td`: from the exercise sheets).
+  Absent or empty: all of them. A source with no pattern in the blueprint simply gives
+  nothing.
+- `--instructions "..."`: free text from the user, in quotes: what to stress, avoid or add
+  ("more code", "no figure in exercise 2"). Follow each instruction unless it breaks a hard
+  rule below (an unverified number, a pattern marked `out_of_scope`, personal data, a
+  wording copied from a past paper, a structure that is not the kind's); then do not follow
+  it, and say why in the report (step 11).
+
+With a chapter or source argument the exam is **scoped**: step 5 writes the three values
+under `scope:` in `spec.yaml`, and `forge verify` and `forge exam selfcheck --course` refuse
+an item whose pattern is outside it.
 
 **Headless runs** (`forge run exam final -d 5`) allow only `forge` and `pdftoppm`
 commands plus the Read, Write, Edit, Glob and Grep tools, and deny `forge run`.
@@ -91,7 +106,8 @@ forge history recent -n 5
 ```
 
 A JSON list, newest first (`[]` on the first run): `dir` (relative to `exams/`), `kind`,
-`difficulty` and `scale` (5 or 10: an entry without `scale` is on 5), `seed`, `context_summary`,
+`difficulty` and `scale` (5 or 10: an entry without `scale` is on 5), `chapters`, `sources` and
+`instructions` (the scope the exam was made under; empty: the whole course), `seed`, `context_summary`,
 `patterns` (one pattern id per item),
 `functions` (the Code items' function names), `sat`, and `planned: true` for an exam
 another run is writing right now (step 4 reserves it; stderr also says `planned: <dir>`).
@@ -107,7 +123,7 @@ question wordings are off limits (step 3f).
 2. **The statistics of the real papers of this kind:**
 
    ```bash
-   forge exam stats <kind> --course <course> -d <N>
+   forge exam stats <kind> --course <course> -d <N> [--chapters <1,2>] [--sources <exams,slides,td>]
    ```
 
    With `-d`, its first line is `difficulty N/10: <the course's definition of level N>`: that
@@ -119,6 +135,14 @@ question wordings are off limits (step 3f).
    with their frequency `k/n` (papers containing it / papers of this kind). A pattern
    that one of the last 3 exams of `exams/history.json` uses ends with `used: <dir>`,
    `(planned)` for an exam being written.
+
+   With `--chapters` or `--sources` (a scoped exam), the structure section and the code
+   share are those of the kind, unchanged. After them comes a line `scope: chapters 1, 2;
+   sources: exams, slides`, then only the themes that share a chapter with the scope, then
+   the patterns of the scoped chapters and sources **from the papers of every kind**, each
+   with its frequency per kind (`final 2/3, midterm 1/4`), plus the `slides` and `td`
+   patterns of those chapters (marked with their source instead of a frequency). An unknown
+   chapter or source is an error: stop and tell the user, nothing is written.
 3. **`blueprint.md`**, then in `blueprint.json` the entry of every pattern you may use:
    `description` (what a full answer contains), `examples`, `pitfalls`, `refs`, `source`,
    `in_slides`, `out_of_scope`; and of every chapter you will test: `notation` (the symbols
@@ -146,6 +170,17 @@ question wordings are off limits (step 3f).
 Write the plan in your reply before any code: one row per item with exercise, label,
 points, kind, pattern id, its `k/n` (`slides` for a slides pattern), the content in one
 line, and the difficulty device. Then check it against a-g.
+
+**Scope.** With a scope, the structure (exercises, points, duration, item count, code
+share) still comes from the kind (a-d below), while the themes and the patterns come only
+from the scoped chapters and sources: draw them from the papers of **every** kind and from
+the slides and TD patterns that `forge exam stats --chapters` lists, weighting each by its
+frequency in the kind being made (a pattern only a midterm asks is a rare draw for a final,
+not an excluded one). When the scoped themes are fewer than the kind's exercises, build one
+exercise per scoped chapter group (a group of neighbouring chapters), drawing its items
+from the patterns of those chapters, so the exercise count stays the kind's. Never an item
+from a chapter or source outside the scope: selfcheck refuses it. Read `--instructions` now
+and let each shape the plan; list how in the plan.
 
 **a. Structure.** Exactly `formats.<kind>.exercises` exercises, summing to `total_points`.
 Item count within ±2 of the real papers' mean, points per item as in the real papers (if
@@ -189,7 +224,7 @@ the questions do. 5 is the level of the real papers; 1 to 4 are easier, 6 to 10 
 | Scaffolding | a multi-step result stays one item: its prompt splits it into steps (a), (b)... each giving its intermediate result; the intro recalls the formulas needed | as the real papers | one question per derivation; no reminder beyond the real papers', no hint |
 | Code | the prompt gives the signature, the return value and a skeleton (`def error_rate(predict, X, y):` returns a float); body of 1-3 lines with one NumPy call | as the real papers | only the behaviour is given; the body needs a loop or reuses earlier functions; the prompt names an edge case (empty class, ties at the threshold, `p = 0`) |
 | Numbers | intermediate quantities are given | as the real papers | the student derives them from the data or a table |
-| Extra | | | one item from an adjacent chapter (next to the theme's chapters, or a frequent pattern of another exam kind), in the same context |
+| Extra | | | one item from an adjacent chapter (next to the theme's chapters, or a frequent pattern of another exam kind), in the same context; with a scope, from a scoped chapter and source only |
 
 Levels 2 to 4 and 6 to 7 sit in between, as the definition words them. Level 9 goes past 8:
 no guidance at all (derivations and code without signatures) and one question mixing two
@@ -226,7 +261,7 @@ The directory is `exams/<YYYY-MM-DD>_<kind>_d<N>/`. If it exists (Glob), append 
 ```bash
 forge history reserve <exam_dir> --kind <kind> -d <N> --scale 10 --seed <seed> \
   --patterns <id of item 1> <id of item 2> ... --functions <each Code item's function> \
-  --context "<one line: each exercise's context>"
+  --context "<one line: each exercise's context>" [--chapters <1,2>] [--sources <exams,td>]
 ```
 
 It creates the directory and records a `planned` entry in `exams/history.json`, so that
@@ -301,6 +336,7 @@ Questions only, `code`, `data_checks` and `values` on Code items only, and
 | key | content |
 |---|---|
 | `course`, `kind`, `difficulty`, `scale`, `seed` | the course code from `course.yaml`, the exam kind, the level (1 to 10), `scale: 10` (always, in a new spec: without it the spec is read on the old 1-5 scale), `SEED` |
+| `scope` | only for a scoped exam: `chapters: [1, 2]`, `sources: [exams, slides]`, `instructions: "..."` (each optional, an empty list means no restriction; leave the whole key out when none of the three arguments was given) |
 | `context_summary` | one line: each exercise's context and figure (the history keeps it) |
 | `exercises[]` | `title`, `points` (= the sum of its items), `intro`, `body` |
 | body `text` | `body`, `keep_with_next` |
@@ -717,6 +753,9 @@ Tell the user:
 - the verify result (any warning left, and why), the layout fixes made;
 - the sit: the counts of each one (`sit-<k>.json`: match, mismatch, review), what you
   changed after each, and every line of `sit.notes`; or "sit skipped (--no-sit)";
+- with `--instructions`: each instruction, and how it was applied, or why it was not;
+- with a scope: the chapters and sources, and how the exercises were built from them (one per
+  theme, or one per chapter group);
 - anything you could not do or that looks off (a header misprint in `course.yaml`, a
   pattern you had to skip).
 

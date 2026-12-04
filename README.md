@@ -423,7 +423,7 @@ Work in a folder that holds your course PDFs. Claude writes everything there.
 | In Claude Code | What it does | Output |
 |---|---|---|
 | `/exam-forge:ingest` | reads the PDFs (notes, slides, past papers) and notebooks, finds the chapters and past papers, maps every past question to a skill | `course/` |
-| `/exam-forge:exam final -d 5` | a new exam of kind `final` at difficulty 5; also `--seed N`, `--course <dir>` | `exams/<date>_final_d5/` |
+| `/exam-forge:exam final -d 5` | a new exam of kind `final` at difficulty 5; also `--seed N`, `--course <dir>`, and a scope: `--chapters 1,2`, `--sources exams,slides,td`, `--instructions "more code"` | `exams/<date>_final_d5/` |
 | `/exam-forge:lecture 2` | a lecture on chapter 2, or on a topic: `/exam-forge:lecture "linear regression"` | `lectures/02-<slug>/index.html` |
 | `/exam-forge:video <topic>` | a narrated video on a chapter, a lecture or a topic | `videos/NN-<slug>/lecture.mp4` and `.srt` |
 
@@ -436,6 +436,19 @@ so the exam history stays valid.
 ```bash
 forge run exam final -d 5
 ```
+
+To restrict an exam to some chapters, to some sources of questions (`exams`: asked by past
+papers, `slides`: taught this year, never asked, `td`: from the exercise sheets) or to
+follow your own instructions, add the arguments; the quotes matter:
+
+```bash
+forge run exam final -d 8 --chapters 1,2 --instructions "more code, no figure in exercise 2"
+```
+
+The exam keeps the kind's structure (exercises, points, duration), and its themes and
+questions come only from those chapters, drawn from the papers of every kind. The scope is
+written under `scope:` in `spec.yaml` and checked by `forge verify`; the report says how
+each instruction was applied, or why not.
 
 `forge run exam [args]` runs the exam skill headless with `claude -p`, in the current
 folder. The run may use `forge` and `pdftoppm` commands and Claude's file tools, and may
@@ -479,7 +492,7 @@ The skills call these commands. You can also run them yourself.
 | `forge nb2txt <notebook.ipynb>` | a notebook as text, outputs dropped |
 | `forge course check <course>` | validate `course.yaml`, the manifest and `blueprint.json` |
 | `forge blueprint md <course>` | write `blueprint.md`, the readable version of the blueprint |
-| `forge exam stats <kind> [-d N]` | with `-d`, first the course's definition of difficulty N; then the real papers of that kind: structure, written/code mix, themes, pattern frequencies, and the patterns the last 3 exams use (exams being written included) |
+| `forge exam stats <kind> [-d N] [--chapters 1,2] [--sources exams,slides,td]` | with `-d`, first the course's definition of difficulty N; then the real papers of that kind (with `--chapters` or `--sources`: the patterns of those chapters from the papers of every kind, with their frequency per kind): structure, written/code mix, themes, pattern frequencies, and the patterns the last 3 exams use (exams being written included) |
 | `forge exam selfcheck <exam>` | static checks of an exam's `spec.yaml` and `exam.py`, before verify; with `--course`, also no out-of-scope pattern, and warnings about a past paper's wording or function names and library functions the course never shows |
 | `forge verify <exam>` | run every check, write `verify.log`, exit 1 on errors |
 | `forge exam sit <exam>` | a fresh `claude -p` sits the blank paper with only Read and Glob, outside the workspace; its answers are scored into `sit.json` and `sit.log`, each run kept as `sit-<k>.json` and `sit-<k>.log` (`--reply FILE` re-scores a saved reply) |
