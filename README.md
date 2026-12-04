@@ -473,7 +473,7 @@ runs), and may not run `forge run` again. It prints one line per step (`→ forg
 …`, then `✓` or `✗`), the skill's report, and what the run used:
 `tokens: 41.2k input (35.0k cached), 6.1k output · 12 min 47 s`, also saved in
 `run.json` in the exam folder (ingest: `course/run-ingest.json`) and in the exam's
-history entry. `--model sonnet` (or `opus`, or a full model name) picks the model;
+history entry; a last line `run: <path>` names that file. `--model sonnet` (or `opus`, or a full model name) picks the model;
 without it, your Claude Code default. Ctrl-C stops the run, writes no `run.json`, and
 cancels the exam folder it reserved unless the exam was already recorded. The lecture
 and video skills run `node`, `python3` or `ffmpeg` for their checks, so run them inside

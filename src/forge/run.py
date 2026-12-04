@@ -19,7 +19,9 @@ last successful ``forge history reserve|add <dir>`` named (a ``cancel`` forgets 
 At the end it prints the result text and one line of tokens and time, and writes
 ``run.json`` (``skill``, ``args``, ``model``, ``started``, ``seconds``, ``turns``,
 ``tokens``, ``is_error``) in the exam folder (ingest: ``run-ingest.json`` in the course
-pack), and copies tokens, seconds and model into the exam's history entry. Exit code:
+pack), and copies tokens, seconds and model into the exam's history entry. When it wrote
+the file, the last line is ``run: <its absolute path>`` (the terminal app reads the result
+from there). Exit code:
 claude's, 1 when the result says ``is_error``. SIGTERM, SIGINT or SIGHUP stops claude (its
 process group gets SIGTERM, then SIGKILL after ``KILL_AFTER`` seconds), writes nothing,
 cancels the exam's reservation if it is still only ``planned``, and exits 130; SIGINT and
@@ -324,24 +326,31 @@ def _write_json(path: Path, data: Mapping[str, Any]) -> None:
         raise
 
 
-def _record(skill: str, args: list[str], cwd: Path, progress: Progress, run: dict[str, Any]) -> None:
-    """Write ``run.json`` (ingest: ``run-ingest.json``) and the history entry's run fields."""
+def _record(skill: str, args: list[str], cwd: Path, progress: Progress, run: dict[str, Any]) -> Path | None:
+    """Write ``run.json`` (ingest: ``run-ingest.json``) and the history entry's run fields;
+    the absolute path of the file written, None when there was nowhere to write it."""
     from forge.exam import history
 
     if skill == "exam":
         if progress.exam_dir is None:
-            return
+            return None
         folder, name = cwd / progress.exam_dir, "run.json"
     else:
         folder, name = cwd / _course_arg(args), "run-ingest.json"
     if not folder.is_dir():
-        return
+        return None
+    target = Path(os.path.abspath(folder / name))
     try:
-        _write_json(folder / name, run)
-        if skill == "exam":
-            history.set_run(_history_file(cwd, progress), folder, run)
-    except (OSError, ValueError) as exc:
+        _write_json(target, run)
+    except OSError as exc:
         print(f"warning: {exc}", file=sys.stderr)
+        return None
+    if skill == "exam":
+        try:
+            history.set_run(_history_file(cwd, progress), folder, run)
+        except (OSError, ValueError) as exc:
+            print(f"warning: {exc}", file=sys.stderr)
+    return target
 
 
 def _cancel(cwd: Path, progress: Progress) -> None:
@@ -464,8 +473,10 @@ def run_skill(skill: str, args: list[str], cwd: Path, model: str | None = None) 
     if isinstance(text, str) and text.strip():
         print(text.rstrip(), flush=True)
     run = run_record(skill, args, progress.model or model or "", started, result, time.monotonic() - clock)
-    _record(skill, args, cwd, progress, run)
+    written = _record(skill, args, cwd, progress, run)
     print(summary_line(run["tokens"], run["seconds"]), flush=True)
+    if written is not None:
+        print(f"run: {written}", flush=True)
     if run["is_error"]:
         print(f"error: claude ended the run with an error ({result.get('subtype', 'error')})", file=sys.stderr)
         return 1
