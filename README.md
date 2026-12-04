@@ -18,8 +18,8 @@ typesets the PDFs and renders the lectures.
 squares follow.*
 
 The screenshots come from [`examples/toy-course/`](examples/toy-course/): STAT101 Basic
-Statistics, a small course written for this repository. It has three chapters and two past
-finals with corrections, and it is already ingested.
+Statistics, a small course written for this repository. It has three chapters, two past
+finals with corrections and three TD exercise sheets with theirs, and it is already ingested.
 
 ## What it makes
 
@@ -28,7 +28,9 @@ finals with corrections, and it is already ingested.
   questions, and draws themes and question patterns as often as they occur in the real
   papers. The contexts and the data are new. You get `sujet.pdf`, the blank paper,
   `corrige.pdf`, which has a solution box and a marking scheme under every question, and
-  `indices.pdf`, one hint per question for a student who is stuck.
+  `indices.pdf`, one hint per question for a student who is stuck. Difficulty goes from 1
+  to 10, and an exam can be restricted to some chapters, to some sources (past papers,
+  slides, TD sheets) or to your own instructions.
 - **Lectures.** `/exam-forge:lecture 2` turns chapter 2 into one self-contained HTML page.
   You step through it with the arrow keys: definitions, derivations line by line, worked
   exam questions, and interactive widgets such as the regression above. There are 15
@@ -61,6 +63,120 @@ This catches wrong arithmetic, mistyped numbers, broken reference code and some 
 prompts. It does not prove that the exam is good. Whether a question is clear, fair, at the right level and
 tests the right skill is Claude's judgment, not a proof. **Read the paper and the
 correction before you hand them out.**
+
+## The app
+
+`exam-forge` is a terminal app for the whole flow, so that you never type a `forge` command:
+you point it at your course folders, it builds the course pack, and it makes exams. It runs
+the same `forge run` and `forge` commands as the rest of this page, one at a time, and shows
+what they print. You need the [requirements](#requirements) below and Claude Code, logged in.
+
+**Install it** with the `tui` extra (Textual), as a command:
+
+```bash
+uv tool install --force 'exam-forge[tui] @ git+https://github.com/ObvMamut/exam-forge'
+```
+
+or, from a clone, `uv tool install --editable '.[tui]'` (the command follows your edits to
+the clone). Both install `exam-forge` and `forge`, replacing a `forge` installed before. To
+stay inside a clone instead of installing, run `uv sync --extra tui` in it, then
+`uv run --project <clone> exam-forge` from your course folder (`--project` does not change
+the folder). `forge tui` opens the same app, and prints one line saying what to install when
+Textual is missing.
+
+**Open it in your course folder**, the folder that holds your PDFs and where `course/` and
+`exams/` are written:
+
+```bash
+cd ~/my-course
+exam-forge
+```
+
+It opens on the Exams tab when `course/` holds a pack, on Sources when it does not. Tabs:
+`F1` Sources, `F2` Exams, `F3` History; `Ctrl+G` generates from anywhere; `Ctrl+Q` quits.
+
+1. **Sources.** Three lines: *Lectures* (notes, slides, labs), *Past exams* (past papers with
+   their corrections) and *TD sheets* (exercise sheets with their corrections). Each takes
+   folders or files, separated by `;` (press Enter), or **Browse** to pick them. The table lists every PDF and
+   notebook with its status since the last build: `new`, `changed`, `unchanged` or `removed`.
+   **Build course index** asks first (it reads the new and changed files with Claude, on your
+   subscription, and can take a large part of a weekly limit), then runs `forge run ingest`
+   with your folders and `forge index build`, and ends with the chapters it found and how many
+   patterns each has. Later builds read only what is `new` or `changed`. The *Model* line
+   (default, `sonnet` or `opus`) is the model every run asks for.
+2. **Exams.** Pick the kind (`final`, `midterm`...), tick the chapters and the sources to
+   draw from (none ticked: all), set the difficulty with `-` and `+` (1 to 10; the course's
+   definition of the level is shown beside it), add instructions in your own words, and press
+   **Generate**. The line `$ forge run exam final -d 8 --chapters 1 ...` under the form is
+   the command it will run. *Blind sit* is on by default: a second, fresh Claude sits the paper
+   and its answers are scored (turn it off to skip that step). While it runs you see one line
+   per step. At the end, a card gives the exam folder, the verify line, the blind sit's counts
+   and the tokens, with buttons to open `sujet.pdf`, `corrige.pdf`, `indices.pdf` and the
+   folder.
+3. **History.** Every exam of `exams/history.json`, newest first: date, kind, difficulty
+   (`d8/10`), chapters, whether it was sat, tokens in and out, minutes. `Enter` opens its folder.
+
+```
+ Sources  [Exams]  History
+ Kind          final
+ Chapters      None ticked: every chapter.
+               [ ] 1. Mean and variance   [x] 2. Simple linear regression   [ ] 3. ...
+ Draw from     None ticked: every source.
+               [x] Past exams   [ ] TD sheets
+ Difficulty    [ - ]  8/10  [ + ]   Multi-step derivations, results not given ...
+ Instructions  more code, no figure in exercise 2
+ Blind sit     [on]   Model  default   Seed  random
+ $ forge run exam final -d 8 --chapters 2 --sources exams --instructions "more code, ..."
+ [ Generate ]                                       ^q Quit  f1 Sources  f2 Exams  f3 History
+```
+
+**The workspace file.** The app remembers your folders and your model in `exam-forge.yaml`,
+which it writes in your course folder the first time you change one of them. A role is one path or a list of paths (folders or files,
+relative to the folder when inside it):
+
+```yaml
+lectures: [pdfs/slides, pdfs/notes.pdf]
+exams: [pdfs/papers]
+td: [td]
+course: course      # where the course pack is
+model: ""           # "" is your Claude Code default; sonnet or opus
+```
+
+A file that is not a workspace stops the app with one line and is left as it is.
+
+**A pack built before `sources/inputs.json` existed** (before the folders had roles) has no
+record of the files it was built from, so every file shows as `new` and a Build would read
+the whole course again. When the pack was built from the files you gave, press **Mark the
+current files as indexed** instead: it runs `forge sources record` and the files show as
+`unchanged`; from then on a Build reads only what changes. It records whatever the roles list
+now, so give exactly the files the pack was built from.
+
+**What a run costs, and where it shows.** A Build and a Generate are Claude Code sessions on
+your subscription, within its usage limits: nothing else is charged. A Build reads every new
+or changed document, so the first one is the largest step; a Generate on the toy course takes
+about 12 minutes. The numbers are shown, never estimated: the last lines of the log, and the
+result card, give `tokens: 41.2k input (35.0k cached), 6.1k output · 12 min 47 s` (input
+includes the cached tokens). The same figures are saved in `run.json` in the exam folder
+(`course/run-ingest.json` for a Build), in the History tab, and in the exam's entry of
+`history.json`. They count the session that wrote the exam; the blind sit is another session
+and is not counted. Choose a smaller scope (a chapter, one source) to make a run shorter.
+
+**Cancel.** **Cancel** in the run view, or `Ctrl+Q` and its confirmation, stops the run. The
+exam folder it reserved is removed unless the exam was already recorded, no `run.json` is
+written, and an interrupted Build keeps the old record of the files, so the next one starts
+again from it.
+
+**Try it on the toy course.** Copy it out of the checkout (see below), write the file below
+as `exam-forge.yaml` in the copy and run `exam-forge`. It opens on Exams, with the pack's three
+chapters and, under *Draw from*, past exams and TD sheets. The toy pack is of the kind above,
+built before the record existed: on Sources, **Mark the current files as indexed** records the
+three PDFs, and the table shows them `unchanged`.
+
+```yaml
+lectures: [course.pdf]
+exams: [annales.pdf]
+td: [td.pdf]
+```
 
 ## Requirements
 
@@ -416,6 +532,19 @@ forge run exam final -d 2
 This writes `exams/<date>_final_d2/` with `sujet.pdf`, `corrige.pdf`, `indices.pdf`,
 `verify.log`, which starts with `OK:`, and `sit.log`, the blind sit's scores. On the toy course, one run took about 12 minutes.
 
+The toy course has TD sheets (`td.pdf`, typeset from `src/td.tex`), so the other features
+can be tried on it too. These commands only read the pack, so they cost nothing:
+
+```bash
+forge exam stats final --sources td      # what the three sheets add: three skills no paper asks
+forge exam brief final --chapters 3      # what the exam skill plans from, for chapter 3
+forge index build                        # the search index, course/index/ (not committed)
+forge search "margin of error" --kinds td -k 2
+```
+
+A scoped exam: `forge run exam final -d 8 --chapters 3 --sources exams,td`. The app of the
+previous section does all of this with buttons.
+
 ## Usage
 
 Work in a folder that holds your course PDFs. Claude writes everything there.
@@ -504,7 +633,8 @@ its own way (in its own language). `forge exam brief <kind> -d 8` and `forge exa
 <kind> -d 8` print the course's definition of a level. A course pack that still has the older five-level map keeps working:
 `forge course check` warns, and each level of 1 to 10 is read from the nearest old entry.
 Exams written on the older 1-5 scale keep their level: `spec.yaml` has `scale: 10` for the
-new scale and no `scale` for the old one.
+new scale and no `scale` for the old one. See the [change note](#change-notes) to move an
+existing course to ten levels.
 
 ### The `forge` CLI
 
@@ -529,8 +659,9 @@ The skills call these commands. You can also run them yourself.
 | `forge verify <exam>` | run every check, write `verify.log`, exit 1 on errors |
 | `forge exam sit <exam>` | a fresh `claude -p` sits the blank paper with only Read and Glob, outside the workspace; its answers are scored into `sit.json` and `sit.log`, each run kept as `sit-<k>.json` and `sit-<k>.log` (`--reply FILE` re-scores a saved reply) |
 | `forge render <exam>` | compile `sujet.pdf`, `corrige.pdf` and `indices.pdf`; refuses an exam unless the last `forge verify` passed on the same sources, course and values |
-| `forge history reserve <exam> ... -d N [--scale 10]`, `forge history cancel <exam>`, `forge history add <exam>`, `forge history recent` | reserve the directory and the plan of an exam being written, drop a plan, record generated exams, list the recent ones |
-| `forge run [--model NAME] exam\|ingest [args]` | run the exam or ingest skill headless with `claude -p`; progress, tokens and time (`run.json`) |
+| `forge history reserve <exam> ... -d N [--scale 10] [--chapters 1,2] [--sources ...]`, `forge history cancel <exam>`, `forge history add <exam>`, `forge history recent` | reserve the directory and the plan of an exam being written, drop a plan, record generated exams, list the recent ones |
+| `forge run [--model NAME] exam\|ingest [args]` | run the exam or ingest skill headless with `claude -p`; progress, tokens and time (`run.json`); everything after `exam` or `ingest` goes to the skill, so `forge run exam --help` starts a real run: ask `forge run --help` |
+| `forge tui`, `exam-forge` | open the terminal app in this folder (Sources, Exams, History); needs the `tui` extra, see [The app](#the-app) |
 | `forge lecture build <dir>` | build `index.html` from `lecture.json` |
 | `forge lecture gallery <outdir> [--lang en\|fr]` | a page showing every widget with its defaults (default: English) |
 | `forge lecture check <dir> [--course DIR] [--people FILE] [--shots DIR] [--size WxH]` | the checks of a built lecture, one line each: `widgets` (each viz step's params, an unknown one included), `sources` (no person of the course named), `refs` (every slide reference is a page the course pack keeps), `links` (nothing loaded from the network), `page` (steps through the page in headless Chromium at 1280×900 and 1024×700, or each `--size` given: blocks too wide, widget text crossing its drawing's edge or under 10 px, steps over two screens tall); `--shots` keeps a screenshot of every state, one folder per size |
@@ -632,12 +763,38 @@ to API billing or another provider (`ANTHROPIC_*`, `CLAUDE_CODE_USE_*`,
 `CLAUDE_CODE_API_KEY_*`), so a key left in your shell is not used. It cannot change your
 settings files: if they set an `apiKeyHelper` or an API key, Claude Code uses it.
 `forge exam sit` also runs `claude -p` on your subscription, the same way: one call per
-sit.
+sit. A `forge run` prints what it used (`tokens: ... · 12 min 47 s`) and saves it in
+`run.json`; the blind sit's own session is not in that figure.
 
 Everything else is free and runs on your machine: the checks, XeLaTeX, the lecture
 build, manim, piper and faster-whisper.
 
 ## Change notes
+
+**Difficulty on ten levels, scoped exams, TD sheets (the app release).** For a course you
+already ingested:
+
+- *Difficulty.* `-d` now goes from 1 to 10. A `course.yaml` with the old five-level
+  `difficulty` map keeps working: `forge course check` prints a warning, and a level of 1
+  to 10 reads the nearest old entry (`-d 9` reads the old level 5, then adds the 10-level
+  wording that goes beyond it). To migrate, replace the map with ten entries, 1 to 10, where
+  5 is "like the real papers" (the toy course's `course.yaml` has them; write them in your
+  course's language): your five old texts fit the levels 1, 3, 5, 7 and 8, and you write the
+  levels between them. `forge course check` then prints no warning. Any other set of keys is
+  an error.
+- *Old exams* keep their number: an exam folder whose `spec.yaml` has no `scale` is on the
+  old 1-5 scale and verifies, renders and lists as before; its `history.json` entry shows as
+  `d3/5`. New exams write `scale: 10`.
+- *TD sheets* are a new document kind (`td`, `td_correction`) and a source of questions. A
+  pack without them loads unchanged; add them with `/exam-forge:ingest --td <folder>`.
+- *Scoped exams* (`--chapters`, `--sources`, `--instructions`) are new options; an exam
+  without them is written as before.
+- *Ingest by folder role* records the files it read in `sources/inputs.json`. A pack built
+  without it still works; the app offers **Mark the current files as indexed**, and the
+  first `forge run ingest --lectures ... --exams ...` on such a pack reads all of the files
+  again.
+- *The search index* (`course/index/`) is built by `forge index build`, which the exam skill
+  runs first; it is generated output, so keep it out of git.
 
 **Lecture widgets and player (v2).** Defaults a lecture may notice:
 
