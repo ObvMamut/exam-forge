@@ -25,8 +25,8 @@ Chunks, by the doc's kind:
 A chunk over ``MAX_WORDS`` words is cut into windows of ``WINDOW`` words, ``OVERLAP`` of them
 shared with the next window. A chunk's text is the doc's with trailing spaces, runs of blank
 lines and the indent all its lines share removed, runs of three spaces or more inside a line
-(``pdftotext -layout`` columns) shortened to two and, except in a lab, indents cut to
-``MAX_INDENT`` spaces (centred titles).
+(``pdftotext -layout`` columns) shortened to two. Indents are otherwise kept: they are the
+code's (``forge search`` serves code as the course printed it).
 
 ``chapters``: the doc's ``meta.chapter`` when it has one; for an item of a paper or a sheet,
 the chapters of the patterns whose occurrence (or ``td_ref``) names that item (added to the
@@ -61,10 +61,9 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from forge.course import Course
 
-VERSION = 1  # bump when the chunks or the tokens change: an index of another version is stale
+VERSION = 2  # bump when the chunks or the tokens change: an index of another version is stale (2: indents kept)
 K1, B = 1.5, 0.75
 MAX_WORDS, WINDOW, OVERLAP = 400, 300, 50
-MAX_INDENT = 8  # spaces of indent kept in a chunk of a PDF's text (see _clean)
 STALE = "index missing or stale: run forge index build"
 INDEX_DIR = "index"
 PAGE_KINDS = ("slides", "chapter")
@@ -214,10 +213,9 @@ def _blocks(text: str) -> list[_Unit]:
     ]
 
 
-def _clean(raw: str, kind: str) -> str:
+def _clean(raw: str) -> str:
     """Trailing spaces, runs of blank lines and the shared indent removed; runs of three spaces
-    or more inside a line shortened to two; except in a lab (a notebook, whose indents are code),
-    every indent cut to ``MAX_INDENT`` spaces (a centred title of ``pdftotext -layout``)."""
+    or more inside a line shortened to two. Every other indent is kept as it is: it may be code."""
     out: list[str] = []
     for line in raw.split("\n"):
         line = line.rstrip()
@@ -226,14 +224,7 @@ def _clean(raw: str, kind: str) -> str:
     while out and not out[-1]:
         out.pop()
     indent = min((len(ln) - len(ln.lstrip(" ")) for ln in out if ln), default=0)
-    cleaned = []
-    for line in out:
-        body = line[indent:].lstrip(" ")
-        lead = len(line) - indent - len(body)
-        if kind != "lab":
-            lead = min(lead, MAX_INDENT)
-        cleaned.append(" " * lead + _INNER_SPACES.sub("  ", body))
-    return "\n".join(cleaned)
+    return "\n".join(_INNER_SPACES.sub("  ", ln[indent:]) for ln in out)
 
 
 def _windows(unit: _Unit) -> list[tuple[str, str]]:
@@ -370,7 +361,7 @@ def chunk_course(course: Course) -> tuple[list[Chunk], list[str]]:
         n = 0
         for unit in split_doc(path.read_text(encoding="utf-8"), doc.kind):
             for loc, raw in _windows(unit):
-                text = _clean(raw, doc.kind)
+                text = _clean(raw)
                 if not text:
                     continue
                 n += 1

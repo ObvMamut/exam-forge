@@ -120,11 +120,42 @@ def test_chunk_paper_by_item_with_intro(pack):
     assert [c.loc for c in chunks] == [
         "header", "Exercice 1", "Question 1.1", "Code 1.2", "Exercise 2", "Question 2.1", "Q 2.2"]
     header, intro, q11, code, *_ = chunks
-    assert header.text == " " * 8 + "STAT101 - Final examination\nCalculator allowed."  # a centring indent cut to 8
+    assert header.text == " " * 22 + "STAT101 - Final examination\nCalculator allowed."  # indents kept
     assert intro.text.startswith("Exercice 1 : Estimation  8 pt.\nA factory")  # the column gap shortened
     assert "Question 1.1" not in intro.text
     assert "is no heading" in q11.text  # a sentence starting "Question 1.1 shows" stays in the item
     assert code.text.endswith("def mean_weight(w):\n    return sum(w) / len(w)")  # indent kept
+
+
+NESTED = """\
+          def count_positive(rows):
+              n = 0
+              for row in rows:
+                  for x in row:
+                      if x > 0:
+                          n += 1
+                  print(n)
+              return n
+"""
+
+
+@pytest.mark.parametrize("kind", ["slides", "td_correction", "exam_correction", "lab"])
+def test_chunk_keeps_code_indentation(tmp_path, kind):
+    """Code nested four levels deep, then lines back at outer levels, comes back as printed: only
+    the indent all its lines share is removed (a cap on indents would rewrite the Python)."""
+    head = {"slides": "--- page 3 ---\nCounting\n", "lab": "Counting\n\n"}.get(kind, "Code 1.1 (1 pt.) : Count.\n")
+    meta = {"chapter": 1, "sheet": "td-01"} if kind == "td_correction" else {"chapter": 1}
+    docs = {"doc": (kind, meta, head + NESTED)}
+    if kind == "td_correction":
+        docs["td-01"] = ("td", {"chapter": 1}, "Exercice 1 : Count.\n")
+    course = make_pack(tmp_path, docs, [])
+    [chunk] = chunks_of(course, "doc")
+    lines = chunk.text.splitlines()
+    code = lines[next(i for i, line in enumerate(lines) if "def count_positive" in line):]
+    base = len(code[0]) - len(code[0].lstrip())
+    assert all(line.startswith(" " * base) for line in code)
+    assert [line[base:] for line in code] == [line[10:] for line in NESTED.splitlines()]
+    assert [len(line) - len(line.lstrip()) - base for line in code] == [0, 4, 4, 8, 12, 16, 8, 4]
 
 
 def test_chunk_long_text_windows(tmp_path):
@@ -263,7 +294,7 @@ def test_index_build_on_toy_course(tmp_path, capsys):
     code, out, _ = run(capsys, "index", "build", "--course", str(course))
     assert code == 0 and out.startswith(f"{course / 'index'}: 51 chunks in ")
     meta = json.loads((course / "index" / "meta.json").read_text(encoding="utf-8"))
-    assert meta["version"] == 1 and meta["chunks"] == 51 and meta["chapters"] == [1, 2, 3]
+    assert meta["version"] == 2 and meta["chunks"] == 51 and meta["chapters"] == [1, 2, 3]
     assert set(meta["sha256"]) == {f"sources/docs/{p.name}" for p in (course / "sources" / "docs").glob("*.txt")} | {
         "blueprint.json", "sources/manifest.yaml"}
     assert meta["avgdl"] > 0 and meta["df"]["variance"] >= 2
