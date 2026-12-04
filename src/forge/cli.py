@@ -41,7 +41,7 @@ COMMANDS: tuple[tuple[str, str, str], ...] = (
         "compile sujet.pdf, corrige.pdf and indices.pdf (hints) of an exam with XeLaTeX",
     ),
     ("history", "forge.exam.history", "record generated exams and list the recent ones"),
-    ("run", "forge.run", "run the exam skill headless with claude -p (e.g. forge run exam final -d 3)"),
+    ("run", "forge.run", "run the exam or ingest skill headless with claude -p (e.g. forge run exam final -d 3)"),
     ("exam", "forge.exam.commands", "helpers of the exam skill: stats of the real papers, selfcheck, sit"),
 )
 
