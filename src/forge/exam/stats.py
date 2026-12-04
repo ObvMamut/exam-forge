@@ -10,7 +10,8 @@ marked with the exams using it, planned ones (``forge history reserve``) include
 
 With ``chapters`` and/or ``sources`` (a scoped exam) the kind's structure stays, and the
 themes and patterns are those of the scoped chapters, from the papers of every kind plus the
-patterns the slides and the TDs add, each with its frequency per kind.
+patterns the slides and the TDs add, each with its frequency per kind. A pattern that exercise
+sheets practise (``td_refs``) ends its line with ``TD: n``; the TDs never count in a frequency.
 """
 
 from __future__ import annotations
@@ -129,6 +130,7 @@ def report(
         out += ["", "patterns (papers with it / papers, kind, chapter, id, items, mean points"
                 + (", used by the last exams" if last else "") + "):"]
         rows = []
+        td_marks = {p.id: f"  TD: {len(p.td_refs)}" for p in bp.patterns if p.td_refs}
         for p in bp.patterns:
             occ = [o for o in p.occurrences if o.doc in papers]
             if occ:
@@ -136,7 +138,7 @@ def report(
                 rows.append((len({o.doc for o in occ}), p.kind, p.chapter, p.id, len(occ), mean_pts))
         for k, pkind, chapter, pid, count, mean_pts in sorted(rows, key=lambda r: (-r[0], r[2], r[3])):
             mark = f"  used: {', '.join(used[pid])}" if used.get(pid) else ""
-            out.append(f"  {k}/{n}  {pkind:<8}  ch{chapter:<3} {pid:<44} {count} items  ~{mean_pts:g} pt{mark}")
+            out.append(f"  {k}/{n}  {pkind:<8}  ch{chapter:<3} {pid:<44} {count} items  ~{mean_pts:g} pt{td_marks.get(pid, '')}{mark}")
         if last:
             out.append("  last exams (newest first): " + ", ".join(
                 e.dir + (" (planned)" if e.planned else "") for e in last))
@@ -147,10 +149,12 @@ def report(
         info = info_of.get(ch)
         patterns = [p for p in bp.patterns if p.chapter == ch]
         taught = [p.id for p in patterns if p.source == "slides" and not p.out_of_scope]
+        tds = [p.id for p in patterns if p.source == "td" and not p.out_of_scope]
         unslid = [p.id for p in patterns if not p.in_slides]
         topics = (info.out_of_scope if info else []) + [f"pattern {p.id}" for p in patterns if p.out_of_scope]
         lists = [
             ("taught this year, never asked", ", ".join(taught)),
+            ("only in the TDs", ", ".join(tds)),
             ("not in this year's slides", ", ".join(unslid)),
             ("out of scope", "; ".join(topics)),
         ]
@@ -199,8 +203,9 @@ def _scoped_patterns(
             freq = "no paper"
         occ = p.occurrences
         extra = f"  {len(occ)} items  ~{sum(o.points for o in occ) / len(occ):g} pt" if occ else ""
+        td = f"  TD: {len(p.td_refs)}" if p.td_refs else ""
         mark = f"  used: {', '.join(used[p.id])}" if used.get(p.id) else ""
-        out.append(f"  ch{p.chapter:<3} {p.kind:<8}  {p.id:<44} {freq}{extra}{mark}")
+        out.append(f"  ch{p.chapter:<3} {p.kind:<8}  {p.id:<44} {freq}{extra}{td}{mark}")
     if last:
         out.append("  last exams (newest first): " + ", ".join(
             e.dir + (" (planned)" if e.planned else "") for e in last))

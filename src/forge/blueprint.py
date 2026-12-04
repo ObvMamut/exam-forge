@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from forge.course import Course
 
 _KEBAB = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+TD_KINDS = ("td", "td_correction")  # an exercise sheet and its correction: what a td_ref names
 
 
 class Occurrence(BaseModel):
@@ -36,8 +37,12 @@ class Occurrence(BaseModel):
 class Pattern(BaseModel):
     """One skill a student must have.
 
-    ``source`` is ``exams`` for a skill the past papers ask (its ``occurrences``) and
-    ``slides`` for one this year's slides teach but no paper asks (no occurrences).
+    ``source`` is ``exams`` for a skill the past papers ask (its ``occurrences``),
+    ``slides`` for one this year's slides teach but no paper asks (no occurrences) and ``td``
+    for one only the exercise sheets practise (no occurrences, at least one ``td_ref``).
+    ``td_refs`` are the sheet exercises that practise the skill, whatever its source:
+    ``"<doc id>#<exercise number as printed>"``, e.g. ``"td-03#2"`` or ``"td-03#4b"``, the doc
+    a ``td`` or ``td_correction`` of the manifest. They never count in a paper frequency.
     ``in_slides`` is false when no slide teaches it; ``out_of_scope`` marks a skill the
     course no longer covers.
     """
@@ -51,7 +56,8 @@ class Pattern(BaseModel):
     occurrences: list[Occurrence] = Field(default_factory=list)
     pitfalls: list[str] = Field(default_factory=list)
     refs: list[str] = Field(default_factory=list)
-    source: Literal["exams", "slides"] = "exams"
+    source: Literal["exams", "slides", "td"] = "exams"
+    td_refs: list[str] = Field(default_factory=list)
     in_slides: bool = True
     out_of_scope: bool = False
 
@@ -120,8 +126,27 @@ def validate_blueprint(bp: Blueprint, course: Course) -> list[str]:
                 f"pattern {p.id!r} has source 'slides' but lists occurrences: "
                 "a slides pattern is one no paper asks"
             )
+        if p.source == "td":
+            if p.occurrences:
+                errors.append(
+                    f"pattern {p.id!r} has source 'td' but lists occurrences: "
+                    "a td pattern is one no paper asks"
+                )
+            if not p.td_refs:
+                errors.append(f"pattern {p.id!r} has source 'td' but no td_ref (an exercise of a sheet)")
         for occ in p.occurrences:
             check_doc(occ.doc, f"pattern {p.id!r} occurrence {occ.item}")
+        for ref in p.td_refs:
+            where = f"pattern {p.id!r} td_ref {ref!r}"
+            doc, sep, label = ref.partition("#")
+            if not sep or not doc:
+                errors.append(f"{where}: write '<doc id>#<exercise number>' (a doc id, then '#')")
+            elif doc not in kinds:
+                errors.append(f"{where}: unknown doc id {doc!r}")
+            elif kinds[doc] not in TD_KINDS:
+                errors.append(f"{where}: doc {doc!r} is a {kinds[doc]!r}, expected a td or td_correction")
+            if sep and (not label or " " in label):
+                errors.append(f"{where}: the exercise label must be non-empty and have no space")
     for t in bp.exercise_themes:
         for doc in t.occurrences:
             check_doc(doc, f"theme {t.id!r}")
@@ -163,14 +188,14 @@ def frequency(
     """(# exams of ``exam_kind`` containing the pattern, # exams of that kind).
 
     An exam is an exam_correction doc whose ``meta['exam_kind']`` equals
-    ``exam_kind``; several occurrences in one exam count once. A ``slides`` pattern
-    is in none.
+    ``exam_kind``; several occurrences in one exam count once. A ``slides`` or ``td``
+    pattern is in none; ``td_refs`` count for nothing.
     """
     pattern = next((p for p in bp.patterns if p.id == pattern_id), None)
     if pattern is None:
         raise ValueError(f"unknown pattern id {pattern_id!r}")
     exams = {doc for doc, k in _corrections(course).items() if k == exam_kind}
-    if pattern.source == "slides":
+    if pattern.source != "exams":
         return 0, len(exams)
     hits = {o.doc for o in pattern.occurrences} & exams
     return len(hits), len(exams)
@@ -191,7 +216,7 @@ def render_markdown(bp: Blueprint, course: Course) -> str:
 
     Within a chapter, patterns are ranked by their frequency in the kind with the
     most papers (``exam_kinds``). After them come, each only when non-empty, the
-    chapter's "Notation", "Taught, never asked" (its ``slides`` patterns) and "Out of
+    chapter's "Notation", "Taught, never asked" (its ``slides`` and ``td`` patterns) and "Out of
     scope" (its ``out_of_scope`` topics, then its ``out_of_scope`` patterns).
     """
     chapters = {c.n: c for c in bp.chapters}
@@ -208,7 +233,7 @@ def render_markdown(bp: Blueprint, course: Course) -> str:
         out += [heading, ""]
         counts = {p.id: [frequency(bp, course, p.id, k) for k in kinds] for p in patterns}
         asked = [p for p in patterns if p.source == "exams" and not p.out_of_scope]
-        taught = [p for p in patterns if p.source == "slides" and not p.out_of_scope]
+        taught = [p for p in patterns if p.source != "exams" and not p.out_of_scope]
         dropped = [p for p in patterns if p.out_of_scope]
         notation = chapter.notation if chapter else []
         topics = chapter.out_of_scope if chapter else []
@@ -240,9 +265,13 @@ def _pattern_line(p: Pattern, kinds: list[str], counts: list[tuple[int, int]]) -
     line = f"- **{p.title}** ({p.kind.capitalize()})"
     if p.source == "exams" and kinds:
         line += " " + " · ".join(f"{k} {hits}/{total}" for k, (hits, total) in zip(kinds, counts))
+    if p.source == "td":
+        line += " · td"
     if p.occurrences:
         mean = sum(o.points for o in p.occurrences) / len(p.occurrences)
         line += f" · ~{_fmt_points(mean)} pt"
+    if p.td_refs:
+        line += f" · TD: {len(p.td_refs)}"
     if not p.in_slides:
         line += " · not in this year's slides"
     if p.pitfalls:

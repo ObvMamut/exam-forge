@@ -10,10 +10,10 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from forge.blueprint import Blueprint, validate_blueprint
+from forge.blueprint import TD_KINDS, Blueprint, validate_blueprint
 
 DocKind = Literal[
-    "exam_subject", "exam_correction", "chapter", "slides", "refcard", "lab", "other"
+    "exam_subject", "exam_correction", "chapter", "slides", "refcard", "lab", "td", "td_correction", "other"
 ]
 
 _DOC_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -130,6 +130,11 @@ class SourceDoc(BaseModel):
                     f"doc {self.id!r}: invalid page range {first}-{last} "
                     "(inclusive, 1-based, first <= last)"
                 )
+        if self.kind in TD_KINDS:
+            if not re.fullmatch(r"\d+", self.meta.get("chapter", "")):
+                raise ValueError(f"doc {self.id!r}: a {self.kind} needs meta 'chapter' (its chapter number)")
+            if self.kind == "td_correction" and not self.meta.get("sheet", "").strip():
+                raise ValueError(f"doc {self.id!r}: a td_correction needs meta 'sheet' (the id of its td doc)")
         return self
 
 
@@ -144,6 +149,15 @@ class SourceManifest(BaseModel):
             if doc.id in seen:
                 raise ValueError(f"duplicate doc id {doc.id!r} in manifest")
             seen.add(doc.id)
+        kinds = {doc.id: doc.kind for doc in self.docs}
+        for doc in self.docs:
+            if doc.kind != "td_correction":
+                continue
+            sheet = doc.meta["sheet"]
+            if sheet not in kinds:
+                raise ValueError(f"doc {doc.id!r}: meta sheet {sheet!r} is not a doc of the manifest")
+            if kinds[sheet] != "td":
+                raise ValueError(f"doc {doc.id!r}: meta sheet {sheet!r} is a {kinds[sheet]!r}, not a td doc")
         return self
 
 
