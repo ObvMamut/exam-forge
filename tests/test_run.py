@@ -513,3 +513,13 @@ def test_ingest_takes_folder_arguments_as_one_prompt():
     assert command[2] == "/exam-forge:ingest --lectures 'my notes' --exams annales --td tds"
     for rule in ("Bash(forge sources scan *)", "Bash(forge sources record *)"):
         assert rule in command
+
+
+def test_ingest_passes_repeated_roles_and_files_through_unchanged(claude, capsys):
+    """Roles can share a folder: each option repeated, a file as well as a folder."""
+    claude.stream(init(), result())
+    args = ["--lectures", "pdfs/slides", "--lectures", "pdfs/notes.pdf", "--exams", "pdfs/papers.pdf",
+            "--course", "course"]
+    assert main(["run", "ingest", *args]) == 0
+    [call] = claude.calls()
+    assert call["argv"][1] == "/exam-forge:ingest " + " ".join(args)

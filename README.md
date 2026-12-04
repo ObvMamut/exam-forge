@@ -433,10 +433,12 @@ so the exam history stays valid.
 
 It also takes the three folders of a course by role, `--lectures DIR` (notes, slides,
 labs), `--exams DIR` (past papers with their corrections) and `--td DIR` (TD exercise
-sheets with their corrections), each optional:
+sheets with their corrections), each optional. Each option may repeat and name a file as
+well as a folder, for roles that share a folder:
 
 ```bash
 forge run ingest --lectures lectures --exams annales --td tds
+forge run ingest --lectures pdfs/slides --lectures pdfs/notes.pdf --exams pdfs/papers.pdf
 ```
 
 The folder gives each file a strong hint of what it is. The run starts with
@@ -515,8 +517,8 @@ The skills call these commands. You can also run them yourself.
 | `forge nb2txt <notebook.ipynb>` | a notebook as text, outputs dropped |
 | `forge course check <course>` | validate `course.yaml`, the manifest and `blueprint.json` |
 | `forge blueprint md <course>` | write `blueprint.md`, the readable version of the blueprint |
-| `forge sources scan [--course DIR] [--lectures DIR] [--exams DIR] [--td DIR] [--json]` | every PDF and notebook under the folders with its role and its status against `sources/inputs.json`: `new`, `changed`, `unchanged`, or `removed` (recorded, gone from a folder given now) |
-| `forge sources record [--course DIR] [--lectures DIR] [--exams DIR] [--td DIR]` | write `sources/inputs.json` (path, role, sha256) from the folders; the ingest skill's last step; the roles not given keep their entries |
+| `forge sources scan [--course DIR] [--lectures PATH]... [--exams PATH]... [--td PATH]... [--json]` | every PDF and notebook under the folders (or the files) given with its role and its status against `sources/inputs.json`: `new`, `changed`, `unchanged`, or `removed` (recorded, gone from a folder given now); each option repeats and takes a folder or a file |
+| `forge sources record [--course DIR] [--lectures PATH]... [--exams PATH]... [--td PATH]...` | write `sources/inputs.json` (path, role, sha256) from the folders and files; the ingest skill's last step; the roles not given keep their entries |
 | `forge blueprint inventory <tsv> [--course DIR]` | check the ingest skill's item inventory (doc, item, points, kind): points and missing numbers per exercise; with `--course`, that each item is exactly one occurrence of a pattern of its kind |
 | `forge exam brief <kind> [-d N] [--chapters 1,2] [--sources exams,slides,td]` | everything the exam skill plans from, in one printout: the course's language, the definition of difficulty N, the structure of the real papers of that kind (as `forge exam stats`), the scope and its themes, the candidate patterns with their frequency per kind, description, first three pitfalls and refs, each chapter's notation and out-of-scope topics, and the docs to read whole; it reads the blueprint, never the search index |
 | `forge index build [--course DIR] [--force]` | cut every document of the course pack into chunks (a slide page, a past paper's or a TD sheet's exercise or item, a block of a lab) with their chapters and write the search index, `course/index/`; it says `up to date` and writes nothing when no document, `blueprint.json` or manifest changed |

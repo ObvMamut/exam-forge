@@ -18,14 +18,16 @@ The blueprint is the product. Exam generation samples exercise themes and questi
 patterns by how often they occur in the past papers, so a blueprint that misses items or
 splits one skill into five patterns produces exams that do not look like the real ones.
 
-**Arguments:** `<pdf | notebook folder>... [--lectures <dir>] [--exams <dir>] [--td <dir>]
-[--course <dir>]`. The course pack is `course/` in the current directory unless `--course`
-names another directory. With no inputs, use the PDFs in the current directory and say
-which ones you took.
+**Arguments:** `<pdf | notebook folder>... [--lectures <dir|file>]... [--exams <dir|file>]...
+[--td <dir|file>]... [--course <dir>]`. The course pack is `course/` in the current directory
+unless `--course` names another directory. With no inputs, use the PDFs in the current
+directory and say which ones you took.
 
 **Folders by role.** `--lectures` holds the lecture notes, slides and lab notebooks,
 `--exams` the past papers and their corrections, `--td` the TD exercise sheets and their
-corrections; each may be absent. A file found under one of them has a **role**, a strong
+corrections; each may be absent, and each may be given several times, naming a folder or a
+single file (`--lectures slides --lectures notes.pdf --exams papers.pdf`: notes and papers
+share a folder). A file found under one of them has a **role**, a strong
 hint of its kind (table in step 2): lectures give `chapter`, `slides`, `lab` or `refcard`;
 exams give `exam_subject` or `exam_correction`; td gives `td` or `td_correction`. Read the
 file anyway: a mismatch (a correction in the lectures folder) is yours to settle and
@@ -80,7 +82,8 @@ change frequencies (with folders by role, step 0b says which files you read agai
 ### 0b. Folders by role: what is new?
 
 Only with `--lectures`, `--exams` or `--td`. List what the folders hold and what changed
-since the last run, giving only the options you were given:
+since the last run, giving exactly the options you were given (each as many times, with
+the same folders and files):
 
 ```bash
 forge sources scan --course <course> --lectures <dir> --exams <dir> --td <dir>
@@ -524,8 +527,9 @@ and the report are done: record the folders so the next run reads only what chan
 forge sources record --course <course> --lectures <dir> --exams <dir> --td <dir>
 ```
 
-Give only the options you were given. It writes `<course>/sources/inputs.json`; a run
-that stopped before this step leaves the old record, and the next run starts again from it.
+Give exactly the options you were given, as in step 0b. It writes
+`<course>/sources/inputs.json`; a run that stopped before this step leaves the old record,
+and the next run starts again from it.
 
 ## Common mistakes
 

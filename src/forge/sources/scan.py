@@ -1,9 +1,11 @@
 """``forge sources``: the folders a course is ingested from, by role, and what changed in them.
 
-A course is made of three kinds of folder: the lectures (notes, slides, labs), the past exams
-and the TD exercise sheets. ``scan`` lists every PDF and notebook under the folders it is given
-with its role and a status against ``<course>/sources/inputs.json``, the record the ingest skill
-leaves as its last step (``record``):
+A course is made of three roles: the lectures (notes, slides, labs), the past exams and the TD
+exercise sheets. Each role is given as one or more folders or files (an option repeated:
+``--lectures slides --lectures notes.pdf --exams papers.pdf``), so roles can share a folder.
+``scan`` lists every PDF and notebook under what it is given with its role and a status against
+``<course>/sources/inputs.json``, the record the ingest skill leaves as its last step
+(``record``):
 
 - ``new``: not in the record; ``changed``: its content (or its role) differs from the record;
   ``unchanged``; ``removed``: in the record, under a role scanned now, but no longer on disk.
@@ -12,7 +14,8 @@ leaves as its last step (``record``):
 directory's parent (the workspace) with ``/`` separators, so a workspace can be moved; a file
 outside the workspace is written ``../...``. A role not given to a command is left alone:
 ``scan`` neither lists nor removes its files, ``record`` keeps its entries. A file under two
-given folders takes the role of the deeper one.
+given folders takes the role of the deeper one; a file given by name takes its own role. The
+same folder or file given under two roles is an error.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ import json
 import os
 import sys
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import NamedTuple
 
@@ -87,21 +90,40 @@ def _sources(folder: Path) -> list[Path]:
     ]
 
 
-def _current(course_dir: Path, folders: Mapping[str, Path]) -> dict[str, tuple[str, str]]:
-    """{path: (role, sha256)} of the files under ``folders``; ValueError for a folder that is
-    not one. A file under several folders belongs to the deepest."""
+Inputs = Mapping[str, Sequence[Path]]  # role: the folders and files given for it
+
+
+def _given(role: str, path: Path) -> list[Path]:
+    """The sources ``path`` stands for: the PDFs and notebooks under a folder, or the file
+    itself; ValueError for a path that is neither, or a file of another type."""
+    root = Path(path).resolve()
+    if root.is_dir():
+        return _sources(root)
+    if not root.is_file():
+        raise ValueError(f"--{role} {path}: no such folder or file")
+    if root.suffix.lower() not in SUFFIXES:
+        raise ValueError(f"--{role} {path} is not a PDF or a notebook")
+    return [root]
+
+
+def _current(course_dir: Path, inputs: Inputs) -> dict[str, tuple[str, str]]:
+    """{path: (role, sha256)} of the files ``inputs`` give; ValueError for a path that is
+    not a folder or a source file, or one given under two roles. A file under several
+    folders belongs to the deepest, a file given by name to its own role."""
     workspace = _workspace(course_dir)
     owner: dict[Path, tuple[int, str]] = {}
-    for role, folder in folders.items():
+    roles: dict[Path, str] = {}
+    for role, paths in inputs.items():
         if role not in ROLES:
             raise ValueError(f"unknown role {role!r} (roles: {', '.join(ROLES)})")
-        root = Path(folder).resolve()
-        if not root.is_dir():
-            raise ValueError(f"--{role} {folder} is not a folder")
-        for file in _sources(root):
+        for path in paths:
+            root = Path(path).resolve()
+            if roles.setdefault(root, role) != role:
+                raise ValueError(f"{path} is given as both --{roles[root]} and --{role}")
             depth = len(root.parts)
-            if file not in owner or depth > owner[file][0]:
-                owner[file] = (depth, role)
+            for file in _given(role, Path(path)):
+                if file not in owner or depth > owner[file][0]:
+                    owner[file] = (depth, role)
     return {_relative(file, workspace): (role, _sha256(file)) for file, (_, role) in owner.items()}
 
 
@@ -109,10 +131,10 @@ def _order(entry: Entry) -> tuple[int, str]:
     return ROLES.index(entry.role), entry.path
 
 
-def scan(course_dir: Path, folders: Mapping[str, Path]) -> list[Entry]:
-    """Every source under ``folders`` with its status against the record, then the recorded
+def scan(course_dir: Path, inputs: Inputs) -> list[Entry]:
+    """Every source ``inputs`` give with its status against the record, then the recorded
     files of the given roles that are gone (``removed``), by role then path."""
-    current = _current(course_dir, folders)
+    current = _current(course_dir, inputs)
     recorded = load_inputs(course_dir)
     entries = []
     for path, (role, digest) in current.items():
@@ -122,16 +144,16 @@ def scan(course_dir: Path, folders: Mapping[str, Path]) -> list[Entry]:
     entries += [
         Entry(path, old["role"], old["sha256"], "removed")
         for path, old in recorded.items()
-        if old["role"] in folders and path not in current
+        if old["role"] in inputs and path not in current
     ]
     return sorted(entries, key=_order)
 
 
-def record(course_dir: Path, folders: Mapping[str, Path]) -> Path:
-    """Write ``inputs.json``: the files under ``folders`` replace the recorded ones of their
+def record(course_dir: Path, inputs: Inputs) -> Path:
+    """Write ``inputs.json``: the files ``inputs`` give replace the recorded ones of their
     roles, the other roles' entries stay. The file is written whole or not at all."""
-    current = _current(course_dir, folders)
-    data = {path: old for path, old in load_inputs(course_dir).items() if old["role"] not in folders}
+    current = _current(course_dir, inputs)
+    data = {path: old for path, old in load_inputs(course_dir).items() if old["role"] not in inputs}
     data.update({path: {"role": role, "sha256": digest} for path, (role, digest) in current.items()})
     target = inputs_file(course_dir)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -149,16 +171,16 @@ def record(course_dir: Path, folders: Mapping[str, Path]) -> Path:
 # --- CLI ------------------------------------------------------------------------------
 
 
-def _folders(args: argparse.Namespace) -> dict[str, Path]:
-    folders = {role: Path(getattr(args, role)) for role in ROLES if getattr(args, role)}
-    if not folders:
+def _inputs(args: argparse.Namespace) -> dict[str, list[Path]]:
+    inputs = {role: [Path(p) for p in getattr(args, role)] for role in ROLES if getattr(args, role)}
+    if not inputs:
         raise ValueError("give at least one of --lectures, --exams, --td")
-    return folders
+    return inputs
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
     try:
-        entries = scan(Path(args.course), _folders(args))
+        entries = scan(Path(args.course), _inputs(args))
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -174,7 +196,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
 def _cmd_record(args: argparse.Namespace) -> int:
     try:
-        print(record(Path(args.course), _folders(args)))
+        print(record(Path(args.course), _inputs(args)))
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -183,9 +205,11 @@ def _cmd_record(args: argparse.Namespace) -> int:
 
 def _add_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--course", default="course", metavar="DIR", help="course directory (default: ./course)")
-    p.add_argument("--lectures", metavar="DIR", help="folder of the lectures: notes, slides, labs")
-    p.add_argument("--exams", metavar="DIR", help="folder of the past exams and their corrections")
-    p.add_argument("--td", metavar="DIR", help="folder of the TD exercise sheets and their corrections")
+    for role, what in (("lectures", "the lectures: notes, slides, labs"),
+                       ("exams", "the past exams and their corrections"),
+                       ("td", "the TD exercise sheets and their corrections")):
+        p.add_argument(f"--{role}", action="append", metavar="PATH",
+                       help=f"a folder or a file of {what}; repeat for several")
 
 
 def register(sub: argparse._SubParsersAction) -> None:
