@@ -392,6 +392,39 @@ def test_cancel_sends_sigterm(ws, monkeypatch, tmp_path):
     assert not list(ws.rglob("run*.json"))
 
 
+@needs_textual
+def test_quitting_during_a_run_cancels_it_first(ws, monkeypatch, tmp_path):
+    from forge.tui.widgets import ConfirmScreen
+
+    pidfile = tmp_path / "claude.pid"
+    monkeypatch.setenv("FAKE_CLAUDE_STOP_AFTER", str(RESERVED))
+    monkeypatch.setenv("FAKE_CLAUDE_PIDFILE", str(pidfile))
+    history_file = ws / "exams" / "history.json"
+
+    async def main():
+        app = make_app(ws)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            await pilot.press("ctrl+g")
+            await until(pilot, pidfile.exists)
+            await pilot.press("ctrl+q")
+            await pilot.pause()
+            assert isinstance(app.screen, ConfirmScreen)
+            await pilot.click("#no")  # keep running
+            await pilot.pause()
+            assert app.running
+            await pilot.press("ctrl+q")
+            await pilot.pause()
+            await pilot.click("#yes")
+            await until(pilot, lambda: not app.is_running)
+
+    asyncio.run(main())
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pidfile.read_text(encoding="utf-8")), 0)
+    assert history.load_entries(history_file) == []
+    assert not (ws / EXAM).exists()
+
+
 # --- the History tab --------------------------------------------------------------------------
 
 
