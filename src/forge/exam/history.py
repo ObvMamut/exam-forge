@@ -14,10 +14,13 @@ an edit it could not see, a solution or a page break, keeps the sit.
 written: it creates the exam directory (refusing one that exists, so two runs never
 share one) and records a ``planned`` entry with the planned patterns and Code function
 names, so that exams written at the same time see each other's choices; it prints
-what the plan shares with the last 3 other entries. ``forge history add`` replaces it;
+what the plan shares with the last 3 other entries. ``forge history add`` replaces it (and
+warns when the spec's ``scale`` is not the plan's: a forgotten ``scale: 10``);
 ``forge history cancel <exam_dir>`` removes it (and the directory, when still empty).
 A planned entry older than ``ABANDONED`` was never written: ``recent``, ``reserve``,
 ``forge exam stats`` and selfcheck's function names ignore it, and say so.
+At the end of a ``forge run exam``, ``set_run`` copies the run's tokens, seconds and
+model (its ``run.json``) into the entry.
 Each change to the file holds a lock on its directory while it reads and writes.
 """
 
@@ -28,14 +31,15 @@ import json
 import os
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel
 
-from forge.exam.spec import ExamSpec, item_numbers, load_spec
+from forge.exam.spec import ExamSpec, item_numbers, load_spec, parse_chapters, parse_sources
 
 DEFAULT_HISTORY = Path("exams") / "history.json"
 ABANDONED = timedelta(hours=24)  # a plan older than this was never written
@@ -47,6 +51,10 @@ class HistoryEntry(BaseModel):
     dir: str
     kind: str
     difficulty: int
+    scale: int = 5  # the scale ``difficulty`` is on, 5 or 10 (older entries: 5)
+    chapters: list[int] = []  # the scope's chapters (older entries: none = the whole course)
+    sources: list[str] = []  # the scope's sources, among exams, slides, td (older entries: none)
+    instructions: str = ""  # the user's instructions to the exam skill (older entries: none)
     seed: int
     context_summary: str
     patterns: list[str]  # one pattern id per gradable item, in exam order
@@ -54,6 +62,11 @@ class HistoryEntry(BaseModel):
     sat: bool = False  # the solver's sit.json bound to the recorded spec existed (older entries: false)
     planned: bool = False  # reserved by ``reserve``, not written yet
     functions: list[str] = []  # the functions the Code items define (older entries: none)
+    # What the ``forge run`` that wrote it used (``set_run``; written inside Claude Code,
+    # or older: none): input, output, cache_read, cache_creation tokens; wall time; model.
+    tokens: dict[str, int] = {}
+    seconds: float | None = None
+    model: str = ""
 
 
 def load_entries(history_path: Path) -> list[HistoryEntry]:
@@ -125,10 +138,15 @@ def record(history_path: Path, spec: ExamSpec, exam_dir: Path, *, sat: bool = Fa
     from forge.exam.selfcheck import code_functions
 
     history_path = Path(history_path)
+    scope = spec.scope
     entry = HistoryEntry(
         dir=_where(history_path, exam_dir),
         kind=spec.kind,
         difficulty=spec.difficulty,
+        scale=spec.scale,
+        chapters=list(scope.chapters) if scope else [],
+        sources=list(scope.sources) if scope else [],
+        instructions=scope.instructions if scope else "",
         seed=spec.seed,
         context_summary=spec.context_summary,
         patterns=[item.pattern for _, item in item_numbers(spec)],
@@ -150,6 +168,9 @@ def reserve(
     patterns: list[str],
     functions: list[str],
     context: str = "",
+    scale: int = 10,
+    chapters: list[int] | None = None,
+    sources: list[str] | None = None,
 ) -> list[str]:
     """Create ``exam_dir`` and record its planned entry; what the plan shares with the last
     3 other entries, one line each.
@@ -157,12 +178,17 @@ def reserve(
     ValueError when ``exam_dir`` exists and is not already reserved in this history (two
     runs choosing the same directory: the second picks the next suffix).
     """
+    if scale not in (5, 10) or not 1 <= difficulty <= scale:
+        raise ValueError(f"difficulty {difficulty} is not a level of scale {scale} (scales: 5, 10)")
     history_path = Path(history_path)
     exam_dir = Path(exam_dir)
     entry = HistoryEntry(
         dir=_where(history_path, exam_dir),
         kind=kind,
         difficulty=difficulty,
+        scale=scale,
+        chapters=list(chapters or []),
+        sources=list(sources or []),
         seed=seed,
         context_summary=context,
         patterns=patterns,
@@ -218,6 +244,27 @@ def cancel(history_path: Path, exam_dir: Path) -> str:
     return f"cancelled {exam_dir}: its plan is removed{kept}"
 
 
+def find_entry(history_path: Path, exam_dir: Path) -> HistoryEntry | None:
+    """The entry of ``exam_dir`` in ``history_path``, if it has one."""
+    where = _where(Path(history_path), Path(exam_dir))
+    return next((e for e in load_entries(history_path) if e.dir == where), None)
+
+
+def set_run(history_path: Path, exam_dir: Path, run: Mapping[str, Any]) -> None:
+    """Copy ``tokens``, ``seconds`` and ``model`` of a ``forge run`` (its ``run.json``) into
+    the entry of ``exam_dir``. ValueError when ``exam_dir`` has no entry."""
+    history_path = Path(history_path)
+    where = _where(history_path, Path(exam_dir))
+    fields = {"tokens": run.get("tokens") or {}, "seconds": run.get("seconds"), "model": run.get("model") or ""}
+    with _locked(history_path):
+        entries = load_entries(history_path)
+        if not any(e.dir == where for e in entries):
+            raise ValueError(f"{exam_dir} is not in {history_path}")
+        _write(history_path, [
+            HistoryEntry.model_validate(e.model_dump() | fields) if e.dir == where else e for e in entries
+        ])
+
+
 def _now() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
@@ -255,11 +302,17 @@ def _cmd_add(args: argparse.Namespace) -> int:
     try:
         state = check_verified(exam_dir)  # only verified exams enter the history
         sat = sit_matches(exam_dir, Path(state["course_dir"]))
-        record(history, load_spec(exam_dir / "spec.yaml"), exam_dir, sat=sat)
+        spec = load_spec(exam_dir / "spec.yaml")
+        plan = find_entry(history, exam_dir)
+        record(history, spec, exam_dir, sat=sat)
     except (OSError, ValueError, yaml.YAMLError, RenderError, BuildError, SitError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(history)
+    if plan is not None and plan.planned and plan.scale != spec.scale:  # a forgotten `scale: 10`, say
+        print(f"warning: {exam_dir / 'spec.yaml'} is on scale {spec.scale}, its plan on scale {plan.scale}: the "
+              f"exam is recorded as d{spec.difficulty}/{spec.scale}; if it was meant on {plan.scale}, write "
+              f"`scale: {plan.scale}` in spec.yaml, then forge verify and forge history add again", file=sys.stderr)
     return 0
 
 
@@ -268,8 +321,10 @@ def _cmd_reserve(args: argparse.Namespace) -> int:
     history = Path(args.history) if args.history else exam_dir.resolve().parent / "history.json"
     try:
         shared = reserve(
-            history, exam_dir, kind=args.kind, difficulty=args.d, seed=args.seed,
+            history, exam_dir, kind=args.kind, difficulty=args.d, scale=args.scale, seed=args.seed,
             patterns=args.patterns, functions=args.functions, context=args.context,
+            chapters=parse_chapters(args.chapters) if args.chapters is not None else None,
+            sources=parse_sources(args.sources) if args.sources is not None else None,
         )
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -328,11 +383,16 @@ def register(sub: argparse._SubParsersAction) -> None:
     )
     res.add_argument("exam_dir", help="exam directory to create (refused if it exists)")
     res.add_argument("--kind", required=True, help="exam kind")
-    res.add_argument("-d", type=int, required=True, help="difficulty")
+    res.add_argument("-d", type=int, required=True, help="difficulty (1..10 on scale 10, 1..5 on scale 5)")
+    res.add_argument("--scale", type=int, choices=(5, 10), default=10, help="the difficulty scale (default: 10)")
     res.add_argument("--seed", type=int, required=True, help="the exam's seed")
     res.add_argument("--patterns", nargs="+", required=True, metavar="ID", help="planned pattern ids, in exam order")
     res.add_argument("--functions", nargs="*", default=[], metavar="NAME", help="planned Code function names")
     res.add_argument("--context", default="", help="one line: the planned contexts")
+    res.add_argument("--chapters", metavar="N,N", help="the scope's chapters, e.g. 1,2 (default: the whole course)")
+    res.add_argument(
+        "--sources", metavar="S,S", help="the scope's sources among exams, slides, td (default: all)"
+    )
     res.add_argument(
         "--history", help="history file (default: history.json next to the exam directory)"
     )

@@ -5,10 +5,15 @@ from __future__ import annotations
 import re
 import unicodedata
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from forge.blueprint import Pattern
 
 
 class _Strict(BaseModel):
@@ -166,13 +171,76 @@ class Exercise(_Strict):
     body: list[BodyItem]
 
 
+SOURCES = ("exams", "slides", "td")  # where a pattern comes from (``Pattern.source``)
+
+
+def in_sources(pattern: Pattern, sources: Sequence[str] | None) -> bool:
+    """Whether ``pattern`` is in a scope's ``sources`` (none or empty: no restriction). ``exams``
+    and ``slides`` take the patterns of that source; ``td`` takes the patterns the TD sheets
+    practise: the ``td`` ones and any other with ``td_refs`` (an exercise students trained on)."""
+    if not sources:
+        return True
+    return pattern.source in sources or ("td" in sources and bool(pattern.td_refs))
+
+
+def outside_sources(pattern: Pattern, sources: Sequence[str]) -> str:
+    """Why ``pattern`` is not in ``sources``: ``from source exams, outside the scope (sources td)``."""
+    which = ", which no TD sheet practises" if "td" in sources else ""
+    return f"from source {pattern.source}{which}, outside the scope (sources {', '.join(sources)})"
+
+
+class Scope(_Strict):
+    """What the exam is restricted to: the chapters and the kinds of source its patterns
+    come from, and the user's free-text instructions. An empty list means no restriction."""
+
+    chapters: list[int] = Field(default_factory=list)
+    sources: list[Literal["exams", "slides", "td"]] = Field(default_factory=list)
+    instructions: str = ""
+
+
+def parse_chapters(text: str) -> list[int]:
+    """``"1,2"`` -> ``[1, 2]``, order kept, duplicates dropped; ValueError naming the bad entry."""
+    out: list[int] = []
+    for part in text.split(","):
+        part = part.strip()
+        if not part.isdecimal():
+            raise ValueError(f"chapters: {part!r} is not a chapter number (write them like 1,2)")
+        if int(part) not in out:
+            out.append(int(part))
+    return out
+
+
+def parse_sources(text: str) -> list[str]:
+    """``"exams,slides"`` -> ``["exams", "slides"]``, order kept, duplicates dropped; ValueError
+    naming the unknown source."""
+    out: list[str] = []
+    for part in text.split(","):
+        part = part.strip()
+        if part not in SOURCES:
+            raise ValueError(f"unknown source {part!r} (sources: {', '.join(SOURCES)})")
+        if part not in out:
+            out.append(part)
+    return out
+
+
 class ExamSpec(_Strict):
     course: str
     kind: str
-    difficulty: int = Field(ge=1, le=5)
+    difficulty: int = Field(ge=1, le=10)
+    scale: Literal[5, 10] = 5  # absent: the old 1-5 scale
     seed: int
     context_summary: str
     exercises: list[Exercise]
+    scope: Scope | None = None  # absent: the whole course
+
+    @model_validator(mode="after")
+    def _difficulty_fits_scale(self) -> ExamSpec:
+        if self.scale == 5 and self.difficulty > 5:
+            raise ValueError(
+                f"difficulty {self.difficulty} is above 5 but scale is 5 (the old 1-5 scale): "
+                "write `scale: 10` to use levels up to 10"
+            )
+        return self
 
 
 def load_spec(path: Path) -> ExamSpec:

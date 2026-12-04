@@ -1,0 +1,17 @@
+                                 STAT101 – Basic Statistics
+                           Exercise sheet 2 – Simple linear regression
+
+Exercise 1 – Revision time and score
+Five students revised for x = 1, 2, 3, 4, 5 hours and scored y = 52, 58, 65, 71, 79.
+
+ (a) Compute x̄, ȳ, Sxx , Sxy , then the slope b and the intercept a of the least-squares line.
+ (b) Given Syy = 450, compute R2 and say what it means.
+ (c) Predict the score after 6 hours. Is it reliable?
+
+Exercise 2 – The mean point
+A line ŷ = 3.2 + 1.5x was fitted by least squares on data whose mean is x̄ = 10. Without the data,
+give ȳ. Then say what the mean of the fitted values ŷi is.
+
+Exercise 3 – Fit in code
+The data of Exercise 1 are in the NumPy arrays hours and score. Write code that fits the
+least-squares line, prints R2 and the prediction at 6 hours.

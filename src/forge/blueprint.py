@@ -3,7 +3,9 @@
 The blueprint is written by the ingest skill as ``blueprint.json`` next to
 ``course.yaml``. This module defines its schema, cross-checks it against the
 source manifest, computes how often a pattern shows up in past exams, and renders
-the human-readable ``blueprint.md``.
+the human-readable ``blueprint.md``. ``forge blueprint inventory`` checks the ingest
+skill's item inventory (a TSV it writes while reading the corrections) on its own, then
+against the blueprint's occurrences.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ import re
 import sys
 from collections import defaultdict
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from pydantic import BaseModel, Field
 
@@ -21,6 +23,7 @@ if TYPE_CHECKING:
     from forge.course import Course
 
 _KEBAB = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+TD_KINDS = ("td", "td_correction")  # an exercise sheet and its correction: what a td_ref names
 
 
 class Occurrence(BaseModel):
@@ -34,8 +37,12 @@ class Occurrence(BaseModel):
 class Pattern(BaseModel):
     """One skill a student must have.
 
-    ``source`` is ``exams`` for a skill the past papers ask (its ``occurrences``) and
-    ``slides`` for one this year's slides teach but no paper asks (no occurrences).
+    ``source`` is ``exams`` for a skill the past papers ask (its ``occurrences``),
+    ``slides`` for one this year's slides teach but no paper asks (no occurrences) and ``td``
+    for one only the exercise sheets practise (no occurrences, at least one ``td_ref``).
+    ``td_refs`` are the sheet exercises that practise the skill, whatever its source:
+    ``"<doc id>#<exercise number as printed>"``, e.g. ``"td-03#2"`` or ``"td-03#4b"``, the doc
+    a ``td`` or ``td_correction`` of the manifest. They never count in a paper frequency.
     ``in_slides`` is false when no slide teaches it; ``out_of_scope`` marks a skill the
     course no longer covers.
     """
@@ -49,7 +56,8 @@ class Pattern(BaseModel):
     occurrences: list[Occurrence] = Field(default_factory=list)
     pitfalls: list[str] = Field(default_factory=list)
     refs: list[str] = Field(default_factory=list)
-    source: Literal["exams", "slides"] = "exams"
+    source: Literal["exams", "slides", "td"] = "exams"
+    td_refs: list[str] = Field(default_factory=list)
     in_slides: bool = True
     out_of_scope: bool = False
 
@@ -118,8 +126,27 @@ def validate_blueprint(bp: Blueprint, course: Course) -> list[str]:
                 f"pattern {p.id!r} has source 'slides' but lists occurrences: "
                 "a slides pattern is one no paper asks"
             )
+        if p.source == "td":
+            if p.occurrences:
+                errors.append(
+                    f"pattern {p.id!r} has source 'td' but lists occurrences: "
+                    "a td pattern is one no paper asks"
+                )
+            if not p.td_refs:
+                errors.append(f"pattern {p.id!r} has source 'td' but no td_ref (an exercise of a sheet)")
         for occ in p.occurrences:
             check_doc(occ.doc, f"pattern {p.id!r} occurrence {occ.item}")
+        for ref in p.td_refs:
+            where = f"pattern {p.id!r} td_ref {ref!r}"
+            doc, sep, label = ref.partition("#")
+            if not sep or not doc:
+                errors.append(f"{where}: write '<doc id>#<exercise number>' (a doc id, then '#')")
+            elif doc not in kinds:
+                errors.append(f"{where}: unknown doc id {doc!r}")
+            elif kinds[doc] not in TD_KINDS:
+                errors.append(f"{where}: doc {doc!r} is a {kinds[doc]!r}, expected a td or td_correction")
+            if sep and (not label or " " in label):
+                errors.append(f"{where}: the exercise label must be non-empty and have no space")
     for t in bp.exercise_themes:
         for doc in t.occurrences:
             check_doc(doc, f"theme {t.id!r}")
@@ -161,14 +188,14 @@ def frequency(
     """(# exams of ``exam_kind`` containing the pattern, # exams of that kind).
 
     An exam is an exam_correction doc whose ``meta['exam_kind']`` equals
-    ``exam_kind``; several occurrences in one exam count once. A ``slides`` pattern
-    is in none.
+    ``exam_kind``; several occurrences in one exam count once. A ``slides`` or ``td``
+    pattern is in none; ``td_refs`` count for nothing.
     """
     pattern = next((p for p in bp.patterns if p.id == pattern_id), None)
     if pattern is None:
         raise ValueError(f"unknown pattern id {pattern_id!r}")
     exams = {doc for doc, k in _corrections(course).items() if k == exam_kind}
-    if pattern.source == "slides":
+    if pattern.source != "exams":
         return 0, len(exams)
     hits = {o.doc for o in pattern.occurrences} & exams
     return len(hits), len(exams)
@@ -189,7 +216,7 @@ def render_markdown(bp: Blueprint, course: Course) -> str:
 
     Within a chapter, patterns are ranked by their frequency in the kind with the
     most papers (``exam_kinds``). After them come, each only when non-empty, the
-    chapter's "Notation", "Taught, never asked" (its ``slides`` patterns) and "Out of
+    chapter's "Notation", "Taught, never asked" (its ``slides`` and ``td`` patterns) and "Out of
     scope" (its ``out_of_scope`` topics, then its ``out_of_scope`` patterns).
     """
     chapters = {c.n: c for c in bp.chapters}
@@ -206,7 +233,7 @@ def render_markdown(bp: Blueprint, course: Course) -> str:
         out += [heading, ""]
         counts = {p.id: [frequency(bp, course, p.id, k) for k in kinds] for p in patterns}
         asked = [p for p in patterns if p.source == "exams" and not p.out_of_scope]
-        taught = [p for p in patterns if p.source == "slides" and not p.out_of_scope]
+        taught = [p for p in patterns if p.source != "exams" and not p.out_of_scope]
         dropped = [p for p in patterns if p.out_of_scope]
         notation = chapter.notation if chapter else []
         topics = chapter.out_of_scope if chapter else []
@@ -238,14 +265,119 @@ def _pattern_line(p: Pattern, kinds: list[str], counts: list[tuple[int, int]]) -
     line = f"- **{p.title}** ({p.kind.capitalize()})"
     if p.source == "exams" and kinds:
         line += " " + " · ".join(f"{k} {hits}/{total}" for k, (hits, total) in zip(kinds, counts))
+    if p.source == "td":
+        line += " · td"
     if p.occurrences:
         mean = sum(o.points for o in p.occurrences) / len(p.occurrences)
         line += f" · ~{_fmt_points(mean)} pt"
+    if p.td_refs:
+        line += f" · TD: {len(p.td_refs)}"
     if not p.in_slides:
         line += " · not in this year's slides"
     if p.pitfalls:
         line += " — " + "; ".join(p.pitfalls)
     return line
+
+
+# --- the ingest skill's item inventory -----------------------------------------------
+
+
+class InventoryRow(NamedTuple):
+    """One numbered item of a past-paper correction, as the ingest skill lists it."""
+
+    doc: str
+    item: str
+    points: float
+    kind: str
+
+
+def read_inventory(path: Path) -> list[InventoryRow]:
+    """The rows of an inventory file: ``doc  item  points  kind``, tab-separated, one item
+    per line (points may use a decimal comma; kind is ``question`` or ``code``)."""
+    rows = []
+    for n, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        cells = [cell.strip() for cell in line.split("\t")]
+        if len(cells) != 4:
+            raise ValueError(f"{path}:{n}: expected 4 tab-separated fields (doc, item, points, kind), got {len(cells)}")
+        doc, item, points, kind = cells
+        try:
+            value = float(points.replace(",", "."))
+        except ValueError:
+            raise ValueError(f"{path}:{n}: points {points!r} is not a number") from None
+        if kind not in ("question", "code"):
+            raise ValueError(f"{path}:{n}: kind {kind!r} is not question or code")
+        rows.append(InventoryRow(doc, item, value, kind))
+    if not rows:
+        raise ValueError(f"{path}: no item")
+    return rows
+
+
+def _number(text: str) -> tuple[int, str]:
+    return (int(text), "") if text.isdigit() else (sys.maxsize, text)
+
+
+def inventory_report(rows: list[InventoryRow]) -> tuple[list[str], list[str]]:
+    """(one line per doc and exercise: its items, points and the item numbers missing from
+    its sequence, an ``n.m`` item being item m of exercise n; the errors: rows given twice)."""
+    exercises: dict[tuple[str, str], list[InventoryRow]] = defaultdict(list)
+    for row in rows:
+        exercises[row.doc, row.item.split(".", 1)[0]].append(row)
+    lines = []
+    for doc, ex in sorted(exercises, key=lambda key: (key[0], _number(key[1]))):
+        items = exercises[doc, ex]
+        points = sum(row.points for row in items)
+        line = f"{doc} exercise {ex}: {len(items)} item{'s' if len(items) > 1 else ''}, {_fmt_points(points)} pt"
+        numbers = {int(m) for _, _, m in (row.item.partition(".") for row in items) if m.isdigit()}
+        gaps = sorted(set(range(1, max(numbers, default=0) + 1)) - numbers)
+        if gaps:
+            line += ", missing: " + ", ".join(f"{ex}.{m}" for m in gaps)
+        lines.append(line)
+    keys = [(row.doc, row.item) for row in rows]
+    twice = sorted({key for key in keys if keys.count(key) > 1})
+    return lines, ([f"given twice: {', '.join(f'{d} {i}' for d, i in twice)}"] if twice else [])
+
+
+def coverage_errors(bp: Blueprint, rows: list[InventoryRow]) -> list[str]:
+    """How the blueprint's occurrences differ from the inventory: every inventory row must
+    be exactly one occurrence of a pattern of the same kind, and nothing else."""
+    kinds = {(row.doc, row.item): row.kind for row in rows}
+    occurrences = [(o.doc, o.item, p.kind) for p in bp.patterns for o in p.occurrences]
+    keys = [(doc, item) for doc, item, _ in occurrences]
+    lists = {
+        "missing from the blueprint": set(kinds) - set(keys),
+        "not in the inventory": set(keys) - set(kinds),
+        "in more than one occurrence": {key for key in keys if keys.count(key) > 1},
+        "of another kind than in the inventory": {
+            (doc, item) for doc, item, kind in occurrences if kinds.get((doc, item), kind) != kind
+        },
+    }
+    return [f"{what}: {', '.join(f'{d} {i}' for d, i in sorted(found))}" for what, found in lists.items() if found]
+
+
+def _cmd_blueprint_inventory(args: argparse.Namespace) -> int:
+    try:
+        rows = read_inventory(Path(args.inventory))
+        bp = None
+        if args.course:
+            path = Path(args.course) / "blueprint.json"
+            bp = Blueprint.model_validate_json(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    lines, errors = inventory_report(rows)
+    if bp is not None:
+        errors += coverage_errors(bp, rows)
+    for line in lines:
+        print(line)
+    for err in errors:
+        print(f"error: {err}", file=sys.stderr)
+    if errors:
+        return 1
+    if bp is not None:
+        print(f"coverage OK: {len(rows)} items, each one occurrence of a pattern of its kind")
+    return 0
 
 
 def _cmd_blueprint_md(args: argparse.Namespace) -> int:
@@ -300,3 +432,14 @@ def register(sub: argparse._SubParsersAction) -> None:
     md = bp_sub.add_parser("md", help="write blueprint.md from blueprint.json")
     md.add_argument("course_dir", help="course directory")
     md.set_defaults(func=_cmd_blueprint_md)
+    inv = bp_sub.add_parser(
+        "inventory",
+        help="check the ingest skill's item inventory: points and missing numbers per exercise; "
+        "with --course, that it matches the blueprint's occurrences",
+    )
+    inv.add_argument("inventory", help="tab-separated file: doc, item, points, kind (question or code)")
+    inv.add_argument(
+        "--course", metavar="DIR",
+        help="also check that each item is exactly one occurrence, of its kind, in DIR/blueprint.json",
+    )
+    inv.set_defaults(func=_cmd_blueprint_inventory)

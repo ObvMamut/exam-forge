@@ -1,0 +1,19 @@
+                                STAT101 – Basic Statistics
+                 Exercise sheet 3 – Estimating a proportion – Correction
+
+Exercise 1 – A poll
+                                      √
+ (a) p̂ = 252/400 = 0.63 and SE =      0.63 · 0.37/400 ≈ 0.0241.
+ (b) np̂ = 252 ≥ 10 and n(1 − p̂) = 148 ≥ 10, so the approximation is valid. The margin is
+     1.96 · 0.02414 ≈ 0.0473, so the interval is 0.63 ± 0.0473, that is [0.583, 0.677].
+
+Exercise 2 – Level and sample size
+ (a) z = 2.576: the margin is 2.576 · 0.02414 ≈ 0.0622 and the interval is [0.568, 0.692]. It is wider:
+     to be more confident that the interval contains p, we must accept a larger interval.
+                                                √
+ (b) The standard error is proportional to 1/ n: with four times more voters, the margin is
+     divided by 2 (from 0.0473 to 0.0237).
+
+Exercise 3 – Planning a poll
+Using p(1 − p) ≤ 1/4 and z = 1.645: n ≥ (1.645/(2 · 0.025))2 = 32.92 ≈ 1082.4. Round up:
+n = 1083 voters (1082 would be too few).

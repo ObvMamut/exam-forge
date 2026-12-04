@@ -1,0 +1,216 @@
+/* exam-forge: Textual's own widgets, one accent ($primary), compact rows so 80x24 fits. */
+
+TabPane {
+    padding: 0 1;
+}
+
+.field {
+    height: auto;
+    margin-bottom: 1;
+}
+
+.field-label {
+    width: 14;
+    color: $text-muted;
+}
+
+.inline-label {
+    width: auto;
+    margin-left: 2;
+    color: $text-muted;
+}
+
+.field.role {
+    margin-bottom: 0;
+}
+
+.field.pack {
+    margin-top: 1;
+}
+
+.browse {
+    min-width: 10;
+    width: 10;
+}
+
+.step {
+    min-width: 5;
+    width: 5;
+}
+
+.field Input {
+    width: 1fr;
+    margin-right: 1;
+}
+
+.field Select {
+    width: 26;
+}
+
+.field Select.model {
+    width: 14;  /* widened by widgets.model_select for a longer model name */
+}
+
+.note {
+    margin-left: 2;
+}
+
+.grow {
+    width: 1fr;
+}
+
+.dim {
+    color: $text-muted;
+}
+
+.checks {
+    height: auto;
+    width: 1fr;
+}
+
+.buttons {
+    height: auto;
+    margin: 0 0 1 0;
+}
+
+.buttons Button {
+    margin-right: 2;
+}
+
+/* --- Sources ------------------------------------------------------------------- */
+
+#scan-status {
+    margin-bottom: 1;
+}
+
+#sources-switcher {
+    height: 1fr;
+}
+
+#scan-table, #build-panel {
+    height: 1fr;
+}
+
+#build-log {
+    height: 1fr;
+}
+
+OutputLog {
+    overflow-x: hidden;
+    padding: 0 1;
+    margin-bottom: 1;
+}
+
+#build-summary {
+    height: auto;
+    max-height: 12;
+}
+
+/* --- Exams --------------------------------------------------------------------- */
+
+#exam-switcher, #exam-form, #exam-run {
+    height: 1fr;
+}
+
+#exam-notice {
+    margin-bottom: 1;
+    color: $text-warning;
+}
+
+#d-value {
+    width: 7;
+    content-align: center middle;
+    text-style: bold;
+}
+
+#d-text {
+    color: $text-muted;
+    margin-left: 2;
+}
+
+#instructions {
+    height: 4;
+    width: 1fr;
+}
+
+#sit {
+    border: none;
+    height: 1;
+    padding: 0;
+    width: auto;
+}
+
+#seed {
+    width: 16;
+}
+
+#command {
+    margin-bottom: 1;
+}
+
+#exam-log {
+    height: 1fr;
+}
+
+#result-card {
+    height: auto;
+    border: round $primary;
+    padding: 0 1;
+}
+
+#result-card .buttons {
+    margin: 0;
+}
+
+/* --- History ------------------------------------------------------------------- */
+
+#history-status {
+    margin-bottom: 1;
+}
+
+#history-table {
+    height: 1fr;
+}
+
+/* --- Dialogs ------------------------------------------------------------------- */
+
+ConfirmScreen, BrowseScreen {
+    align: center middle;
+}
+
+.dialog {
+    width: 72;
+    max-width: 95%;
+    height: auto;
+    max-height: 90%;
+    border: round $primary;
+    background: $surface;
+    padding: 1 2;
+}
+
+.dialog.browse {
+    height: 90%;
+}
+
+.dialog-title {
+    text-style: bold;
+    margin-bottom: 1;
+}
+
+.dialog-text {
+    margin-bottom: 1;
+}
+
+#browse-tree {
+    height: 1fr;
+    margin-bottom: 1;
+}
+
+.dialog-buttons {
+    height: auto;
+    margin-top: 1;
+}
+
+.dialog-buttons Button {
+    margin-right: 2;
+}

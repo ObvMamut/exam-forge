@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from forge.cli import main
+from forge.course import load_course
 from forge.exam.selfcheck import selfcheck, selfcheck_warnings
 
 ROOT = Path(__file__).parent.parent
@@ -63,6 +64,22 @@ def test_stats_lists_what_the_slides_change_per_theme_chapter(tmp_path, capsys):
 def test_stats_unknown_kind_fails(capsys):
     assert main(["exam", "stats", "midterm", "--course", str(TOY)]) == 1
     assert "no exam_correction" in capsys.readouterr().err
+
+
+def test_stats_difficulty_prints_the_level_definition_first(capsys):
+    assert main(["exam", "stats", "final", "--course", str(TOY)]) == 0
+    plain = capsys.readouterr().out
+    assert not plain.startswith("difficulty")
+    assert main(["exam", "stats", "final", "--course", str(TOY), "-d", "8"]) == 0
+    out = capsys.readouterr().out
+    first, rest = out.split("\n", 1)
+    assert first == f"difficulty 8/10: {load_course(TOY).config.difficulty[8]}"
+    assert rest == plain
+
+
+def test_stats_difficulty_outside_the_scale_fails(capsys):
+    assert main(["exam", "stats", "final", "--course", str(TOY), "-d", "11"]) == 1
+    assert "not a level of scale 10" in capsys.readouterr().err
 
 
 # --- forge exam selfcheck -------------------------------------------------------

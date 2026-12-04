@@ -1,0 +1,19 @@
+                                STAT101 – Basic Statistics
+                          Exercise sheet 3 – Estimating a proportion
+
+Exercise 1 – A poll
+In a poll of n = 400 voters, k = 252 are in favour of a project.
+
+ (a) Give the estimate p̂ and its standard error.
+ (b) Check that the normal approximation is valid and give a 95 % confidence interval for p.
+
+Exercise 2 – Level and sample size
+With the poll of Exercise 1:
+
+ (a) Give the 99 % interval. Is it wider or narrower than the 95 % one? Why?
+ (b) The same p̂ = 0.63 is found with n = 1600 voters. By what factor does the margin of error
+     change?
+
+Exercise 3 – Planning a poll
+How many voters are needed for a margin of error of at most 0.025 at the 90 % level, whatever the
+true p?

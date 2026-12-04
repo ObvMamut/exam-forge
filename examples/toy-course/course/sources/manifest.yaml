@@ -42,3 +42,33 @@ docs:
     kind: refcard
     pdf: ../annales.pdf
     pages: [9, 9]
+  - id: td-01
+    kind: td
+    pdf: ../td.pdf
+    pages: [1, 1]
+    meta: {chapter: 1}
+  - id: td-01-correction
+    kind: td_correction
+    pdf: ../td.pdf
+    pages: [2, 2]
+    meta: {chapter: 1, sheet: td-01}
+  - id: td-02
+    kind: td
+    pdf: ../td.pdf
+    pages: [3, 3]
+    meta: {chapter: 2}
+  - id: td-02-correction
+    kind: td_correction
+    pdf: ../td.pdf
+    pages: [4, 4]
+    meta: {chapter: 2, sheet: td-02}
+  - id: td-03
+    kind: td
+    pdf: ../td.pdf
+    pages: [5, 5]
+    meta: {chapter: 3}
+  - id: td-03-correction
+    kind: td_correction
+    pdf: ../td.pdf
+    pages: [6, 6]
+    meta: {chapter: 3, sheet: td-03}

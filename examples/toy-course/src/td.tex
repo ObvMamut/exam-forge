@@ -1,0 +1,147 @@
+\documentclass[a4paper,11pt]{article}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{fontspec}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{enumitem}
+\lstset{language=Python,basicstyle=\ttfamily\small,frame=single,columns=fullflexible,keepspaces=true}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.6ex}
+\pagestyle{empty}
+\setlist[enumerate]{label=(\alph*),itemsep=0.3ex}
+\newcommand{\sheethead}[3]{\begin{center}
+{\Large STAT101 -- Basic Statistics}\\[1ex]
+{\large Exercise sheet #1 -- #2#3}
+\end{center}}
+\begin{document}
+
+% ---------- Sheet 1: chapter 1 ----------
+\sheethead{1}{Mean and variance}{}
+
+\subsection*{Exercise 1 -- Library loans}
+A library lends 12, 15, 9, 14 and 10 books on five consecutive days.
+\begin{enumerate}
+\item Compute the mean number of books lent per day.
+\item Compute the sample variance and the sample standard deviation, with their units.
+\item What would the variance be if you divided by $n$ instead of $n-1$? Why do we divide by $n-1$?
+\end{enumerate}
+
+\subsection*{Exercise 2 -- Changing the unit}
+The daily temperatures of a city, in degrees Celsius, have mean $\bar{c}=20$ and sample variance $s_c^2=9$. A weather site shows them in degrees Fahrenheit, $f=1.8c+32$.
+\begin{enumerate}
+\item Give the mean, the sample variance and the sample standard deviation of the Fahrenheit temperatures.
+\item A shop adds a flat 2 euros to every price on its list. What happens to the mean and to the standard deviation of the prices?
+\end{enumerate}
+
+\subsection*{Exercise 3 -- Scores by group}
+The scores of a test are in a DataFrame \texttt{df} with columns \texttt{group} and \texttt{score}. Write code that computes the mean and the standard deviation of the scores in each group, and prints the name of the group whose scores are the most spread out.
+
+\newpage
+
+\sheethead{1}{Mean and variance}{ -- \textsc{Correction}}
+
+\subsection*{Exercise 1 -- Library loans}
+\begin{enumerate}
+\item $\bar{x}=(12+15+9+14+10)/5=60/5=12$ books per day.
+\item The deviations are $0, 3, -3, 2, -2$ and their squares sum to $0+9+9+4+4=26$. So $s^2=26/4=6.5$ books$^2$ and $s=\sqrt{6.5}\approx 2.55$ books.
+\item Dividing by $n=5$ gives $26/5=5.2$ books$^2$, too small on average: $\bar{x}$ was estimated from the same data, so the deviations are a little too small. Dividing by $n-1$ makes $s^2$ an unbiased estimator of the population variance.
+\end{enumerate}
+
+\subsection*{Exercise 2 -- Changing the unit}
+\begin{enumerate}
+\item $\bar{f}=1.8\cdot 20+32=68$ degrees F. The variance is multiplied by $1.8^2=3.24$: $s_f^2=3.24\cdot 9=29.16$ and $s_f=1.8\cdot 3=5.4$ degrees F. The $+32$ moves the mean but does not change the spread.
+\item The mean goes up by 2 euros; the standard deviation does not change.
+\end{enumerate}
+
+\subsection*{Exercise 3 -- Scores by group}
+\begin{lstlisting}
+stats = df.groupby("group")["score"].agg(["mean", "std"])
+print(stats)
+print(stats["std"].idxmax())
+\end{lstlisting}
+Calling \texttt{idxmax} on the whole table would compare the two columns; it must be called on the \texttt{std} column. The pandas \texttt{std} already divides by $n-1$.
+
+\newpage
+
+% ---------- Sheet 2: chapter 2 ----------
+\sheethead{2}{Simple linear regression}{}
+
+\subsection*{Exercise 1 -- Revision time and score}
+Five students revised for $x=1,2,3,4,5$ hours and scored $y=52, 58, 65, 71, 79$.
+\begin{enumerate}
+\item Compute $\bar{x}$, $\bar{y}$, $S_{xx}$, $S_{xy}$, then the slope $b$ and the intercept $a$ of the least-squares line.
+\item Given $S_{yy}=450$, compute $R^2$ and say what it means.
+\item Predict the score after 6 hours. Is it reliable?
+\end{enumerate}
+
+\subsection*{Exercise 2 -- The mean point}
+A line $\hat{y}=3.2+1.5x$ was fitted by least squares on data whose mean is $\bar{x}=10$. Without the data, give $\bar{y}$. Then say what the mean of the fitted values $\hat{y}_i$ is.
+
+\subsection*{Exercise 3 -- Fit in code}
+The data of Exercise 1 are in the NumPy arrays \texttt{hours} and \texttt{score}. Write code that fits the least-squares line, prints $R^2$ and the prediction at 6 hours.
+
+\newpage
+
+\sheethead{2}{Simple linear regression}{ -- \textsc{Correction}}
+
+\subsection*{Exercise 1 -- Revision time and score}
+\begin{enumerate}
+\item $\bar{x}=3$, $\bar{y}=65$. The deviations are $-2,-1,0,1,2$ for $x$ and $-13,-7,0,6,14$ for $y$, so $S_{xx}=10$ and $S_{xy}=26+7+0+6+28=67$. Hence $b=67/10=6.7$ points per hour and $a=65-6.7\cdot 3=44.9$.
+\item $R^2=S_{xy}^2/(S_{xx}S_{yy})=67^2/(10\cdot 450)=4489/4500\approx 0.998$: the line explains 99.8\,\% of the variance of the scores.
+\item $\hat{y}=44.9+6.7\cdot 6=85.1$. Six hours is outside the observed range (1 to 5): this is an extrapolation, and not reliable.
+\end{enumerate}
+
+\subsection*{Exercise 2 -- The mean point}
+The line passes through $(\bar{x},\bar{y})$, so $\bar{y}=3.2+1.5\cdot 10=18.2$. The fitted values have the same mean as the observations: $18.2$.
+
+\subsection*{Exercise 3 -- Fit in code}
+\begin{lstlisting}
+b, a = np.polyfit(hours, score, 1)      # slope first
+r2 = np.corrcoef(hours, score)[0, 1] ** 2
+print(r2, a + b * 6)                    # 0.9976, 85.1
+\end{lstlisting}
+\texttt{np.polyfit} returns the slope first; \texttt{np.corrcoef} returns a matrix, so take its \texttt{[0, 1]} entry.
+
+\newpage
+
+% ---------- Sheet 3: chapter 3 ----------
+\sheethead{3}{Estimating a proportion}{}
+
+\subsection*{Exercise 1 -- A poll}
+In a poll of $n=400$ voters, $k=252$ are in favour of a project.
+\begin{enumerate}
+\item Give the estimate $\hat{p}$ and its standard error.
+\item Check that the normal approximation is valid and give a 95\,\% confidence interval for $p$.
+\end{enumerate}
+
+\subsection*{Exercise 2 -- Level and sample size}
+With the poll of Exercise 1:
+\begin{enumerate}
+\item Give the 99\,\% interval. Is it wider or narrower than the 95\,\% one? Why?
+\item The same $\hat{p}=0.63$ is found with $n=1600$ voters. By what factor does the margin of error change?
+\end{enumerate}
+
+\subsection*{Exercise 3 -- Planning a poll}
+How many voters are needed for a margin of error of at most $0.025$ at the 90\,\% level, whatever the true $p$?
+
+\newpage
+
+\sheethead{3}{Estimating a proportion}{ -- \textsc{Correction}}
+
+\subsection*{Exercise 1 -- A poll}
+\begin{enumerate}
+\item $\hat{p}=252/400=0.63$ and $SE=\sqrt{0.63\cdot 0.37/400}\approx 0.0241$.
+\item $n\hat{p}=252\ge 10$ and $n(1-\hat{p})=148\ge 10$, so the approximation is valid. The margin is $1.96\cdot 0.02414\approx 0.0473$, so the interval is $0.63\pm 0.0473$, that is $[0.583, 0.677]$.
+\end{enumerate}
+
+\subsection*{Exercise 2 -- Level and sample size}
+\begin{enumerate}
+\item $z=2.576$: the margin is $2.576\cdot 0.02414\approx 0.0622$ and the interval is $[0.568, 0.692]$. It is wider: to be more confident that the interval contains $p$, we must accept a larger interval.
+\item The standard error is proportional to $1/\sqrt{n}$: with four times more voters, the margin is divided by 2 (from $0.0473$ to $0.0237$).
+\end{enumerate}
+
+\subsection*{Exercise 3 -- Planning a poll}
+Using $p(1-p)\le 1/4$ and $z=1.645$: $n\ge (1.645/(2\cdot 0.025))^2=32.9^2\approx 1082.4$. Round up: $n=1083$ voters (1082 would be too few).
+
+\end{document}

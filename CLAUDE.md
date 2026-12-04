@@ -13,18 +13,21 @@ never work around a check in a skill.
 |---|---|
 | `skills/{ingest,exam,lecture,video}/SKILL.md` | the four skills; each is long and self-contained, read the whole file before editing one |
 | `src/forge/cli.py` | argparse entry point; each module adds its subcommands through `register(sub)`; imports stay lazy (start-up is ~40 ms, keep it) |
-| `src/forge/course.py`, `blueprint.py`, `sources/` | the course pack: `course.yaml`, the sources manifest, the blueprint of past-paper patterns |
-| `src/forge/exam/` | spec, `verify`, `selfcheck`, `render` (LaTeX), `sit` (blind solver), `history`, `stats` |
+| `src/forge/course.py`, `blueprint.py`, `sources/` | the course pack: `course.yaml`, the sources manifest (doc kinds include `td` and `td_correction`), the blueprint of patterns (`source: exams\|slides\|td`, `td_refs`); `sources/scan.py` is `forge sources scan\|record`, the input folders by role against `sources/inputs.json` |
+| `src/forge/index.py` | `forge index build` and `forge search`: the local BM25 index in `<course>/index/` (generated, gitignored; refuses when stale) |
+| `src/forge/run.py` | `forge run`: the exam and ingest skills headless with `claude -p` (stream-json progress, tokens, `run.json`, cancel) |
+| `src/forge/exam/` | spec (difficulty 1-10, `scale`, `scope`), `verify`, `selfcheck`, `render` (LaTeX), `sit` (blind solver), `history`, `stats`, `brief` (what the exam skill plans from: the list, then `--patterns` details) |
+| `src/forge/tui/` | the terminal app (`exam-forge`, `forge tui`; the `tui` extra): `workspace` (`exam-forge.yaml`), `runner` (forge subprocesses, no Textual), and the Sources, Exams and History tabs; Textual is imported only when the app opens |
 | `src/forge/lecture/` | `lecture.json` → offline `index.html`; `check` drives headless Chromium; widgets in `assets/widgets/` |
 | `src/forge/video/` | `spec` (`video.yaml`, `timings.json`), `tts` + `qc` (transcript check), `engines` + `workers/` (each voice engine runs in its own venv and never imports `forge`), `scene_base` (`Lesson`), `style`, `kit/` (animation blocks), `render`, `frames`, `assemble`, `check` |
-| `examples/toy-course/` | the only course material allowed in the repo |
+| `examples/toy-course/` | the only course material allowed in the repo: three chapters, two past finals, three TD sheets (`src/*.tex` typeset with `latexmk -xelatex`, then `forge pages` and `forge split` for `course/sources/`) |
 | `tests/` | pytest; `tests/js/` for the widgets (node); `tests/fixtures/qc_corpus.tsv` is the transcript check's corpus |
 
 ## Commands
 
 ```bash
-uv sync --extra video                     # dev env with manim
-uv run --extra video pytest -q            # default run: ~3000 tests, about 12 minutes
+uv sync --extra video --extra tui         # dev env with manim and Textual (the terminal app)
+uv run --extra video --extra tui pytest -q   # default run: ~3000 tests, about 12 minutes
 uv run --extra video pytest tests/test_tts.py tests/test_qc_corpus.py -q   # run the files you touched first
 uv run --extra video pytest -m slow       # renders real scenes; needs manim, dvisvgm, ffmpeg, forge setup-video
 uv run pytest -m browser                  # whole lectures in Chromium (minutes)
@@ -67,6 +70,9 @@ line (`N passed`), not only the exit code.
   a worker or the caller's side of that protocol in this checkout while a run is going.
 - `pgrep -f "forge video tts"` matches the shell that runs it: check for a running
   synthesis by the worker process, not by the command line.
+- Many tests copy `examples/toy-course/`: a change to it moves pinned counts (chunks, patterns
+  in the app's summary, `tests/fixtures/golden/stats_toy_final.txt`); `tests/test_td.py`
+  builds its TD cases on a copy with the toy's own sheets stripped (`without_td`).
 - Manim writes a `media/` cache in the folder it runs from (ignored here).
 - Feature work goes in a worktree (`../exam-forge-wt/<task>`), merged into the
   development branch with `--no-ff`; `main` is what is published.

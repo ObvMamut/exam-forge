@@ -1,0 +1,24 @@
+                               STAT101 – Basic Statistics
+                   Exercise sheet 1 – Mean and variance – Correction
+
+Exercise 1 – Library loans
+ (a) x̄ = (12 + 15 + 9 + 14 + 10)/5 = 60/5 = 12 books per day.
+ (b) The deviations are 0, 3, −3, 2, −2√ and their squares sum to 0 + 9 + 9 + 4 + 4 = 26. So
+     s2 = 26/4 = 6.5 books2 and s = 6.5 ≈ 2.55 books.
+ (c) Dividing by n = 5 gives 26/5 = 5.2 books2 , too small on average: x̄ was estimated from the
+     same data, so the deviations are a little too small. Dividing by n − 1 makes s2 an unbiased
+     estimator of the population variance.
+
+Exercise 2 – Changing the unit
+ (a) f¯ = 1.8·20+32 = 68 degrees F. The variance is multiplied by 1.82 = 3.24: s2f = 3.24·9 = 29.16
+     and sf = 1.8 · 3 = 5.4 degrees F. The +32 moves the mean but does not change the spread.
+ (b) The mean goes up by 2 euros; the standard deviation does not change.
+
+Exercise 3 – Scores by group
+
+stats = df.groupby("group")["score"].agg(["mean", "std"])
+print(stats)
+print(stats["std"].idxmax())
+
+Calling idxmax on the whole table would compare the two columns; it must be called on the std
+column. The pandas std already divides by n − 1.

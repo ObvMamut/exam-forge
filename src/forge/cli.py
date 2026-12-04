@@ -24,6 +24,7 @@ COMMANDS: tuple[tuple[str, str, str], ...] = (
     ("pages", "forge.sources.pdfsplit", "extract a PDF page by page with an index"),
     ("split", "forge.sources.pdfsplit", "split course sources per sources/manifest.yaml"),
     ("nb2txt", "forge.sources.notebooks", "convert a notebook to text (outputs dropped)"),
+    ("sources", "forge.sources.scan", "the course's input folders by role: what is new or changed"),
     ("course", "forge.blueprint", "course configuration commands"),
     ("blueprint", "forge.blueprint", "blueprint commands"),
     ("verify", "forge.exam.verify", "run every check of an exam and write verify.log (exit 1 on errors)"),
@@ -41,8 +42,11 @@ COMMANDS: tuple[tuple[str, str, str], ...] = (
         "compile sujet.pdf, corrige.pdf and indices.pdf (hints) of an exam with XeLaTeX",
     ),
     ("history", "forge.exam.history", "record generated exams and list the recent ones"),
-    ("run", "forge.run", "run the exam skill headless with claude -p (e.g. forge run exam final -d 3)"),
-    ("exam", "forge.exam.commands", "helpers of the exam skill: stats of the real papers, selfcheck, sit"),
+    ("run", "forge.run", "run the exam or ingest skill headless with claude -p (e.g. forge run exam final -d 3)"),
+    ("exam", "forge.exam.commands", "helpers of the exam skill: brief, stats of the real papers, selfcheck, sit"),
+    ("index", "forge.index", "build the course pack's search index (for forge search)"),
+    ("search", "forge.index", "search the course pack's text (BM25 over the index of forge index build)"),
+    ("tui", "forge.tui", "open the terminal app in this folder: sources, exams, history (needs the tui extra)"),
 )
 
 

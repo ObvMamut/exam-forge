@@ -10,10 +10,10 @@ from typing import Any, Literal
 import yaml
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from forge.blueprint import Blueprint, validate_blueprint
+from forge.blueprint import TD_KINDS, Blueprint, validate_blueprint
 
 DocKind = Literal[
-    "exam_subject", "exam_correction", "chapter", "slides", "refcard", "lab", "other"
+    "exam_subject", "exam_correction", "chapter", "slides", "refcard", "lab", "td", "td_correction", "other"
 ]
 
 _DOC_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -54,6 +54,27 @@ DEFAULT_LABELS: dict[str, dict[str, str]] = {
         "duration_line": "Duration: {d}",
     },
 }
+
+
+# The ten levels of the difficulty scale, in English; the skills write a course's own in its
+# language. ``level_text`` falls back on these.
+DEFAULT_DIFFICULTY: dict[int, str] = {
+    1: "Everything given: one formula per question, results given (\"show that\"), code signature and skeleton given.",
+    2: "Direct application, heavy guidance, results given.",
+    3: "Direct application, light guidance, most intermediate results given.",
+    4: "Slightly easier than the real papers.",
+    5: "Like the real papers.",
+    6: "Slightly harder than the real papers: one multi-step question, fewer results given.",
+    7: "Several multi-step questions, results not given, less scaffolding, code with a loop or an edge case.",
+    8: "Multi-step derivations, results not given (\"compute\"), little scaffolding, harder code, one question from an adjacent chapter.",
+    9: "No guidance at all: derivations and code without signatures, one question mixing two of the tested chapters.",
+    10: "Challenge: longer chained problems, a short proof not done in class, edge-case code.",
+}
+
+# A course.yaml still on the old 1-5 map read on the 1-10 scale: level -> old level.
+_OLD_FROM_NEW = {1: 1, 2: 1, 3: 2, 4: 2, 5: 3, 6: 3, 7: 4, 8: 5, 9: 5, 10: 5}
+# An exam on the old 1-5 scale read from a 1-10 map: old level -> the level that stands for it.
+_NEW_FROM_OLD = {1: 1, 2: 3, 3: 5, 4: 7, 5: 8}
 
 
 class SourceDoc(BaseModel):
@@ -109,6 +130,11 @@ class SourceDoc(BaseModel):
                     f"doc {self.id!r}: invalid page range {first}-{last} "
                     "(inclusive, 1-based, first <= last)"
                 )
+        if self.kind in TD_KINDS:
+            if not re.fullmatch(r"\d+", self.meta.get("chapter", "")):
+                raise ValueError(f"doc {self.id!r}: a {self.kind} needs meta 'chapter' (its chapter number)")
+            if self.kind == "td_correction" and not self.meta.get("sheet", "").strip():
+                raise ValueError(f"doc {self.id!r}: a td_correction needs meta 'sheet' (the id of its td doc)")
         return self
 
 
@@ -123,6 +149,15 @@ class SourceManifest(BaseModel):
             if doc.id in seen:
                 raise ValueError(f"duplicate doc id {doc.id!r} in manifest")
             seen.add(doc.id)
+        kinds = {doc.id: doc.kind for doc in self.docs}
+        for doc in self.docs:
+            if doc.kind != "td_correction":
+                continue
+            sheet = doc.meta["sheet"]
+            if sheet not in kinds:
+                raise ValueError(f"doc {doc.id!r}: meta sheet {sheet!r} is not a doc of the manifest")
+            if kinds[sheet] != "td":
+                raise ValueError(f"doc {doc.id!r}: meta sheet {sheet!r} is a {kinds[sheet]!r}, not a td doc")
         return self
 
 
@@ -207,6 +242,31 @@ def exam_labels(config: CourseConfig) -> dict[str, str]:
     return {**DEFAULT_LABELS.get(config.language, DEFAULT_LABELS["en"]), **config.labels}
 
 
+def level_text(config: CourseConfig, level: int, scale: int = 10) -> str:
+    """The course's definition of difficulty ``level`` on ``scale`` (10, or the old 5).
+
+    A 10-level map gives its entry. A course still on the old 1-5 map gives the old entry
+    that stands for ``level`` (``_OLD_FROM_NEW``) and, for 9 and 10, adds what goes beyond
+    it. A course with no map falls back on ``DEFAULT_DIFFICULTY``. ValueError for a level
+    outside ``scale``.
+    """
+    if scale not in (5, 10) or not 1 <= level <= scale:
+        raise ValueError(f"difficulty {level} is not a level of scale {scale} (scales: 5, 10)")
+    levels = config.difficulty
+    if scale == 5:
+        if set(levels) == set(range(1, 6)):
+            return levels[level]
+        level = _NEW_FROM_OLD[level]
+    if not levels:
+        return DEFAULT_DIFFICULTY[level]
+    if set(levels) == set(range(1, 11)):
+        return levels[level]
+    if set(levels) == set(range(1, 6)):
+        text = levels[_OLD_FROM_NEW[level]]
+        return f"{text} Beyond that: {DEFAULT_DIFFICULTY[level]}" if level >= 9 else text
+    raise ValueError(f"course.yaml difficulty has levels {sorted(levels)}: write 1 to 10")
+
+
 def validate_config(config: CourseConfig) -> list[str]:
     """Errors in the course configuration (format headers above all)."""
     errors: list[str] = []
@@ -227,19 +287,29 @@ def validate_config(config: CourseConfig) -> list[str]:
             errors.append(
                 f"format {key!r}: header year_label {year_label!r} must contain '{{year}}'"
             )
+    levels = set(config.difficulty)
+    if levels and levels not in (set(range(1, 6)), set(range(1, 11))):
+        errors.append(f"difficulty: levels {sorted(levels)}: write 1 to 10 (the old 1-5 is still read)")
     return errors
 
 
 def course_warnings(course: Course) -> list[str]:
-    """What ``forge course check`` warns about without failing: exam words left in English."""
+    """What ``forge course check`` warns about without failing: exam words left in English,
+    a difficulty map on the old 1-5 scale."""
+    warnings: list[str] = []
+    if set(course.config.difficulty) == set(range(1, 6)):
+        warnings.append(
+            "difficulty: course.yaml uses the old 1\u20135 scale; rewrite it with 10 levels "
+            "(5 = like the real papers)"
+        )
     language = course.config.language
     missing = [key for key in DEFAULT_LABELS["en"] if key not in course.config.labels]
-    if language in DEFAULT_LABELS or not missing:
-        return []
-    return [
-        f"language {language!r} has no built-in exam words: labels lacks "
-        f"{', '.join(missing)}, which will print in English"
-    ]
+    if language not in DEFAULT_LABELS and missing:
+        warnings.append(
+            f"language {language!r} has no built-in exam words: labels lacks "
+            f"{', '.join(missing)}, which will print in English"
+        )
+    return warnings
 
 
 def check_course(course: Course) -> list[str]:

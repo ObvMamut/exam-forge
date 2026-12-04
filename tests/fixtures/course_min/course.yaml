@@ -24,5 +24,12 @@ difficulty:
   1: "Application directe du cours"
   2: "Raisonnement en plusieurs étapes"
   3: "Question ouverte"
+  4: "Un peu plus facile que les vrais sujets"
+  5: "Comme les vrais sujets"
+  6: "Un peu plus difficile que les vrais sujets"
+  7: "Plusieurs questions à étapes, résultats non donnés"
+  8: "Dérivations à étapes, peu de guidage"
+  9: "Aucun guidage"
+  10: "Défi"
 sources:
   - sources/manifest.yaml

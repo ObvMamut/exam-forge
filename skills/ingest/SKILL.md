@@ -11,15 +11,35 @@ description: Use when the user wants to ingest, import or add a course to exam-f
 `/exam`, `/lecture` and `/video` read. The `forge` CLI does the exact parts (page
 extraction, splitting, validation, rendering). You do the judgment: where each document
 starts and ends, what each exam item tests, which items test the same skill, and what
-the slides teach that the papers do not ask.
+the slides teach that the papers do not ask, and which skills the TD exercise sheets
+practise.
 
 The blueprint is the product. Exam generation samples exercise themes and question
 patterns by how often they occur in the past papers, so a blueprint that misses items or
 splits one skill into five patterns produces exams that do not look like the real ones.
 
-**Arguments:** `<pdf | notebook folder>... [--course <dir>]`. The course pack is
-`course/` in the current directory unless `--course` names another directory. With no
-inputs, use the PDFs in the current directory and say which ones you took.
+**Arguments:** `<pdf | notebook folder>... [--lectures <dir|file>]... [--exams <dir|file>]...
+[--td <dir|file>]... [--course <dir>]`. The course pack is `course/` in the current directory
+unless `--course` names another directory. With no inputs, use the PDFs in the current
+directory and say which ones you took.
+
+**Folders by role.** `--lectures` holds the lecture notes, slides and lab notebooks,
+`--exams` the past papers and their corrections, `--td` the TD exercise sheets and their
+corrections; each may be absent, and each may be given several times, naming a folder or a
+single file (`--lectures slides --lectures notes.pdf --exams papers.pdf`: notes and papers
+share a folder). An option may come as one word, `--lectures=<dir>` (the terminal app writes
+them so, as a path may start with `-`): pass it on in that form. A file found under one of them has a **role**, a strong
+hint of its kind (table in step 2): lectures give `chapter`, `slides`, `lab` or `refcard`;
+exams give `exam_subject` or `exam_correction`; td gives `td` or `td_correction`. Read the
+file anyway: a mismatch (a correction in the lectures folder) is yours to settle and
+to report. With none of the three options the skill works on the files given as
+arguments, as always, and steps 0b and 10 do not apply.
+
+**Headless runs** (`forge run ingest --lectures notes --exams annales --td tds`, or
+`forge run ingest notes.pdf annales.pdf`) allow only the `forge`
+commands below and `pdftoppm`, plus the Read, Write, Edit, Glob and Grep tools.
+Everything below uses only those: Glob lists files, Grep searches them, the Write tool
+creates directories; no `python3`, `find`, `grep` or chained shell commands.
 
 ## Hard rules
 
@@ -40,6 +60,7 @@ inputs, use the PDFs in the current directory and say which ones you took.
 <course>/
   course.yaml               # name, code, language, exam formats, difficulty, sources
   sources/manifest.yaml     # every document: id, kind, pdf+pages or notebook, meta
+  sources/inputs.json       # forge sources record: each input file's role and sha256, for the next run
   sources/pages/<stem>/     # forge pages output: pNNN.txt + index.md per PDF
   sources/docs/<id>.txt     # forge split output, one text file per document
   sources/transcripts/<id>/pNNN.tex  # your LaTeX transcription of a slide that is a picture
@@ -53,10 +74,34 @@ inputs, use the PDFs in the current directory and say which ones you took.
 
 ### 0. Re-run? Save the old blueprint first
 
-If `<course>/blueprint.json` exists, copy it to `<course>/blueprint.prev.json` **before
-anything else**. Keep the existing pattern ids for skills that are unchanged, so exam
+If `<course>/blueprint.json` exists, Read it and Write its content, unchanged, as
+`<course>/blueprint.prev.json` **before anything else** (no shell copy: a headless run has
+none). Keep the existing pattern ids for skills that are unchanged, so exam
 history and lectures that cite them stay valid. Re-run every step below: new papers
-change frequencies.
+change frequencies (with folders by role, step 0b says which files you read again).
+
+### 0b. Folders by role: what is new?
+
+Only with `--lectures`, `--exams` or `--td`. List what the folders hold and what changed
+since the last run, giving exactly the options you were given (each as many times, with
+the same folders and files):
+
+```bash
+forge sources scan --course <course> --lectures=<dir> --exams=<dir> --td=<dir>
+```
+
+Each PDF and notebook comes with its role and a status against `<course>/sources/inputs.json`:
+`new`, `changed` (its content or its role differs from the last run), `unchanged`, or
+`removed` (recorded, gone from the folder). The first run has everything `new`. Then:
+
+- **Only `new` and `changed` files are read** in steps 1 to 4b and for the blueprint's items
+  (6a, 6h); the manifest keeps the entry of every `unchanged` file as it is, and the ids of
+  a `changed` file's docs stay (re-check its page ranges). Say in the report what you read
+  and what you left alone.
+- A `removed` file: tell the user, drop its docs from the manifest and from every
+  `doc_ids`, and take its occurrences and `td_refs` out of the blueprint, keeping a pattern
+  that other papers or sheets still support. `forge split` fails on a doc whose file is gone.
+- Nothing `new`, `changed` or `removed`: say so and stop; do not rewrite anything.
 
 ### 1. Extract every PDF page by page
 
@@ -90,6 +135,8 @@ usually have identical title pages.
 | `slides` | one lecture slide deck, the whole file | `chapter` (its number), or `recap: "true"` for a deck that reviews the whole course |
 | `refcard` | a reference card / formula sheet handed out with the exam | none |
 | `lab` | a lab notebook (step 3) | `variant`; `chapter` when the match is obvious |
+| `td` | one TD exercise sheet (a PDF, or a notebook) | `chapter` (the chapter it practises, a number) |
+| `td_correction` | the solutions of a sheet | `chapter`, `sheet` (the id of its `td` doc) |
 | `other` | anything else worth keeping | none |
 
 How to decide:
@@ -109,6 +156,13 @@ How to decide:
   paired.
 - **A paper marked on a different scale** than the others (e.g. out of 40): add
   `total: "40"` to its meta.
+- **TD sheets and their corrections** are told apart as papers are: the correction gives a
+  worked solution for every exercise. A file may hold the sheet, then its solutions: two docs
+  by page range. One doc per sheet (not per exercise); `chapter` is the chapter whose
+  skills the sheet practises, read from its content, which need not be the sheet's own
+  number. A correction names its sheet in `meta.sheet`; `forge course check` refuses a
+  `td` or `td_correction` without a numeric `chapter`, or a `sheet` that is not a `td` doc.
+  A sheet with no correction is fine.
 - **A reference card is one `refcard` doc** spanning all its pages, even when its pages
   have different titles. At most one refcard per course.
 - **A slide deck is one `slides` doc: the whole file, no `pages`.** A deck is one
@@ -121,7 +175,8 @@ How to decide:
 **Ids** must match `^[A-Za-z0-9][A-Za-z0-9._-]*$` (they become file names). Use
 `<year>-<exam_kind>-subject` / `<year>-<exam_kind>-correction` with `<year>` = the second
 year of the academic year (`2024-final-correction` for 2023-2024), `ch01`...`chNN`,
-`ch01-slides`...`chNN-slides` and `recap-slides` for decks, `refcard`, and
+`ch01-slides`...`chNN-slides` and `recap-slides` for decks, `refcard`, `td01`...`tdNN` and
+`td01-correction` for sheets and their solutions (numbered as the sheets are), and
 `lab01-solution` / `lab01-student` for notebooks.
 
 **Paths** (`pdf`, `notebook`) are resolved against the course dir, not the current
@@ -156,23 +211,33 @@ docs:
     kind: lab
     notebook: /abs/path/labs/lab1/lab1-solution.ipynb
     meta: {chapter: 1, variant: solution}
+  - id: td01
+    kind: td
+    pdf: ../td/td1.pdf
+    meta: {chapter: 1}
+  - id: td01-correction
+    kind: td_correction
+    pdf: ../td/td1-correction.pdf
+    meta: {chapter: 1, sheet: td01}
 ```
 
 ### 3. Add notebook docs
 
-For each notebook folder given, list the notebooks:
-
-```bash
-find <folder> -name '*.ipynb' -not -path '*/.ipynb_checkpoints/*' -not -name 'Untitled*' | sort
-```
+For each notebook folder given (or, with folders by role, each notebook
+that `forge sources scan` listed under `--lectures`; a notebook under `--td` is a `td` doc,
+not a `lab`), list the notebooks with Glob (`**/*.ipynb` in the
+folder), leaving out those under `.ipynb_checkpoints/` and the `Untitled*` ones.
 
 - Drop scratch duplicates of another notebook (names containing `copy`, `copie`,
   `Copy of`, `-backup`...). Keep everything else.
 - **One doc per notebook**, kind `lab`. A solution or "expected" version and the
   student's own version are separate docs, with ids built from the file names.
-- **`meta.variant` comes from the content, not the file name.** Count the non-empty code
-  cells (below); a file named "expected" or "solution" can hold only the statement and
-  its saved outputs, and a student file can be untouched.
+- **`meta.variant` comes from the content, not the file name.** Read each notebook with
+  `forge nb2txt <nb.ipynb>` (markdown and code, **outputs dropped**: a statement
+  notebook's expected outputs do not reach `sources/docs`) and count its code cells,
+  each a block fenced as `python`, and the empty ones; a file named "expected" or
+  "solution" can hold only the statement and its saved outputs, and a student file can
+  be untouched.
 
   | variant | content |
   |---|---|
@@ -180,18 +245,8 @@ find <folder> -name '*.ipynb' -not -path '*/.ipynb_checkpoints/*' -not -name 'Un
   | `student` | the student's own attempt, code cells filled in |
   | `solution` | complete reference code |
   | `other` | not course material (a generic tool tutorial): no `chapter`, and keep it out of `chapters[].doc_ids` |
-
-  ```bash
-  python3 -c 'import json,sys
-  for f in sys.argv[1:]:
-      cells = [c for c in json.load(open(f))["cells"] if c["cell_type"] == "code"]
-      full = sum(1 for c in cells if "".join(c["source"]).strip())
-      print(f"{full:3d}/{len(cells):3d} non-empty code cells  {f}")' <notebooks...>
-  ```
 - Set `meta.chapter` when the lab clearly matches one chapter (same topic as the sheet).
 - Use the absolute path: notebook folders usually live outside the workspace.
-- `forge nb2txt <nb.ipynb>` previews a notebook as text (markdown + code, **outputs
-  dropped**: a statement notebook's expected outputs do not reach `sources/docs`).
 
 ### 4. Split
 
@@ -212,11 +267,8 @@ page's transcript, when there is one, follows its text under a line
 
 `pdftotext` returns almost nothing for a slide whose content is one image, so whatever
 it teaches is missing from `sources/docs` until you write it down. For each `slides`
-doc, list the pages to transcribe:
-
-```bash
-grep needs_transcription <course>/sources/pages/<stem>/index.md
-```
+doc, list the pages to transcribe: the lines of `<course>/sources/pages/<stem>/index.md`
+that say `needs_transcription` (Grep).
 
 For each page N it lists:
 
@@ -242,12 +294,10 @@ For each page N it lists:
    `% slide error: <the correct line>`; never fix it silently.
 
 Then run `forge split <course>` again, and check that each deck's text has one
-`[transcribed from the image on this page]` line per transcript file:
-
-```bash
-grep -c '^\[transcribed from the image on this page\]' <course>/sources/docs/<doc-id>.txt
-ls <course>/sources/transcripts/<doc-id> | wc -l
-```
+`[transcribed from the image on this page]` line per transcript file: Grep counts the
+lines matching `^\[transcribed from the image on this page\]` in
+`<course>/sources/docs/<doc-id>.txt` (count mode), Glob lists
+`<course>/sources/transcripts/<doc-id>/*.tex`.
 
 ### 5. Write `course.yaml`
 
@@ -268,11 +318,16 @@ formats:
       title: <verbatim, e.g. "Final examination">
       rules: <verbatim rules paragraph, joined into one line>
 difficulty:
-  1: One formula per question, heavy guidance, results given to the student ("show that"); short code with the function signature given.
-  2: Mostly direct application, light guidance, most intermediate results given.
-  3: Same as the real papers.
-  4: Some multi-step questions with results not given, less scaffolding, code with a loop or an edge case.
-  5: Multi-step derivations, results not given ("compute"), little scaffolding, harder code (loops, edge cases), plus one question from an adjacent chapter.
+  1: "Everything given: one formula per question, results given (\"show that\"), code signature and skeleton given."
+  2: "Direct application, heavy guidance, results given."
+  3: "Direct application, light guidance, most intermediate results given."
+  4: "Slightly easier than the real papers."
+  5: "Like the real papers."
+  6: "Slightly harder than the real papers: one multi-step question, fewer results given."
+  7: "Several multi-step questions, results not given, less scaffolding, code with a loop or an edge case."
+  8: "Multi-step derivations, results not given (\"compute\"), little scaffolding, harder code, one question from an adjacent chapter."
+  9: "No guidance at all: derivations and code without signatures, one question mixing two of the tested chapters."
+  10: "Challenge: longer chained problems, a short proof not done in class, edge-case code."
 sources:
   - <every input PDF and notebook folder, relative to the course dir or absolute>
 ```
@@ -284,7 +339,10 @@ sources:
 - **Formats come from the papers, never from assumptions.** When the papers disagree
   (an older paper on another scale, a different number of exercises), the format follows
   the most recent paper and the older paper records its own value in its meta.
-- Copy the `difficulty` table above verbatim: `/exam` reads it.
+- **`difficulty`: ten levels, 1 to 10, written in the course's language** (translate the table above
+  into it, keeping its meaning; 5 is "like the real papers"). `/exam` prints the chosen
+  level's text before writing; `forge course check` warns about a course still on five levels. Quote a
+  value that holds `: `.
 - **`labels`: the words the exam paper prints.** forge has them for `fr` and `en`; for
   those, write `labels` only to match a word the papers print differently. For **any
   other language**, write every key, in the papers' language and wording: `question`,
@@ -300,36 +358,26 @@ Work in this order. Each step feeds the next.
 
 **a. Inventory every item.** For each `exam_correction` doc, list every numbered item
 with its points and what it asks. Items are whatever the papers number: `Question 2.3
-(1 pt.)`, `Code 1.4 (2 pt.)`, `Exercise 3(b) [4 marks]`... Find them with a regex adapted
-to the papers, then read the text around each one: the regex finds labels, only reading
-tells you the skill. Save the inventory as `<scratch>/inventory.tsv`, one row per item:
-`doc  item  points  kind` (`kind` = `question` or `code`). Example for
-`Question n.m (k pt.)` / `Code n.m (k pt.)` labels:
+(1 pt.)`, `Code 1.4 (2 pt.)`, `Exercise 3(b) [4 marks]`... Find them with Grep and a regex
+adapted to the papers (for `Question n.m (k pt.)` / `Code n.m (k pt.)` labels:
+`(Question|Code) \d+\.\d+ \(\d+(?:[.,]\d+)? pts?\.?\)` over
+`<course>/sources/docs/*-correction.txt`), then read the text around each one: the regex
+finds labels, only reading tells you the skill. Write the inventory to
+`<scratch>/inventory.tsv`, one row per item, tab-separated: `doc  item  points  kind`
+(`doc` = the correction id, `item` = the label number such as `2.3`, `kind` = `question`
+or `code`).
+
+Check the inventory against the papers:
 
 ```bash
-for doc in <course>/sources/docs/*-correction.txt; do
-  id=$(basename "$doc" .txt)
-  grep -ohP '(Question|Code) \d+\.\d+ \(\d+(?:[.,]\d+)? pts?\.?\)' "$doc" | sort -u |
-    perl -ne 'print "'"$id"'\t$2\t$3\t".lc($1)."\n" if /(\w+) (\d+\.\d+) \(([\d.,]+)/'
-done | sort -t$'\t' -k1,1 -k2,2V > <scratch>/inventory.tsv
+forge blueprint inventory <scratch>/inventory.tsv
 ```
 
-Check the inventory against the papers: no gaps in the numbering, and points per
-exercise equal to the total printed in the exercise heading. `pdftotext` can split a
-label across lines or drop it next to a figure; find the missing ones by reading.
-
-```python
-# python3 check_inventory.py <scratch>/inventory.tsv
-import collections, csv, sys
-pts, nums = collections.Counter(), collections.defaultdict(set)
-for doc, item, points, kind in csv.reader(open(sys.argv[1]), delimiter="\t"):
-    ex, n = item.split(".")
-    pts[doc, ex] += float(points.replace(",", "."))
-    nums[doc, ex].add(int(n))
-for key in sorted(pts):
-    gaps = sorted(set(range(1, max(nums[key]) + 1)) - nums[key])
-    print(*key, "points", pts[key], "gaps", gaps)   # compare with each "Exercise n ... k pt."
-```
+It prints, per correction and exercise, the number of items, their points and the item
+numbers missing from the sequence (`n.m` = item m of exercise n), and refuses a row given
+twice. There must be no gap, and the points of each exercise must equal the total
+printed in its heading. `pdftotext` can split a label across lines or drop it next to a
+figure; find the missing ones by reading.
 
 **b. Group items into patterns.** A pattern is one skill a student must have, stated
 independently of the exercise's context:
@@ -379,20 +427,13 @@ belongs to exactly one theme.
 blueprint: every inventory row must be exactly one occurrence of a pattern of the same
 kind, and nothing else.
 
-```python
-# python3 check_coverage.py <course>/blueprint.json <scratch>/inventory.tsv
-import csv, json, sys
-bp = json.load(open(sys.argv[1]))
-inv = {(r[0], r[1]): r[3] for r in csv.reader(open(sys.argv[2]), delimiter="\t")}
-occ = [(o["doc"], o["item"], p["kind"]) for p in bp["patterns"] for o in p["occurrences"]]
-keys = [(d, i) for d, i, _ in occ]
-print("missing:", sorted(set(inv) - set(keys)))
-print("extra:", sorted(set(keys) - set(inv)))
-print("duplicated:", sorted({k for k in keys if keys.count(k) > 1}))
-print("wrong kind:", sorted((d, i) for d, i, k in occ if inv.get((d, i), k) != k))
+```bash
+forge blueprint inventory <scratch>/inventory.tsv --course <course>
 ```
 
-All four lists must be empty.
+It lists the items missing from the blueprint, the occurrences not in the inventory,
+those in more than one occurrence and those of another kind than the inventory's, and
+exits 1 until all four are empty (`coverage OK`).
 
 **g. Read the slides against the blueprint.** Only when the course has `slides` docs.
 Read each deck in `sources/docs/<doc-id>.txt`, transcripts included, next to the
@@ -419,6 +460,26 @@ patterns of its chapter. A re-run keeps every pattern id, `slides` patterns incl
 - **Slide refs on exam patterns:** add `"<doc-id> p. N"` to the `refs` of every exam
   pattern a slide teaches, so a student can go from a past question to the slide.
 
+**h. TD sheets.** Only when the manifest has `td` docs. Read each sheet
+(`sources/docs/<id>.txt`) with its `td_correction` when it has one, and list its exercises
+**as the sheet numbers them** (`1`, `2`, `4b` when 4a and 4b practise different skills).
+For each one decide which skill it practises, then:
+
+- **An existing pattern covers it** (an exam pattern, or a `slides` one): add
+  `"<sheet id>#<exercise number>"` to that pattern's `td_refs`, e.g. `"td03#2"`. Always the
+  sheet's id (not its correction's), the number only, no word "Exercice", no space.
+- **No pattern covers it** (no paper asks it, no slide shows it as an example) and it is
+  something a student could be asked to do: a new pattern with `source: "td"`, at least one
+  `td_ref`, no `occurrences`; `examples` paraphrase the exercise, `refs` give the sheet.
+  Never a pattern for a reminder or a definition alone.
+- One exercise may practise several skills: its ref goes on each pattern. A `td` pattern
+  that a new paper asks becomes an exam pattern (same id, `source: "exams"`, its
+  occurrences, its `td_refs` kept).
+- Add the sheet and its correction to the `doc_ids` of their chapter (6d).
+
+A TD never counts in a frequency (`k/n`) and its exercises are not items of the inventory.
+Keep the pitfalls the correction stresses on the patterns they belong to.
+
 ### 7. Validate until clean
 
 ```bash
@@ -427,7 +488,9 @@ forge course check <course>
 
 It checks the format headers, unknown doc ids, kinds, undefined chapters, duplicate or
 non-kebab ids, corrections with no occurrence, missing `exam_kind`, and `slides`
-patterns that list occurrences. Fix and re-run until it prints `course OK` and exits 0.
+patterns that list occurrences, a `td` pattern with no `td_ref` or with occurrences, and a
+`td_ref` that does not read `<doc id>#<number>` with a `td` or `td_correction` doc. Fix and
+re-run until it prints `course OK` and exits 0.
 
 ### 8. Render and read the blueprint
 
@@ -437,7 +500,9 @@ forge blueprint md <course>
 
 Read `blueprint.md`. Each chapter lists its patterns, most frequent in finals first, then,
 when the slides gave any, "Notation", "Taught, never asked" (the `slides` patterns) and
-"Out of scope"; a pattern no slide teaches is tagged "not in this year's slides". Sanity
+"Out of scope"; a pattern no slide teaches is tagged "not in this year's slides", a pattern
+a sheet practises ends with `TD: n` (its number of sheet exercises) and a `td` pattern is
+listed with the `slides` ones, tagged `td`. Sanity
 check: the patterns at the top of each chapter should be the ones a student of this
 course would call "always asked". If a skill you saw in every paper shows as 1/n, its
 items are split across several patterns: merge them and re-run steps 6f-8.
@@ -449,7 +514,23 @@ labs, refcard), the slides transcribed and any `% slide error`, the formats writ
 number of patterns and occurrences, the themes with their frequencies, the ten most
 frequent patterns, any chapter added for an uncovered topic, any header misprint you
 corrected, the `slides` patterns, `in_slides: false` patterns and out-of-scope topics
-per chapter, and on a re-run what changed against `blueprint.prev.json`.
+per chapter, the TD sheets (and which have a correction), how many exercises map to an
+existing pattern and the `td` patterns created, the exercises left unmapped and why, and
+on a re-run what changed against `blueprint.prev.json`, with the files read, left alone
+and removed.
+
+### 10. Record the inputs
+
+Only with `--lectures`, `--exams` or `--td`, as the very last step, once `course OK`
+and the report are done: record the folders so the next run reads only what changes.
+
+```bash
+forge sources record --course <course> --lectures=<dir> --exams=<dir> --td=<dir>
+```
+
+Give exactly the options you were given, as in step 0b. It writes
+`<course>/sources/inputs.json`; a run that stopped before this step leaves the old record,
+and the next run starts again from it.
 
 ## Common mistakes
 
@@ -459,7 +540,7 @@ per chapter, and on a re-run what changed against `blueprint.prev.json`.
 | An exam split at its exercise headings | A document starts at a title page only |
 | Occurrences pointing at subject docs | Occurrences and theme occurrences cite `exam_correction` ids only |
 | One pattern per item | Merge by skill; check the top of `blueprint.md` |
-| Items silently missing | Inventory + the coverage script in 6f |
+| Items silently missing | Inventory + `forge blueprint inventory --course` in 6f |
 | `year_label: "Année 2024-2025"` | Replace the year with `{year}` |
 | `pdf: notes.pdf` resolved from the wrong directory | Paths are relative to the course dir: `../notes.pdf` |
 | Format guessed ("finals are 3 h") | Read it off the most recent paper |
@@ -472,3 +553,7 @@ per chapter, and on a re-run what changed against `blueprint.prev.json`.
 | An exam pattern made `source: "slides"` because this year's slides skip it | It stays an exam pattern, with `in_slides: false` |
 | A topic missing from the slides listed as out of scope | Only explicit markers ("out of syllabus", "if time allows") |
 | A teacher's name in a ref or a transcript | Cite the deck id and page |
+| A TD exercise counted as a past-paper item | TD exercises are `td_refs` and `source: "td"` patterns, never occurrences or inventory rows |
+| `td_refs: ["td03#Exercice 2"]` | `"td03#2"`: the doc id, `#`, the number as printed, no space |
+| Every file read again on a re-run with folders | `forge sources scan`: read `new` and `changed` only, keep the ids of the rest |
+| `forge sources record` before the checks are clean | It is the last step: a failed run keeps the old record |
