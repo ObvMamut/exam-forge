@@ -14,7 +14,17 @@ from forge.blueprint import (
     validate_blueprint,
 )
 from forge.cli import main
-from forge.course import DEFAULT_LABELS, Course, SourceDoc, check_course, course_warnings, exam_labels, load_course
+from forge.course import (
+    DEFAULT_DIFFICULTY,
+    DEFAULT_LABELS,
+    Course,
+    SourceDoc,
+    check_course,
+    course_warnings,
+    exam_labels,
+    level_text,
+    load_course,
+)
 
 FIXTURE = Path(__file__).parent / "fixtures" / "course_min"
 
@@ -393,3 +403,47 @@ def test_markdown_unchanged_without_slides():
     toy = Path(__file__).parent.parent / "examples" / "toy-course" / "course"
     course = load_course(toy)
     assert render_markdown(course.blueprint, course) == (toy / "blueprint.md").read_text(encoding="utf-8")
+
+
+OLD_MAP = {1: "old one", 2: "old two", 3: "old three.", 4: "old four", 5: "old five."}
+
+
+def test_level_text_on_old_map(course_dir):
+    _set_course(course_dir, difficulty=OLD_MAP)
+    config = load_course(course_dir).config
+    assert [level_text(config, n) for n in range(1, 9)] == [
+        "old one", "old one", "old two", "old two", "old three.", "old three.", "old four", "old five."]
+    assert level_text(config, 9) == "old five. Beyond that: " + DEFAULT_DIFFICULTY[9]
+    assert level_text(config, 10) == "old five. Beyond that: " + DEFAULT_DIFFICULTY[10]
+    assert level_text(config, 3, scale=5) == "old three."  # an old exam on an old map
+
+
+def test_level_text_on_new_map_and_without_map(course_dir):
+    config = load_course(course_dir).config  # the fixture has ten levels
+    assert level_text(config, 7) == config.difficulty[7]
+    assert level_text(config, 3, scale=5) == config.difficulty[5]  # old 3 = like the real papers
+    _set_course(course_dir, difficulty={})
+    assert level_text(load_course(course_dir).config, 8) == DEFAULT_DIFFICULTY[8]
+    with pytest.raises(ValueError, match="not a level of scale 5"):
+        level_text(config, 6, scale=5)
+    with pytest.raises(ValueError, match="not a level of scale 10"):
+        level_text(config, 11)
+
+
+def test_course_check_old_map_warns_new_map_clean_other_errors(course_dir, capsys):
+    new = load_course(course_dir)
+    assert course_warnings(new) == [] and check_course(new) == []
+
+    _set_course(course_dir, difficulty=OLD_MAP)
+    old = load_course(course_dir)
+    assert course_warnings(old) == [
+        "difficulty: course.yaml uses the old 1\u20135 scale; rewrite it with 10 levels (5 = like the real papers)"]
+    assert check_course(old) == []
+    capsys.readouterr()
+    assert main(["course", "check", str(course_dir)]) == 0
+    assert "old 1\u20135 scale" in capsys.readouterr().err
+
+    for keys in ({1: "a", 2: "b", 3: "c"}, {n: "x" for n in range(1, 8)}, {n: "x" for n in range(0, 6)}):
+        _set_course(course_dir, difficulty=keys)
+        errors = check_course(load_course(course_dir))
+        assert any(e.startswith("difficulty: levels") for e in errors), keys

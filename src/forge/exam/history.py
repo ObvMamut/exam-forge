@@ -47,6 +47,7 @@ class HistoryEntry(BaseModel):
     dir: str
     kind: str
     difficulty: int
+    scale: int = 5  # the scale ``difficulty`` is on, 5 or 10 (older entries: 5)
     seed: int
     context_summary: str
     patterns: list[str]  # one pattern id per gradable item, in exam order
@@ -129,6 +130,7 @@ def record(history_path: Path, spec: ExamSpec, exam_dir: Path, *, sat: bool = Fa
         dir=_where(history_path, exam_dir),
         kind=spec.kind,
         difficulty=spec.difficulty,
+        scale=spec.scale,
         seed=spec.seed,
         context_summary=spec.context_summary,
         patterns=[item.pattern for _, item in item_numbers(spec)],
@@ -150,6 +152,7 @@ def reserve(
     patterns: list[str],
     functions: list[str],
     context: str = "",
+    scale: int = 10,
 ) -> list[str]:
     """Create ``exam_dir`` and record its planned entry; what the plan shares with the last
     3 other entries, one line each.
@@ -157,12 +160,15 @@ def reserve(
     ValueError when ``exam_dir`` exists and is not already reserved in this history (two
     runs choosing the same directory: the second picks the next suffix).
     """
+    if scale not in (5, 10) or not 1 <= difficulty <= scale:
+        raise ValueError(f"difficulty {difficulty} is not a level of scale {scale} (scales: 5, 10)")
     history_path = Path(history_path)
     exam_dir = Path(exam_dir)
     entry = HistoryEntry(
         dir=_where(history_path, exam_dir),
         kind=kind,
         difficulty=difficulty,
+        scale=scale,
         seed=seed,
         context_summary=context,
         patterns=patterns,
@@ -268,7 +274,7 @@ def _cmd_reserve(args: argparse.Namespace) -> int:
     history = Path(args.history) if args.history else exam_dir.resolve().parent / "history.json"
     try:
         shared = reserve(
-            history, exam_dir, kind=args.kind, difficulty=args.d, seed=args.seed,
+            history, exam_dir, kind=args.kind, difficulty=args.d, scale=args.scale, seed=args.seed,
             patterns=args.patterns, functions=args.functions, context=args.context,
         )
     except (OSError, ValueError) as exc:
@@ -328,7 +334,8 @@ def register(sub: argparse._SubParsersAction) -> None:
     )
     res.add_argument("exam_dir", help="exam directory to create (refused if it exists)")
     res.add_argument("--kind", required=True, help="exam kind")
-    res.add_argument("-d", type=int, required=True, help="difficulty")
+    res.add_argument("-d", type=int, required=True, help="difficulty (1..10 on scale 10, 1..5 on scale 5)")
+    res.add_argument("--scale", type=int, choices=(5, 10), default=10, help="the difficulty scale (default: 10)")
     res.add_argument("--seed", type=int, required=True, help="the exam's seed")
     res.add_argument("--patterns", nargs="+", required=True, metavar="ID", help="planned pattern ids, in exam order")
     res.add_argument("--functions", nargs="*", default=[], metavar="NAME", help="planned Code function names")

@@ -20,11 +20,16 @@ labels:
   reference: "Reference"
   pages_line: "This paper has {n} pages."
 difficulty:
-  1: One formula per question, heavy guidance, results given to the student ("show that"); short code with the function signature given.
-  2: Mostly direct application, light guidance, most intermediate results given.
-  3: Same as the real papers.
-  4: Some multi-step questions with results not given, less scaffolding, code with a loop or an edge case.
-  5: Multi-step derivations, results not given ("compute"), little scaffolding, harder code (loops, edge cases), plus one question from an adjacent chapter.
+  1: "Everything given: one formula per question, results given (\"show that\"), code signature and skeleton given."
+  2: "Direct application, heavy guidance, results given."
+  3: "Direct application, light guidance, most intermediate results given."
+  4: "Slightly easier than the real papers."
+  5: "Like the real papers."
+  6: "Slightly harder than the real papers: one multi-step question, fewer results given."
+  7: "Several multi-step questions, results not given, less scaffolding, code with a loop or an edge case."
+  8: "Multi-step derivations, results not given (\"compute\"), little scaffolding, harder code, one question from an adjacent chapter."
+  9: "No guidance at all: derivations and code without signatures, one question mixing two of the tested chapters."
+  10: "Challenge: longer chained problems, a short proof not done in class, edge-case code."
 sources:
   - ../course.pdf
   - ../annales.pdf

@@ -169,10 +169,20 @@ class Exercise(_Strict):
 class ExamSpec(_Strict):
     course: str
     kind: str
-    difficulty: int = Field(ge=1, le=5)
+    difficulty: int = Field(ge=1, le=10)
+    scale: Literal[5, 10] = 5  # absent: the old 1-5 scale
     seed: int
     context_summary: str
     exercises: list[Exercise]
+
+    @model_validator(mode="after")
+    def _difficulty_fits_scale(self) -> ExamSpec:
+        if self.scale == 5 and self.difficulty > 5:
+            raise ValueError(
+                f"difficulty {self.difficulty} is above 5 but scale is 5 (the old 1-5 scale): "
+                "write `scale: 10` to use levels up to 10"
+            )
+        return self
 
 
 def load_spec(path: Path) -> ExamSpec:

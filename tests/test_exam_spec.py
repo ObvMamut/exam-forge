@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import jinja2
 import pydantic
 import pytest
@@ -352,3 +354,27 @@ def test_text_and_figures_may_keep_with_the_next_item():
     assert [getattr(b, "keep_with_next", None) for b in spec.exercises[0].body] == [True, True, None]
     with pytest.raises(pydantic.ValidationError):
         ExamSpec.model_validate(_spec([_exercise([_question(keep_with_next=True)])]))
+
+
+def test_spec_without_scale_is_old_scale():
+    spec = load_spec(Path(__file__).parent / "fixtures" / "exam_ok" / "spec.yaml")
+    assert spec.scale == 5 and spec.difficulty == 3
+
+
+def test_scale5_refuses_difficulty_above_5():
+    ExamSpec.model_validate(_spec([], difficulty=5, scale=5))
+    with pytest.raises(pydantic.ValidationError, match=r"difficulty 6.*scale is 5"):
+        ExamSpec.model_validate(_spec([], difficulty=6, scale=5))
+    with pytest.raises(pydantic.ValidationError, match="scale is 5"):
+        ExamSpec.model_validate(_spec([], difficulty=8))  # no scale: the old one
+
+
+def test_scale10_accepts_1_to_10_refuses_11():
+    for level in range(1, 11):
+        assert ExamSpec.model_validate(_spec([], difficulty=level, scale=10)).difficulty == level
+    with pytest.raises(pydantic.ValidationError):
+        ExamSpec.model_validate(_spec([], difficulty=11, scale=10))
+    with pytest.raises(pydantic.ValidationError):
+        ExamSpec.model_validate(_spec([], difficulty=0, scale=10))
+    with pytest.raises(pydantic.ValidationError):
+        ExamSpec.model_validate(_spec([], difficulty=3, scale=7))

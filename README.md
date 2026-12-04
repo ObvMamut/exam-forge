@@ -423,7 +423,7 @@ Work in a folder that holds your course PDFs. Claude writes everything there.
 | In Claude Code | What it does | Output |
 |---|---|---|
 | `/exam-forge:ingest` | reads the PDFs (notes, slides, past papers) and notebooks, finds the chapters and past papers, maps every past question to a skill | `course/` |
-| `/exam-forge:exam final -d 3` | a new exam of kind `final` at difficulty 3; also `--seed N`, `--course <dir>` | `exams/<date>_final_d3/` |
+| `/exam-forge:exam final -d 5` | a new exam of kind `final` at difficulty 5; also `--seed N`, `--course <dir>` | `exams/<date>_final_d5/` |
 | `/exam-forge:lecture 2` | a lecture on chapter 2, or on a topic: `/exam-forge:lecture "linear regression"` | `lectures/02-<slug>/index.html` |
 | `/exam-forge:video <topic>` | a narrated video on a chapter, a lecture or a topic | `videos/NN-<slug>/lecture.mp4` and `.srt` |
 
@@ -434,7 +434,7 @@ so the exam history stays valid.
 ### From the terminal
 
 ```bash
-forge run exam final -d 3
+forge run exam final -d 5
 ```
 
 `forge run exam [args]` runs the exam skill headless with `claude -p`, in the current
@@ -445,19 +445,28 @@ inside Claude Code.
 
 ### Difficulty
 
-`-d` goes from 1 to 5; the default is 3. The structure, the number of questions, the
+`-d` goes from 1 to 10; the default is 5. The structure, the number of questions, the
 points and the written/code mix stay the same at every level. Only the questions change.
 
 | Level | The questions |
 |---|---|
-| 1 | One formula per question, heavy guidance, results given ("show that"); short code with the function signature given. |
-| 2 | Mostly direct application, light guidance, most intermediate results given. |
-| 3 | Like the real papers. |
-| 4 | Some multi-step questions with results not given, less scaffolding, code with a loop or an edge case. |
-| 5 | Multi-step derivations, results not given ("compute"), little scaffolding, harder code, plus one question from an adjacent chapter. |
+| 1 | Everything given: one formula per question, results given ("show that"), code signature and skeleton given. |
+| 2 | Direct application, heavy guidance, results given. |
+| 3 | Direct application, light guidance, most intermediate results given. |
+| 4 | Slightly easier than the real papers. |
+| 5 | Like the real papers. |
+| 6 | Slightly harder than the real papers: one multi-step question, fewer results given. |
+| 7 | Several multi-step questions, results not given, less scaffolding, code with a loop or an edge case. |
+| 8 | Multi-step derivations, results not given ("compute"), little scaffolding, harder code, one question from an adjacent chapter. |
+| 9 | No guidance at all: derivations and code without signatures, one question mixing two of the tested chapters. |
+| 10 | Challenge: longer chained problems, a short proof not done in class, edge-case code. |
 
 These definitions live in `course.yaml` under `difficulty`, so each course can word them
-its own way.
+its own way (in its own language). `forge exam stats <kind> -d 8` prints the course's
+definition of a level. A course pack that still has the older five-level map keeps working:
+`forge course check` warns, and each level of 1 to 10 is read from the nearest old entry.
+Exams written on the older 1-5 scale keep their level: `spec.yaml` has `scale: 10` for the
+new scale and no `scale` for the old one.
 
 ### The `forge` CLI
 
@@ -470,12 +479,12 @@ The skills call these commands. You can also run them yourself.
 | `forge nb2txt <notebook.ipynb>` | a notebook as text, outputs dropped |
 | `forge course check <course>` | validate `course.yaml`, the manifest and `blueprint.json` |
 | `forge blueprint md <course>` | write `blueprint.md`, the readable version of the blueprint |
-| `forge exam stats <kind>` | the real papers of that kind: structure, written/code mix, themes, pattern frequencies, and the patterns the last 3 exams use (exams being written included) |
+| `forge exam stats <kind> [-d N]` | with `-d`, first the course's definition of difficulty N; then the real papers of that kind: structure, written/code mix, themes, pattern frequencies, and the patterns the last 3 exams use (exams being written included) |
 | `forge exam selfcheck <exam>` | static checks of an exam's `spec.yaml` and `exam.py`, before verify; with `--course`, also no out-of-scope pattern, and warnings about a past paper's wording or function names and library functions the course never shows |
 | `forge verify <exam>` | run every check, write `verify.log`, exit 1 on errors |
 | `forge exam sit <exam>` | a fresh `claude -p` sits the blank paper with only Read and Glob, outside the workspace; its answers are scored into `sit.json` and `sit.log`, each run kept as `sit-<k>.json` and `sit-<k>.log` (`--reply FILE` re-scores a saved reply) |
 | `forge render <exam>` | compile `sujet.pdf`, `corrige.pdf` and `indices.pdf`; refuses an exam unless the last `forge verify` passed on the same sources, course and values |
-| `forge history reserve <exam>`, `forge history cancel <exam>`, `forge history add <exam>`, `forge history recent` | reserve the directory and the plan of an exam being written, drop a plan, record generated exams, list the recent ones |
+| `forge history reserve <exam> ... -d N [--scale 10]`, `forge history cancel <exam>`, `forge history add <exam>`, `forge history recent` | reserve the directory and the plan of an exam being written, drop a plan, record generated exams, list the recent ones |
 | `forge run exam [args]` | run the exam skill headless with `claude -p` |
 | `forge lecture build <dir>` | build `index.html` from `lecture.json` |
 | `forge lecture gallery <outdir> [--lang en\|fr]` | a page showing every widget with its defaults (default: English) |
@@ -538,8 +547,9 @@ formats:
       title: "Final examination"
       rules: "Calculator allowed. No other documents except the reference card."
 difficulty:
-  1: One formula per question, heavy guidance, results given to the student ("show that") ...
-  3: Same as the real papers.
+  1: "Everything given: one formula per question, results given (\"show that\") ..."
+  5: "Like the real papers."
+  10: "Challenge: longer chained problems ..."
 ```
 
 ## Your course materials stay local

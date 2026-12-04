@@ -413,3 +413,37 @@ def test_an_abandoned_plan_marks_no_pattern_and_no_function_name(tmp_path, capsy
     age(exams / "history.json", "old", 23)
     assert main(["exam", "selfcheck", str(exam_dir)]) == 0
     assert "function centrer is also in old (planned) (history)" in capsys.readouterr().out
+
+
+def test_history_entry_without_scale_loads_as_5(tmp_path):
+    path = tmp_path / "history.json"
+    old = {"dir": "a", "kind": "final", "difficulty": 3, "seed": 1, "context_summary": "c",
+           "patterns": ["p"], "created": "2026-01-01T10:00:00+01:00"}
+    path.write_text(json.dumps([old]), encoding="utf-8")
+    assert recent(path)[0].scale == 5
+
+
+def test_record_copies_scale(tmp_path, spec):
+    path = tmp_path / "history.json"
+    for name, scale, level in (("a", 5, 3), ("b", 10, 8)):
+        exam_dir = tmp_path / name
+        exam_dir.mkdir()
+        record(path, spec.model_copy(update={"scale": scale, "difficulty": level}), exam_dir)
+    assert [(e.dir, e.difficulty, e.scale) for e in history.load_entries(path)] == [("a", 3, 5), ("b", 8, 10)]
+
+
+def test_reserve_scale_defaults_to_10_and_is_checked(tmp_path, capsys):
+    exams = tmp_path / "exams"
+    assert main(["history", "reserve", str(exams / "x"), "--kind", "final", "-d", "8", "--seed", "1",
+                 "--patterns", "p"]) == 0
+    assert main(["history", "reserve", str(exams / "y"), "--kind", "final", "-d", "3", "--scale", "5",
+                 "--seed", "2", "--patterns", "p"]) == 0
+    assert [(e.dir, e.difficulty, e.scale) for e in history.load_entries(exams / "history.json")] == [
+        ("x", 8, 10), ("y", 3, 5)]
+    capsys.readouterr()
+    assert main(["history", "reserve", str(exams / "z"), "--kind", "final", "-d", "8", "--scale", "5",
+                 "--seed", "3", "--patterns", "p"]) == 1
+    assert "not a level of scale 5" in capsys.readouterr().err
+    assert not (exams / "z").exists()
+    assert main(["history", "recent", "--history", str(exams / "history.json"), "-n", "1"]) == 0
+    assert json.loads(capsys.readouterr().out)[0]["scale"] == 5

@@ -1,6 +1,6 @@
 ---
 name: exam
-description: Use when the user wants a new exam paper generated from an exam-forge course pack - a final, midterm, practice or mock exam in the style of the past papers (annales), with its correction (corrigé), at a difficulty from 1 to 5 or with a given seed - or invokes /exam.
+description: Use when the user wants a new exam paper generated from an exam-forge course pack - a final, midterm, practice or mock exam in the style of the past papers (annales), with its correction (corrigé), at a difficulty from 1 to 10 or with a given seed - or invokes /exam.
 ---
 
 # Generate an exam
@@ -20,17 +20,18 @@ from it. Each hard rule below blocks one way of getting there: a number computed
 a check that compares the solution with itself, a printed value that is not the value
 the code computed, a claim about a figure that nothing tested.
 
-**Arguments:** `<kind> [-d 1..5] [--seed N] [--course <dir>] [--no-sit]`
+**Arguments:** `<kind> [-d 1..10] [--seed N] [--course <dir>] [--no-sit]`
 
 - `kind`: a key of `formats` in `course.yaml` (e.g. `final`, `midterm`). Required.
-- `-d`: difficulty, default `3` (3 = like the real papers).
+- `-d`: difficulty, 1 to 10, default `5` (5 = like the real papers). Papers made before the
+  ten levels have `difficulty` 1 to 5 and no `scale`: they stay on that scale.
 - `--seed`: the data seed, default random (step 4).
 - `--course`: the course pack, default `course/`. Pass it on to `forge exam stats`,
   `forge exam selfcheck`, `forge exam sit` and every `forge verify` and `forge render`
   (`--course <dir>`).
 - `--no-sit`: skip the sit (step 9). The report says it was skipped.
 
-**Headless runs** (`forge run exam final -d 3`) allow only `forge` and `pdftoppm`
+**Headless runs** (`forge run exam final -d 5`) allow only `forge` and `pdftoppm`
 commands plus the Read, Write, Edit, Glob and Grep tools, and deny `forge run`.
 Everything below uses only those: the Write tool creates directories, Glob lists files.
 
@@ -90,7 +91,8 @@ forge history recent -n 5
 ```
 
 A JSON list, newest first (`[]` on the first run): `dir` (relative to `exams/`), `kind`,
-`difficulty`, `seed`, `context_summary`, `patterns` (one pattern id per item),
+`difficulty` and `scale` (5 or 10: an entry without `scale` is on 5), `seed`, `context_summary`,
+`patterns` (one pattern id per item),
 `functions` (the Code items' function names), `sat`, and `planned: true` for an exam
 another run is writing right now (step 4 reserves it; stderr also says `planned: <dir>`).
 A plan older than 24 hours was abandoned: it is left out, with a line on stderr saying
@@ -105,10 +107,13 @@ question wordings are off limits (step 3f).
 2. **The statistics of the real papers of this kind:**
 
    ```bash
-   forge exam stats <kind> --course <course>
+   forge exam stats <kind> --course <course> -d <N>
    ```
 
-   It prints each real paper's structure
+   With `-d`, its first line is `difficulty N/10: <the course's definition of level N>`: that
+   line is the definition to apply in 3e. When `course.yaml` still holds the old 5-level
+   map, the line gives the old level that stands for N (and, for 9 and 10, what goes beyond
+   it); say so in the report, and that `forge course check` warns about the old map. It prints each real paper's structure
    (items, points, Question/Code split and chapters per exercise), the **code share** to
    match with its accepted range, the items per paper, then the themes and the patterns
    with their frequency `k/n` (papers containing it / papers of this kind). A pattern
@@ -160,7 +165,7 @@ two items. A `code` pattern is a Code item, a `question` pattern a Question item
 
 - **Slides patterns.** When the theme's chapters have `slides` patterns (`source:
   "slides"`, which `forge exam stats` lists as "taught this year, never asked"), each
-  exercise takes one item from them at levels 1-3 and two at levels 4-5, in place of
+  exercise takes one item from them at levels 1-5 and two at levels 6-10, in place of
   weighted-draw items (the item count does not change): the papers lag behind the
   teaching, and students are examined on this year's course.
 - **`in_slides: false` patterns** (the papers ask them, this year's slides do not teach
@@ -173,21 +178,25 @@ two items. A `code` pattern is a Code item, a `question` pattern a Question item
 **d. Question/Code mix.** The code share (Code items / all items) lies in the range
 `forge exam stats` prints (the real mean ±25%). Rebalance by swapping patterns.
 
-**e. Difficulty.** `course.yaml` `difficulty.<d>` is the definition; the table makes it
-concrete. Structure, item count, points and the Question/Code mix never change with the
-level. Only the questions do.
+**e. Difficulty.** The first line of `forge exam stats <kind> -d <N>` is the definition of level
+`N`, in the course's own words (`course.yaml` `difficulty.<N>`); the table makes it concrete.
+Structure, item count, points and the Question/Code mix never change with the level. Only
+the questions do. 5 is the level of the real papers; 1 to 4 are easier, 6 to 10 harder.
 
-| | Level 1 | Level 3 | Level 5 |
+| | Level 1 | Level 5 | Level 8 |
 |---|---|---|---|
 | Wording | "Show that X = *result*" (fr: « Montrer que »): the result is in the prompt | the real papers' own mix | "Compute / Determine X" (fr: « Calculer », « Déterminer »): no result in the prompt |
 | Scaffolding | a multi-step result stays one item: its prompt splits it into steps (a), (b)... each giving its intermediate result; the intro recalls the formulas needed | as the real papers | one question per derivation; no reminder beyond the real papers', no hint |
-| Code | the prompt gives the signature and the return value (`def error_rate(predict, X, y):` returns a float); body of 1-3 lines with one NumPy call | as the real papers | only the behaviour is given; the body needs a loop or reuses earlier functions; the prompt names an edge case (empty class, ties at the threshold, `p = 0`) |
+| Code | the prompt gives the signature, the return value and a skeleton (`def error_rate(predict, X, y):` returns a float); body of 1-3 lines with one NumPy call | as the real papers | only the behaviour is given; the body needs a loop or reuses earlier functions; the prompt names an edge case (empty class, ties at the threshold, `p = 0`) |
 | Numbers | intermediate quantities are given | as the real papers | the student derives them from the data or a table |
 | Extra | | | one item from an adjacent chapter (next to the theme's chapters, or a frequent pattern of another exam kind), in the same context |
 
-Levels 2 and 4 sit in between, as `course.yaml` words them. A level-1 and a level-5 exam
-of the same kind have the same skeleton and differ in every prompt: level 1 never adds
-items, its steps live inside the prompt of the item they belong to.
+Levels 2 to 4 and 6 to 7 sit in between, as the definition words them. Level 9 goes past 8:
+no guidance at all (derivations and code without signatures) and one question mixing two
+of the tested chapters. Level 10 is a challenge: longer chained problems, a short proof
+not done in class, edge-case code. A level-1 and a level-10 exam of the same kind have the
+same skeleton and differ in every prompt: level 1 never adds items, its steps live inside
+the prompt of the item they belong to.
 
 **f. No repetition**, against the last 3 history entries and every real paper:
 - the context: never the same domain or dataset, not just new numbers;
@@ -212,10 +221,10 @@ Today's date is in your context (Claude Code states it); use it, never guess. Un
 `forge history recent -n 1000` uses.
 
 The directory is `exams/<YYYY-MM-DD>_<kind>_d<N>/`. If it exists (Glob), append `_2`,
-`_3`... (`exams/2026-12-02_final_d3_2/`). Then reserve it, right away:
+`_3`... (`exams/2026-12-02_final_d5_2/`). Then reserve it, right away:
 
 ```bash
-forge history reserve <exam_dir> --kind <kind> -d <N> --seed <seed> \
+forge history reserve <exam_dir> --kind <kind> -d <N> --scale 10 --seed <seed> \
   --patterns <id of item 1> <id of item 2> ... --functions <each Code item's function> \
   --context "<one line: each exercise's context>"
 ```
@@ -291,7 +300,7 @@ Questions only, `code`, `data_checks` and `values` on Code items only, and
 
 | key | content |
 |---|---|
-| `course`, `kind`, `difficulty`, `seed` | the course code from `course.yaml`, the exam kind, the level, `SEED` |
+| `course`, `kind`, `difficulty`, `scale`, `seed` | the course code from `course.yaml`, the exam kind, the level (1 to 10), `scale: 10` (always, in a new spec: without it the spec is read on the old 1-5 scale), `SEED` |
 | `context_summary` | one line: each exercise's context and figure (the history keeps it) |
 | `exercises[]` | `title`, `points` (= the sum of its items), `intro`, `body` |
 | body `text` | `body`, `keep_with_next` |
@@ -508,7 +517,7 @@ bar heights, `[p.get_height() for p in plt.gca().patches]`; an axis label,
 - Write the course's notation: each chapter's `notation` in the blueprint, the slides'
   own symbols, not another textbook's.
 - Open each exercise like the style example: a short objective, reminders (more at
-  level 1), the data with the names of its Python variables, the figure introduced in the
+  low levels), the data with the names of its Python variables, the figure introduced in the
   text. Sub-parts within an exercise get a run-in heading in a text item, as the real
   papers do.
 - Only item types the real papers use: open questions and code to write. No multiple

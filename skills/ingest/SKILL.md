@@ -268,11 +268,16 @@ formats:
       title: <verbatim, e.g. "Final examination">
       rules: <verbatim rules paragraph, joined into one line>
 difficulty:
-  1: One formula per question, heavy guidance, results given to the student ("show that"); short code with the function signature given.
-  2: Mostly direct application, light guidance, most intermediate results given.
-  3: Same as the real papers.
-  4: Some multi-step questions with results not given, less scaffolding, code with a loop or an edge case.
-  5: Multi-step derivations, results not given ("compute"), little scaffolding, harder code (loops, edge cases), plus one question from an adjacent chapter.
+  1: "Everything given: one formula per question, results given (\"show that\"), code signature and skeleton given."
+  2: "Direct application, heavy guidance, results given."
+  3: "Direct application, light guidance, most intermediate results given."
+  4: "Slightly easier than the real papers."
+  5: "Like the real papers."
+  6: "Slightly harder than the real papers: one multi-step question, fewer results given."
+  7: "Several multi-step questions, results not given, less scaffolding, code with a loop or an edge case."
+  8: "Multi-step derivations, results not given (\"compute\"), little scaffolding, harder code, one question from an adjacent chapter."
+  9: "No guidance at all: derivations and code without signatures, one question mixing two of the tested chapters."
+  10: "Challenge: longer chained problems, a short proof not done in class, edge-case code."
 sources:
   - <every input PDF and notebook folder, relative to the course dir or absolute>
 ```
@@ -284,7 +289,10 @@ sources:
 - **Formats come from the papers, never from assumptions.** When the papers disagree
   (an older paper on another scale, a different number of exercises), the format follows
   the most recent paper and the older paper records its own value in its meta.
-- Copy the `difficulty` table above verbatim: `/exam` reads it.
+- **`difficulty`: ten levels, 1 to 10, written in the course's language** (translate the table above
+  into it, keeping its meaning; 5 is "like the real papers"). `/exam` reads it with
+  `forge exam stats -d`; `forge course check` warns about a course still on five levels. Quote a
+  value that holds `: `.
 - **`labels`: the words the exam paper prints.** forge has them for `fr` and `en`; for
   those, write `labels` only to match a word the papers print differently. For **any
   other language**, write every key, in the papers' language and wording: `question`,

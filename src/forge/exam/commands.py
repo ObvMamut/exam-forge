@@ -10,12 +10,15 @@ from pathlib import Path
 def _cmd_stats(args: argparse.Namespace) -> int:
     import yaml
 
-    from forge.course import load_course
+    from forge.course import level_text, load_course
     from forge.exam.history import abandoned_line, live_entries, recent
     from forge.exam.stats import RECENT, report
 
     try:
-        text = report(load_course(Path(args.course)), args.kind, recent(Path(args.history), RECENT))
+        course = load_course(Path(args.course))
+        text = report(course, args.kind, recent(Path(args.history), RECENT))
+        if args.d is not None:
+            text = f"difficulty {args.d}/10: {level_text(course.config, args.d)}\n" + text
         line = abandoned_line(live_entries(Path(args.history))[1])
     except (OSError, ValueError, yaml.YAMLError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -63,6 +66,10 @@ def register(sub: argparse._SubParsersAction) -> None:
         default=str(Path("exams") / "history.json"),
         help="history file whose last 3 exams, planned ones included, mark patterns as used "
         "(default: exams/history.json; none: no marks)",
+    )
+    stats.add_argument(
+        "-d", type=int, metavar="N",
+        help="difficulty 1..10: first print the course's definition of that level (default: not printed)",
     )
     stats.set_defaults(func=_cmd_stats)
 

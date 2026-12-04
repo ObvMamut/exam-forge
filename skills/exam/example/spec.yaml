@@ -1,7 +1,8 @@
 # Worked example of the exam skill: one 7-point exercise of the fictional course in course/.
 course: DEMO101
 kind: final
-difficulty: 3
+difficulty: 5
+scale: 10
 seed: 4821
 context_summary: Délais de livraison de deux coursiers (boîtes à moustaches, part des retards).
 exercises:
