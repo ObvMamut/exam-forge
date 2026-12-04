@@ -20,9 +20,11 @@ At the end it prints the result text and one line of tokens and time, and writes
 ``run.json`` (``skill``, ``args``, ``model``, ``started``, ``seconds``, ``turns``,
 ``tokens``, ``is_error``) in the exam folder (ingest: ``run-ingest.json`` in the course
 pack), and copies tokens, seconds and model into the exam's history entry. Exit code:
-claude's, 1 when the result says ``is_error``. SIGINT or SIGTERM stops claude (its process
-group gets SIGTERM, then SIGKILL after ``KILL_AFTER`` seconds), writes nothing, cancels the
-exam's reservation if it is still only ``planned``, and exits 130.
+claude's, 1 when the result says ``is_error``. SIGTERM, SIGINT or SIGHUP stops claude (its
+process group gets SIGTERM, then SIGKILL after ``KILL_AFTER`` seconds), writes nothing,
+cancels the exam's reservation if it is still only ``planned``, and exits 130; SIGINT and
+SIGHUP stay ignored when the launcher ignored them (a background job, ``nohup``). An error
+while reading claude's stream (stdout closed, say) stops claude and cancels the same way.
 
 The child is meant to run on the Claude subscription login: its environment
 loses every ``ANTHROPIC_*`` variable (API keys, auth tokens, gateway URLs), every
@@ -361,7 +363,7 @@ def _cancel(cwd: Path, progress: Progress) -> None:
 
 
 class _Stop:
-    """SIGINT or SIGTERM during a run: SIGTERM to claude's process group, SIGKILL
+    """SIGTERM, SIGINT or SIGHUP during a run: SIGTERM to claude's process group, SIGKILL
     ``KILL_AFTER`` seconds later if it is still there; a second signal kills at once."""
 
     def __init__(self) -> None:
@@ -399,9 +401,13 @@ class _Stop:
 
     @contextmanager
     def handling(self) -> Iterator[_Stop]:
-        """SIGINT and SIGTERM call this object inside the block (main thread only)."""
+        """SIGTERM, SIGINT and SIGHUP (the terminal closed; where it exists) call this object
+        inside the block (main thread only). The terminal's signals, SIGINT and SIGHUP, stay
+        ignored when the launcher ignored them (a background job, ``nohup``)."""
+        terminal = [signal.SIGINT] + ([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])
+        handled = [signal.SIGTERM] + [sig for sig in terminal if signal.getsignal(sig) is not signal.SIG_IGN]
         main = threading.current_thread() is threading.main_thread()
-        old = {sig: signal.signal(sig, self) for sig in (signal.SIGINT, signal.SIGTERM)} if main else {}
+        old = {sig: signal.signal(sig, self) for sig in handled} if main else {}
         try:
             yield self
         finally:
@@ -440,6 +446,10 @@ def run_skill(skill: str, args: list[str], cwd: Path, model: str | None = None) 
             stop.requested = True
             stop.stop()
             proc.wait()
+            try:
+                _cancel(cwd, progress)
+            except Exception:  # stdout may be gone: the first error is the one to raise
+                pass
             raise
         code = proc.wait()
     if stop.requested:
