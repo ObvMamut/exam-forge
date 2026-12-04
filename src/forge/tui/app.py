@@ -41,6 +41,7 @@ class ExamForgeApp(App[None]):
         Binding("f1", "tab('sources')", "Sources"),
         Binding("f2", "tab('exams')", "Exams"),
         Binding("f3", "tab('history')", "History"),
+        Binding("ctrl+g", "generate", "Generate"),
     ]
 
     running: reactive[bool] = reactive(False)
@@ -123,6 +124,12 @@ class ExamForgeApp(App[None]):
         # hidden, hand it to its neighbour there, and that tab would come back.
         tabs.query_one(Tabs).focus()
         tabs.active = tab
+
+    def action_generate(self) -> None:
+        """Generate from the Exams tab's form, wherever the form is scrolled (at 80x24 the
+        button is below the fold)."""
+        self.action_tab("exams")
+        self.query_one(ExamsPane).start()
 
     def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated) -> None:
         if event.pane.id == "history":

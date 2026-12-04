@@ -286,7 +286,8 @@ class ExamsPane(Vertical):
     # --- the run ----------------------------------------------------------------------
 
     @on(Button.Pressed, "#generate")
-    def _generate(self) -> None:
+    def start(self) -> None:
+        """Generate, unless there is no kind to write or a run is going."""
         form = self.form()
         if form is not None and not self.app.running:
             self.generate(form)

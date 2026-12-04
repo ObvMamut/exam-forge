@@ -369,11 +369,13 @@ def test_cancel_sends_sigterm(ws, monkeypatch, tmp_path):
         app = make_app(ws)
         async with app.run_test(size=(120, 40)) as pilot:
             await pilot.pause()
-            await pilot.click("#generate")
+            await pilot.press("ctrl+g")  # Generate, from anywhere
             await until(pilot, pidfile.exists)
             [entry] = history.load_entries(history_file)
             assert entry.planned and (ws / EXAM).is_dir()
             assert app.running and app.query_one("#generate").disabled and app.query_one("#build").disabled
+            await pilot.press("ctrl+g")  # one run at a time: nothing happens
+            assert len(claude_calls(ws)) == 1
             await pilot.click("#exam-cancel")
             await until(pilot, lambda: not app.running)
             assert text_of(app.query_one("#run-title")).startswith("Cancelled: claude was stopped")
