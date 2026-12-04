@@ -71,8 +71,9 @@ creates directories; no `python3`, `find`, `grep` or chained shell commands.
 
 ### 0. Re-run? Save the old blueprint first
 
-If `<course>/blueprint.json` exists, copy it to `<course>/blueprint.prev.json` **before
-anything else**. Keep the existing pattern ids for skills that are unchanged, so exam
+If `<course>/blueprint.json` exists, Read it and Write its content, unchanged, as
+`<course>/blueprint.prev.json` **before anything else** (no shell copy: a headless run has
+none). Keep the existing pattern ids for skills that are unchanged, so exam
 history and lectures that cite them stay valid. Re-run every step below: new papers
 change frequencies (with folders by role, step 0b says which files you read again).
 
