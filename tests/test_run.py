@@ -447,3 +447,10 @@ def test_history_entry_without_tokens_loads(tmp_path, capsys):
     assert (b.tokens, b.seconds, b.model, b.sat, b.created) == ({"input": 1, "output": 2}, 3.5, "m", True, old["created"])
     with pytest.raises(ValueError, match="is not in"):
         history.set_run(path, tmp_path / "exams" / "c", {})
+
+
+def test_ingest_takes_folder_arguments_as_one_prompt():
+    command = run.claude_command("ingest", ["--lectures", "my notes", "--exams", "annales", "--td", "tds"])
+    assert command[2] == "/exam-forge:ingest --lectures 'my notes' --exams annales --td tds"
+    for rule in ("Bash(forge sources scan *)", "Bash(forge sources record *)"):
+        assert rule in command

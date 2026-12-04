@@ -68,6 +68,8 @@ ALLOWED_TOOLS: dict[str, tuple[str, ...]] = {
         "Bash(forge course check *)",
         "Bash(forge blueprint md *)",
         "Bash(forge blueprint inventory *)",
+        "Bash(forge sources scan *)",
+        "Bash(forge sources record *)",
         "Bash(pdftoppm *)",
         *_FILE_TOOLS,
     ),

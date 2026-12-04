@@ -151,6 +151,12 @@ question wordings are off limits (step 3f).
    test, `sources/docs/<id>.txt` (pages under `--- page N ---` markers, transcripts
    included). They are this year's teaching: its notation, its worked examples, what it
    leaves out. The papers show how a skill is asked; the slides show how it was taught.
+   **The TD sheets**, when the manifest has `td` docs (and `td_correction` docs, the sheet's
+   solutions): the sheets of the chapters you will test, `sources/docs/<id>.txt`. A pattern's
+   `td_refs` (`"td-03#2"`: sheet `td-03`, exercise 2) name the exercises that practise it;
+   read them for what students trained on, and keep each item at least as hard as the
+   sheet's exercise on the same skill. A sheet's exercise is practice: never copy its
+   wording or its numbers into the paper.
 5. **The style example**: the most recent paper of this kind (manifest `meta.exam_kind`,
    highest `meta.year`). Read **both** `sources/docs/<id>.txt`, its `exam_subject` and its
    `exam_correction`, in full. Note how an exercise opens (objective, reminders, data
@@ -168,7 +174,7 @@ question wordings are off limits (step 3f).
 ### 3. Plan
 
 Write the plan in your reply before any code: one row per item with exercise, label,
-points, kind, pattern id, its `k/n` (`slides` for a slides pattern), the content in one
+points, kind, pattern id, its `k/n` (`slides` or `td` for a pattern no paper asks), the content in one
 line, and the difficulty device. Then check it against a-g.
 
 **Scope.** With a scope, the structure (exercises, points, duration, item count, code
@@ -203,6 +209,12 @@ two items. A `code` pattern is a Code item, a `question` pattern a Question item
   exercise takes one item from them at levels 1-5 and two at levels 6-10, in place of
   weighted-draw items (the item count does not change): the papers lag behind the
   teaching, and students are examined on this year's course.
+- **TD patterns** (`source: "td"`: practised on an exercise sheet, never asked by a paper
+  or taught by a slide as an example) count with the slides patterns: they share that
+  quota (one item at levels 1-5, two at levels 6-10, slides and TD patterns together). The `TD: n` that
+  `forge exam stats` prints after a pattern says n sheet exercises practise it: a skill
+  with a TD is one students have trained, which is a reason to prefer it among equals,
+  never a reason to drop a frequent one.
 - **`in_slides: false` patterns** (the papers ask them, this year's slides do not teach
   them) stay out of the paper but for one sub-part of one exercise at most: students may
   never have seen them.

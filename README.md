@@ -422,7 +422,7 @@ Work in a folder that holds your course PDFs. Claude writes everything there.
 
 | In Claude Code | What it does | Output |
 |---|---|---|
-| `/exam-forge:ingest` | reads the PDFs (notes, slides, past papers) and notebooks, finds the chapters and past papers, maps every past question to a skill | `course/` |
+| `/exam-forge:ingest` | reads the PDFs (notes, slides, past papers, TD exercise sheets) and notebooks, finds the chapters and past papers, maps every past question to a skill and every TD exercise to the skill it practises | `course/` |
 | `/exam-forge:exam final -d 5` | a new exam of kind `final` at difficulty 5; also `--seed N`, `--course <dir>`, and a scope: `--chapters 1,2`, `--sources exams,slides,td`, `--instructions "more code"` | `exams/<date>_final_d5/` |
 | `/exam-forge:lecture 2` | a lecture on chapter 2, or on a topic: `/exam-forge:lecture "linear regression"` | `lectures/02-<slug>/index.html` |
 | `/exam-forge:video <topic>` | a narrated video on a chapter, a lecture or a topic | `videos/NN-<slug>/lecture.mp4` and `.srt` |
@@ -430,6 +430,22 @@ Work in a folder that holds your course PDFs. Claude writes everything there.
 `/exam-forge:ingest` takes files too: `/exam-forge:ingest notes.pdf annales.pdf labs/`.
 Run it again after new past papers arrive. It keeps the pattern ids of unchanged skills,
 so the exam history stays valid.
+
+It also takes the three folders of a course by role, `--lectures DIR` (notes, slides,
+labs), `--exams DIR` (past papers with their corrections) and `--td DIR` (TD exercise
+sheets with their corrections), each optional:
+
+```bash
+forge run ingest --lectures lectures --exams annales --td tds
+```
+
+The folder gives each file a strong hint of what it is. The run starts with
+`forge sources scan`, which lists every PDF and notebook with its role and whether it is
+`new`, `changed`, `unchanged` or `removed` since the last run, and reads only the `new` and
+`changed` ones, keeping the ids of the rest. Its last step, `forge sources record`, saves
+each file's role and checksum in `course/sources/inputs.json` (paths relative to the
+folder that holds `course/`, so the folder can move). A run that stops early leaves the old
+record, and the next one starts again from it.
 
 ### From the terminal
 
@@ -499,6 +515,8 @@ The skills call these commands. You can also run them yourself.
 | `forge nb2txt <notebook.ipynb>` | a notebook as text, outputs dropped |
 | `forge course check <course>` | validate `course.yaml`, the manifest and `blueprint.json` |
 | `forge blueprint md <course>` | write `blueprint.md`, the readable version of the blueprint |
+| `forge sources scan [--course DIR] [--lectures DIR] [--exams DIR] [--td DIR] [--json]` | every PDF and notebook under the folders with its role and its status against `sources/inputs.json`: `new`, `changed`, `unchanged`, or `removed` (recorded, gone from a folder given now) |
+| `forge sources record [--course DIR] [--lectures DIR] [--exams DIR] [--td DIR]` | write `sources/inputs.json` (path, role, sha256) from the folders; the ingest skill's last step; the roles not given keep their entries |
 | `forge blueprint inventory <tsv> [--course DIR]` | check the ingest skill's item inventory (doc, item, points, kind): points and missing numbers per exercise; with `--course`, that each item is exactly one occurrence of a pattern of its kind |
 | `forge exam stats <kind> [-d N] [--chapters 1,2] [--sources exams,slides,td]` | with `-d`, first the course's definition of difficulty N; then the real papers of that kind (with `--chapters` or `--sources`: the patterns of those chapters from the papers of every kind, with their frequency per kind): structure, written/code mix, themes, pattern frequencies, and the patterns the last 3 exams use (exams being written included) |
 | `forge exam selfcheck <exam>` | static checks of an exam's `spec.yaml` and `exam.py`, before verify; with `--course`, also no out-of-scope pattern, and warnings about a past paper's wording or function names and library functions the course never shows |
@@ -526,6 +544,7 @@ The skills call these commands. You can also run them yourself.
 course/
   course.yaml               # name, code, language, exam formats, difficulty, labels
   sources/manifest.yaml     # every document: id, kind, PDF and pages (or notebook), meta
+  sources/inputs.json       # with --lectures/--exams/--td: each input file's role and checksum
   sources/pages/<pdf>/      # the PDFs page by page
   sources/docs/<id>.txt     # one text file per document
   sources/transcripts/<id>/ # slides that are pictures, transcribed to LaTeX
@@ -535,8 +554,9 @@ course/
 ```
 
 Each document has a kind: `chapter`, `slides`, `exam_subject`, `exam_correction`,
-`refcard`, `lab` or `other`. A past paper's meta gives its exam kind and year; a slide
-deck's gives its chapter.
+`refcard`, `lab`, `td`, `td_correction` or `other`. A past paper's meta gives its exam kind
+and year; a slide deck's gives its chapter; a TD sheet's gives the chapter it practises,
+and its correction's also the id of its sheet (`sheet`).
 
 Slide decks need two extra steps. Beamer repeats a slide once per build (`\pause`):
 `forge pages` flags those earlier builds and `forge split` drops them. A proof pasted
@@ -550,7 +570,10 @@ pattern records where it occurs, its pitfalls and where the course teaches it. E
 themes and patterns in proportion to how often they appear in the real papers. From the
 slides, the blueprint also records each chapter's notation, the skills the slides teach
 that no paper has asked yet, what they mark as out of scope, and the patterns no slide
-teaches this year.
+teaches this year. From the TD sheets, a pattern lists the sheet exercises that practise
+it in `td_refs` (`"td03#2"`: exercise 2 of sheet `td03`), and a skill only the sheets
+practise is a pattern with `source: td`. `blueprint.md` and `forge exam stats` show the
+count as `TD: n`; the sheets never count in how often a paper asks a skill.
 
 `course.yaml` of the toy course, shortened:
 
