@@ -796,6 +796,12 @@ already ingested:
 - *Old exams* keep their number: an exam folder whose `spec.yaml` has no `scale` is on the
   old 1-5 scale and verifies, renders and lists as before; its `history.json` entry shows as
   `d3/5`. New exams write `scale: 10`.
+- *Verify again after a migration.* Each exam's `verify.state` holds the hashes of the
+  `course.yaml` and `blueprint.json` it was verified against. Rewriting the difficulty map to
+  ten levels, or re-ingesting (to add TD sheets), changes them, so `forge render`,
+  `forge exam sit` and `forge history add` refuse the exams made before (`... changed after
+  verify.log: run forge verify first`) until `forge verify <exam>` runs again: local and free,
+  no Claude session.
 - *TD sheets* are a new document kind (`td`, `td_correction`) and a source of questions. A
   pack without them loads unchanged; add them with `/exam-forge:ingest --td <folder>`.
 - *Scoped exams* (`--chapters`, `--sources`, `--instructions`) are new options; an exam
