@@ -341,7 +341,8 @@ class ExamsPane(Vertical):
         if self.run is not None and self.run.running:
             self.run.cancel()
             self.query_one("#exam-log", OutputLog).add(
-                "Cancelling: forge run stops claude and frees the exam folder (a few seconds)…")
+                "Cancelling: forge run stops claude and cancels the exam's plan; its folder goes if nothing was "
+                "written in it yet (a few seconds)…")
 
     @on(Button.Pressed, "#exam-back")
     def _back(self) -> None:

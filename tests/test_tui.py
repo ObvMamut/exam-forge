@@ -446,6 +446,8 @@ def test_cancel_sends_sigterm(ws, monkeypatch, tmp_path):
             await pilot.press("ctrl+g")  # one run at a time: nothing happens
             assert len(claude_calls(ws)) == 1
             await pilot.click("#exam-cancel")
+            assert ("Cancelling: forge run stops claude and cancels the exam's plan; its folder goes if nothing was "
+                    "written in it yet (a few seconds)…") in app.query_one("#exam-log").output
             await until(pilot, lambda: not app.running)
             assert text_of(app.query_one("#run-title")).startswith("Cancelled: claude was stopped")
             assert f"cancelled {EXAM}: its plan and its empty directory are removed" in app.query_one("#exam-log").output
