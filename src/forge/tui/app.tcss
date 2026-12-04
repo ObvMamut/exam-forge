@@ -77,6 +77,19 @@ TabPane {
     margin-right: 2;
 }
 
+/* Textual draws an "X" in a ticked and an unticked box alike, only in another colour: unticked the
+   mark takes the colour of the box so the box is empty, ticked it is bold in the accent colour. */
+Checkbox > .toggle--button {
+    color: $panel;
+    background: $panel;
+}
+
+Checkbox.-on > .toggle--button {
+    color: $primary;
+    background: $panel;
+    text-style: bold;
+}
+
 /* --- Sources ------------------------------------------------------------------- */
 
 #scan-status {

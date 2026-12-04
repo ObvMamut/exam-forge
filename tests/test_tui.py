@@ -725,3 +725,28 @@ def test_build_runs_ingest_then_the_index(ws, tmp_path, monkeypatch):
     assert call["argv"][1] == "/exam-forge:ingest --lectures=course.pdf --exams=annales.pdf"
     assert (ws / "course" / "run-ingest.json").is_file()
     assert (ws / "course" / "index" / "chunks.jsonl").is_file()
+
+
+# --- checkboxes -------------------------------------------------------------------------------
+
+
+@needs_textual
+def test_a_ticked_checkbox_reads_differently_from_an_unticked_one(ws):
+    """Textual draws an "X" in both states: unticked it must vanish into the box, ticked it must show."""
+    from textual.widgets import Checkbox
+
+    async def main():
+        app = make_app(ws)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            box = app.query("#chapters Checkbox").first(Checkbox)
+            off = box.get_component_styles("toggle--button")
+            assert not box.value
+            assert off.color.rgb == off.background.rgb  # the mark is invisible
+            box.value = True
+            await pilot.pause()
+            on = box.get_component_styles("toggle--button")
+            assert on.color.rgb != on.background.rgb and on.text_style.bold
+            assert on.color.rgb != off.color.rgb
+
+    asyncio.run(main())
