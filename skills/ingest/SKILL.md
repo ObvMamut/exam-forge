@@ -280,8 +280,8 @@ sources:
   (an older paper on another scale, a different number of exercises), the format follows
   the most recent paper and the older paper records its own value in its meta.
 - **`difficulty`: ten levels, 1 to 10, written in the course's language** (translate the table above
-  into it, keeping its meaning; 5 is "like the real papers"). `/exam` reads it with
-  `forge exam stats -d`; `forge course check` warns about a course still on five levels. Quote a
+  into it, keeping its meaning; 5 is "like the real papers"). `/exam` prints the chosen
+  level's text before writing; `forge course check` warns about a course still on five levels. Quote a
   value that holds `: `.
 - **`labels`: the words the exam paper prints.** forge has them for `fr` and `en`; for
   those, write `labels` only to match a word the papers print differently. For **any
