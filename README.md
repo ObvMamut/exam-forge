@@ -518,7 +518,8 @@ The skills call these commands. You can also run them yourself.
 | `forge sources scan [--course DIR] [--lectures DIR] [--exams DIR] [--td DIR] [--json]` | every PDF and notebook under the folders with its role and its status against `sources/inputs.json`: `new`, `changed`, `unchanged`, or `removed` (recorded, gone from a folder given now) |
 | `forge sources record [--course DIR] [--lectures DIR] [--exams DIR] [--td DIR]` | write `sources/inputs.json` (path, role, sha256) from the folders; the ingest skill's last step; the roles not given keep their entries |
 | `forge blueprint inventory <tsv> [--course DIR]` | check the ingest skill's item inventory (doc, item, points, kind): points and missing numbers per exercise; with `--course`, that each item is exactly one occurrence of a pattern of its kind |
-| `forge exam brief <kind> [-d N] [--chapters 1,2] [--sources exams,slides,td]` | everything the exam skill plans from, in one printout: the course's language, the definition of difficulty N, the structure of the real papers of that kind (as `forge exam stats`), the scope and its themes, the candidate patterns with their frequency per kind, description, first three pitfalls and refs, each chapter's notation and out-of-scope topics, and the docs to read whole; it reads the blueprint, never the search index |
+| `forge exam brief <kind> [-d N] [--chapters 1,2] [--sources exams,slides,td]` | what the exam skill plans from, short: the course's language, the definition of difficulty N, the structure of the real papers of that kind (as `forge exam stats`), the scope and its themes, the chapters, one line per candidate pattern (frequency per kind, `TD: n`, marks, the last exams using it) and the docs to read whole; it reads the blueprint, never the search index |
+| `forge exam brief <kind> --patterns id,id [--chapters 1,2] [--sources ...]` | the details of the patterns an exam plan chose: description, first three pitfalls, refs, TD exercises, and their chapters' notation and out-of-scope topics, each chapter once; an unknown pattern, one marked out of scope, or one outside the given scope is an error |
 | `forge index build [--course DIR] [--force]` | cut every document of the course pack into chunks (a slide page, a past paper's or a TD sheet's exercise or item, a block of a lab) with their chapters and write the search index, `course/index/`; it says `up to date` and writes nothing when no document, `blueprint.json` or manifest changed |
 | `forge search "<words>" [--chapters 1,2] [--kinds slides,td,exams,chapter,lab] [-k 6] [--max-chars 6000]` | the chunks that best match the words (BM25, accents and stop words ignored, French and English), each under `== <doc> <loc> (<kind>, ch. N) score S`; local and deterministic, no model and no network; refuses (`index missing or stale: run forge index build`) when a document changed since the index was built |
 | `forge exam stats <kind> [-d N] [--chapters 1,2] [--sources exams,slides,td]` | with `-d`, first the course's definition of difficulty N; then the real papers of that kind (with `--chapters` or `--sources`: the patterns of those chapters from the papers of every kind, with their frequency per kind): structure, written/code mix, themes, pattern frequencies, and the patterns the last 3 exams use (exams being written included) |
@@ -580,9 +581,10 @@ practise is a pattern with `source: td`. `blueprint.md` and `forge exam stats` s
 count as `TD: n`; the sheets never count in how often a paper asks a skill.
 
 The exam skill does not read the whole pack. `forge exam brief` gives it the structure,
-the themes and the patterns it may draw, with their details and each chapter's notation;
-once it has chosen the patterns, `forge search` finds the slide pages and TD exercises
-that taught each one, and the code of the labs. It reads one past paper in full, for the
+the themes and one line per pattern it may draw; once it has chosen its patterns,
+`forge exam brief --patterns` gives their details and their chapters' notation, and
+`forge search` finds the slide pages and TD exercises that taught each one, and the code
+of the labs. It reads one past paper in full, for the
 style. The index behind `forge search` is a plain file in `course/index/`, built in
 seconds by `forge index build`, which the skill runs first.
 

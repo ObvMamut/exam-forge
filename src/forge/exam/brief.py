@@ -1,21 +1,25 @@
-"""``forge exam brief``: what the exam skill needs from the course pack to plan an exam, in one
-printout, in place of ``course.yaml``, ``blueprint.md``, ``blueprint.json`` and the manifest.
+"""``forge exam brief``: what the exam skill needs from the course pack, in two short printouts,
+in place of ``course.yaml``, ``blueprint.md``, ``blueprint.json`` and the manifest.
 
-In order: the course's code, name and language; with a level, the course's definition of it
-(``level_text``); the kind's structure, the very section ``forge exam stats`` prints
-(``stats.structure``); the scope; the themes in scope; the candidate patterns; per chapter in
-scope, its title, notation and what is out of scope; then the docs to read: the latest paper of
-the kind (subject and correction), the reference card, the labs by variant.
+The list (``brief``), read to plan: the course's code, name and language; with a level, the
+course's definition of it (``level_text``); the kind's structure, the very section ``forge exam
+stats`` prints (``stats.structure``); the scope; the themes in scope; the titles of the chapters
+in scope; one line per candidate pattern; the docs to read whole: the latest paper of the kind
+(subject and correction), the reference card, the labs by variant. The chapters in scope are
+``chapters`` when given, else those of the kind's themes. The candidates are the patterns of those
+chapters (and of ``sources`` when given) that are not ``out_of_scope``, in ``stats.scope_patterns``
+order; a line gives the chapter, id, kind and title, the frequency per kind of paper (or the
+source), items and mean points, ``TD: n``, a ``not in this year's slides`` mark and ``used: <dir>``
+for the last exams using it. No description, pitfall, ref or notation: those are the details'.
 
-The chapters in scope are ``chapters`` when given, else those of the kind's themes. The
-candidates are the patterns of those chapters (and of ``sources`` when given) that are not
-``out_of_scope``, in ``stats.scope_patterns`` order; each gives its id, kind, chapter, title,
-frequency per kind of paper (or its source), items and mean points, ``TD: n`` with the sheet
-exercises, a ``not in this year's slides`` mark, ``used: <dir>`` for the last exams using it,
-its description, its first ``PITFALLS`` pitfalls and its refs. An ``out_of_scope`` pattern is
-listed with its chapter's out-of-scope topics instead.
+The details (``details``), read once the plan has chosen its patterns: for each pattern named,
+its description, first ``PITFALLS`` pitfalls, refs and sheet exercises; then for each chapter of
+those patterns, once, its notation and what is out of scope (topics, then ``out_of_scope``
+patterns). A pattern the blueprint lacks, one marked ``out_of_scope``, or one outside a given
+scope is an error: the skill never plans outside the scope.
 
-It reads course.yaml, the manifest, blueprint.json and the history, never the search index.
+Both read course.yaml, the manifest, blueprint.json (and the list the history), never the search
+index.
 """
 
 from __future__ import annotations
@@ -49,30 +53,28 @@ def brief(
     chapters: list[int] | None = None,
     sources: list[str] | None = None,
 ) -> str:
-    """The text ``forge exam brief`` prints; ValueError as ``stats.report`` (no blueprint, no
+    """The list ``forge exam brief`` prints; ValueError as ``stats.report`` (no blueprint, no
     paper of ``kind``, a chapter or a source the blueprint does not have) or for a level outside
     1-10."""
-    from forge.course import level_text
-
     check_scope(course, chapters, sources)
     bp = course.blueprint
     assert bp is not None
-    cfg = course.config
     papers = kind_papers(course, kind)
-    out = [f"course {cfg.code} ({cfg.name}), language {cfg.language}"]
-    if level is not None:
-        out.append(f"difficulty {level}/10: {level_text(cfg, level)}")
+    out = _head(course, level)
     out += ["", *structure(course, kind)]
     scoped = bool(chapters or sources)
     out += [scope_line(chapters, sources) if scoped else "scope: the whole course", ""]
     themes = scoped_themes(course, kind, chapters)
     out += theme_lines(themes, len(papers))
     in_scope = sorted(set(chapters) if chapters else {c for _, t in themes for c in t.chapters})
+    titles = {c.n: c.title for c in bp.chapters}
+    out += ["", "chapters in scope:", *(f"  ch{n} {titles.get(n, '')}".rstrip() for n in in_scope)]
 
     used, last = used_marks(recent)
-    out += ["", ("patterns in scope (chapter, id, kind: title; frequency per kind of paper: papers with "
-                 "it / papers of the kind, or the source of a pattern no paper asks; items, mean points"
-                 + ("; used by the last exams" if last else "") + "):")]
+    out += ["", ("patterns in scope, one per line (chapter, id, kind, title; frequency per kind of paper: "
+                 "papers with it / papers of the kind, or the source of a pattern no paper asks; items, "
+                 "mean points" + ("; used by the last exams" if last else "")
+                 + "); their details: forge exam brief <kind> --patterns <id>,<id>:")]
     for p, freq in scope_patterns(course, kind, in_scope, sources):
         if p.out_of_scope:
             continue
@@ -81,24 +83,62 @@ def brief(
             n = len(p.occurrences)
             facts.append(f"{n} item{'s' if n > 1 else ''} ~{sum(o.points for o in p.occurrences) / n:g} pt")
         if p.td_refs:
-            facts.append(f"TD: {len(p.td_refs)} ({', '.join(p.td_refs)})")
+            facts.append(f"TD: {len(p.td_refs)}")
         if not p.in_slides:
             facts.append("not in this year's slides")
         if used.get(p.id):
             facts.append(f"used: {', '.join(used[p.id])}")
-        out += [f"  ch{p.chapter} {p.id} ({p.kind}): {p.title}", f"    {' · '.join(facts)}",
-                f"    description: {p.description}"]
+        out.append(f"  ch{p.chapter} {p.id} ({p.kind}) {p.title} · {' · '.join(facts)}")
+    if last:
+        out.append(last_line(last))
+    out += ["", *_docs_to_read(course, kind, papers)]
+    return "\n".join(out) + "\n"
+
+
+def details(
+    course: Course,
+    kind: str,
+    patterns: list[str],
+    level: int | None = None,
+    chapters: list[int] | None = None,
+    sources: list[str] | None = None,
+) -> str:
+    """The details ``forge exam brief --patterns`` prints for ``patterns``, in their order;
+    ValueError as ``brief``, and for a pattern the blueprint lacks, one marked ``out_of_scope``,
+    or one outside ``chapters`` or ``sources`` when given."""
+    check_scope(course, chapters, sources)
+    bp = course.blueprint
+    assert bp is not None
+    kind_papers(course, kind)
+    by_id = {p.id: p for p in bp.patterns}
+    chosen = []
+    for pid in patterns:
+        p = by_id.get(pid)
+        if p is None:
+            raise ValueError(f"unknown pattern {pid!r} (not in the blueprint)")
+        if p.out_of_scope:
+            raise ValueError(f"pattern {pid!r} is marked out_of_scope: the course no longer teaches it")
+        if chapters and p.chapter not in chapters:
+            raise ValueError(f"pattern {pid!r} is from chapter {p.chapter}, outside the scope "
+                             f"(chapters {', '.join(map(str, chapters))})")
+        if sources and p.source not in sources:
+            raise ValueError(f"pattern {pid!r} is from source {p.source}, outside the scope "
+                             f"(sources {', '.join(sources)})")
+        chosen.append(p)
+    out = _head(course, level)
+    out += ["", "patterns (description: what a full answer contains; the first pitfalls; refs; sheet exercises):"]
+    for p in chosen:
+        out += [f"  ch{p.chapter} {p.id} ({p.kind}): {p.title}", f"    description: {p.description}"]
         if p.pitfalls:
             out.append(f"    pitfalls: {' | '.join(p.pitfalls[:PITFALLS])}")
         if p.refs:
             out.append(f"    refs: {'; '.join(p.refs)}")
-    if last:
-        out.append(last_line(last))
-
+        if p.td_refs:
+            out.append(f"    TD: {', '.join(p.td_refs)}")
     info_of = {c.n: c for c in bp.chapters}
-    out += ["", ("chapters in scope (notation: the slides' symbols; out of scope: topics the course no "
+    out += ["", ("their chapters (notation: the slides' symbols; out of scope: topics the course no "
                  "longer teaches and patterns marked out_of_scope):")]
-    for n in in_scope:
+    for n in sorted({p.chapter for p in chosen}):
         info = info_of.get(n)
         out.append(f"  ch{n} {info.title if info else ''}".rstrip())
         if info and info.notation:
@@ -107,9 +147,30 @@ def brief(
             f"pattern {p.id}" for p in bp.patterns if p.chapter == n and p.out_of_scope]
         if dropped:
             out.append(f"    out of scope: {'; '.join(dropped)}")
-
-    out += ["", *_docs_to_read(course, kind, papers)]
     return "\n".join(out) + "\n"
+
+
+def parse_patterns(text: str) -> list[str]:
+    """``"a,b"`` -> ``["a", "b"]``, order kept, duplicates dropped; ValueError for an empty id."""
+    out: list[str] = []
+    for part in text.split(","):
+        part = part.strip()
+        if not part:
+            raise ValueError("patterns: an empty id (write them like sample-mean,r-squared)")
+        if part not in out:
+            out.append(part)
+    return out
+
+
+def _head(course: Course, level: int | None) -> list[str]:
+    """The course's code, name and language; with a level, the course's definition of it."""
+    from forge.course import level_text
+
+    cfg = course.config
+    out = [f"course {cfg.code} ({cfg.name}), language {cfg.language}"]
+    if level is not None:
+        out.append(f"difficulty {level}/10: {level_text(cfg, level)}")
+    return out
 
 
 def _docs_to_read(course: Course, kind: str, papers: dict[str, dict[str, str]]) -> list[str]:

@@ -36,7 +36,7 @@ def _cmd_brief(args: argparse.Namespace) -> int:
     import yaml
 
     from forge.course import load_course
-    from forge.exam.brief import brief
+    from forge.exam.brief import brief, details, parse_patterns
     from forge.exam.history import abandoned_line, live_entries, recent
     from forge.exam.spec import parse_chapters, parse_sources
     from forge.exam.stats import RECENT
@@ -44,9 +44,13 @@ def _cmd_brief(args: argparse.Namespace) -> int:
     try:
         chapters = parse_chapters(args.chapters) if args.chapters is not None else None
         sources = parse_sources(args.sources) if args.sources is not None else None
+        patterns = parse_patterns(args.patterns) if args.patterns is not None else None
         course = load_course(Path(args.course))
-        text = brief(course, args.kind, args.d, recent(Path(args.history), RECENT), chapters, sources)
-        line = abandoned_line(live_entries(Path(args.history))[1])
+        if patterns is not None:
+            text, line = details(course, args.kind, patterns, args.d, chapters, sources), None
+        else:
+            text = brief(course, args.kind, args.d, recent(Path(args.history), RECENT), chapters, sources)
+            line = abandoned_line(live_entries(Path(args.history))[1])
     except (OSError, ValueError, yaml.YAMLError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -111,9 +115,10 @@ def register(sub: argparse._SubParsersAction) -> None:
 
     br = esub.add_parser(
         "brief",
-        help="everything the exam skill plans from, in one printout: the course's language, the level's "
-        "definition, the kind's structure, the scope, the themes, the candidate patterns with their "
-        "description, pitfalls and refs, each chapter's notation and out-of-scope topics, the docs to read",
+        help="what the exam skill plans from: the course's language, the level's definition, the kind's "
+        "structure, the scope, the themes, one line per candidate pattern, the docs to read; with "
+        "--patterns, the details of those patterns (description, pitfalls, refs) and their chapters' "
+        "notation and out-of-scope topics",
     )
     br.add_argument("kind", help="exam kind, a key of formats in course.yaml (e.g. final)")
     br.add_argument("--course", default="course", help="course directory (default: ./course)")
@@ -132,6 +137,11 @@ def register(sub: argparse._SubParsersAction) -> None:
     br.add_argument(
         "--sources", metavar="S,S",
         help="only the patterns from these sources among exams, slides, td (default: all)",
+    )
+    br.add_argument(
+        "--patterns", metavar="ID,ID",
+        help="print the details of these patterns (the plan's) instead of the list; with --chapters or "
+        "--sources, a pattern outside them is an error",
     )
     br.set_defaults(func=_cmd_brief)
 
