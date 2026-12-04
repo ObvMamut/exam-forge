@@ -239,7 +239,7 @@ def test_exams_tab_lists_toy_chapters(ws):
             assert [str(c.label) for c in checks] == [
                 "1. Mean and variance", "2. Simple linear regression", "3. Estimating a proportion"]
             sources = list(app.query("#sources Checkbox"))
-            assert [str(c.label) for c in sources] == ["Past exams", "Lectures"]  # no TD in this pack
+            assert [str(c.label) for c in sources] == ["Past exams", "TD sheets", "Lectures"]  # the toy pack has TD sheets
             assert text_of(app.query_one("#command")) == "$ forge run exam final -d 5"
             checks[1].value = True
             sources[0].value = True
@@ -537,10 +537,10 @@ def test_build_runs_ingest_then_the_index(ws, tmp_path, monkeypatch):
             assert "$ forge index build --course course" in log
             assert any(line.startswith("course/index: ") and "chunks" in line for line in log)
             assert text_of(summary).splitlines() == [
-                "Course index built: 3 chapters, 12 patterns (12 from past exams)",
-                "   1. Mean and variance (4 patterns)",
-                "   2. Simple linear regression (4 patterns)",
-                "   3. Estimating a proportion (4 patterns)",
+                "Course index built: 3 chapters, 15 patterns (12 from past exams, 3 from TD sheets)",
+                "   1. Mean and variance (5 patterns)",
+                "   2. Simple linear regression (5 patterns)",
+                "   3. Estimating a proportion (5 patterns)",
                 "tokens: 10 input (0 cached), 5 output · 2 s",
             ]
             await settle(app)
