@@ -702,6 +702,30 @@ def test_a_pack_without_its_inputs_offers_mark_not_build(ws):
 
 
 @needs_textual
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_an_unreadable_role_folder_is_a_message_not_a_table_of_removals(ws):
+    (ws / "notes").mkdir()
+    (ws / "notes" / "a.pdf").write_bytes(b"x")
+    _roles(ws, lectures=["notes"])
+    (ws / "notes").chmod(0)
+
+    async def main():
+        app = make_app(ws)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.press("f1")
+            status = app.query_one("#scan-status")
+            await until(pilot, lambda: "permission denied" in text_of(status))
+            assert text_of(status) == "error: cannot read notes: permission denied"
+            assert app.query_one("#scan-table").row_count == 0
+            await settle(app)
+
+    try:
+        asyncio.run(main())
+    finally:
+        (ws / "notes").chmod(0o755)
+
+
+@needs_textual
 def test_workspace_refuses_its_own_output_as_a_role(ws):
     from forge.tui.workspace import Workspace
 

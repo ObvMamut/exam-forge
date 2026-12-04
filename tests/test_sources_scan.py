@@ -85,6 +85,48 @@ def test_a_locked_subfolder_is_skipped_not_fatal(ws, capsys):
         locked.chmod(0o755)
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_a_subfolder_that_is_listable_but_not_searchable_is_skipped(ws, capsys):
+    """chmod 400: the names can be read but nothing inside can be stat-ed or opened."""
+    locked = ws / "td" / "listable"
+    locked.mkdir()
+    (locked / "a.pdf").write_bytes(b"cannot be opened")
+    locked.chmod(0o400)
+    try:
+        assert scan_json(capsys, ws, "td") == {
+            "td/td1.pdf": ("td", "new"), "td/labs/lab1.ipynb": ("td", "new")}
+    finally:
+        locked.chmod(0o755)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+@pytest.mark.parametrize("mode", [0, 0o400], ids=["chmod 000", "chmod 400"])
+@pytest.mark.parametrize("command", ["scan", "record"])
+def test_a_role_folder_that_cannot_be_read_is_an_error_not_a_removal(ws, capsys, command, mode):
+    """A folder the user named must never read as 'all its files were deleted'."""
+    assert run(capsys, ws, "record", *folders(ws, "td"))[0] == 0
+    recorded = (ws / "course" / "sources" / "inputs.json").read_text(encoding="utf-8")
+    (ws / "td").chmod(mode)
+    try:
+        code, out, err = run(capsys, ws, command, *folders(ws, "td"))
+    finally:
+        (ws / "td").chmod(0o755)
+    assert code == 1 and out == ""
+    assert err == f"error: cannot read {ws / 'td'}: permission denied\n"
+    assert (ws / "course" / "sources" / "inputs.json").read_text(encoding="utf-8") == recorded
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_a_source_file_that_cannot_be_read_is_an_error(ws, capsys):
+    (ws / "td" / "td1.pdf").chmod(0)
+    try:
+        code, out, err = run(capsys, ws, "scan", "--td", str(ws / "td" / "td1.pdf"))
+    finally:
+        (ws / "td" / "td1.pdf").chmod(0o644)
+    assert (code, out) == (1, "")
+    assert err == f"error: cannot read {ws / 'td' / 'td1.pdf'}: permission denied\n"
+
+
 def test_scan_only_judges_the_roles_it_is_given(ws, capsys):
     run(capsys, ws, "record", *folders(ws, "lectures", "exams", "td"))
     (ws / "exams" / "final.pdf").unlink()

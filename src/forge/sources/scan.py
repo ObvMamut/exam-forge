@@ -113,7 +113,7 @@ def _sources(folder: Path, course_dir: Path) -> list[Path]:
     for top, dirs, files in os.walk(folder):
         here = Path(top)
         dirs[:] = [d for d in dirs if not d.startswith(".") and generated(here / d, course_dir) is None]
-        found += [here / name for name in files if Path(name).suffix.lower() in SUFFIXES and (here / name).is_file()]
+        found += [here / name for name in files if Path(name).suffix.lower() in SUFFIXES and _is_file(here / name)]
     return sorted(found)
 
 
@@ -123,9 +123,12 @@ Inputs = Mapping[str, Sequence[Path]]  # role: the folders and files given for i
 def _given(role: str, path: Path, course_dir: Path) -> list[Path]:
     """The sources ``path`` stands for: the PDFs and notebooks under a folder, or the file
     itself; ValueError for a path that is neither, a file of another type, or exam-forge's
-    own output."""
+    own output. A folder or file that cannot be read is a ValueError too; only the subfolders
+    met during the walk are skipped when unreadable."""
     root = Path(path).resolve()
     if root.is_dir():
+        if not os.access(root, os.R_OK | os.X_OK):  # the walk would find nothing: not "all deleted"
+            raise ValueError(f"cannot read {path}: permission denied")
         what = generated(root, course_dir)
         if what:
             raise ValueError(f"--{role} {path} is {what}, exam-forge's output, not a source")
@@ -134,6 +137,8 @@ def _given(role: str, path: Path, course_dir: Path) -> list[Path]:
         raise ValueError(f"--{role} {path}: no such folder or file")
     if root.suffix.lower() not in SUFFIXES:
         raise ValueError(f"--{role} {path} is not a PDF or a notebook")
+    if not os.access(root, os.R_OK):
+        raise ValueError(f"cannot read {path}: permission denied")
     return [root]
 
 
