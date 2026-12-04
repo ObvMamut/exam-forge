@@ -48,7 +48,7 @@ TabPane {
 }
 
 .field Select.model {
-    width: 14;
+    width: 14;  /* widened by widgets.model_select for a longer model name */
 }
 
 .note {

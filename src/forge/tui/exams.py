@@ -23,8 +23,7 @@ from textual.widgets import Button, Checkbox, ContentSwitcher, Input, Label, Sel
 from forge.course import Course, course_warnings, level_text
 from forge.run import summary_line
 from forge.tui import runner
-from forge.tui.sources import MODEL_OPTIONS
-from forge.tui.widgets import OutputLog, live
+from forge.tui.widgets import OutputLog, live, model_select
 from forge.tui.workspace import DEFAULT_COURSE
 
 if TYPE_CHECKING:
@@ -156,8 +155,7 @@ class ExamsPane(Vertical):
                     yield Label("Blind sit", classes="field-label")
                     yield Switch(value=True, id="sit")
                     yield Label("Model ", classes="inline-label")
-                    yield Select(MODEL_OPTIONS, value=self.app.workspace.model, allow_blank=False, id="exam-model",
-                                 classes="model", compact=True)
+                    yield model_select(self.app.workspace.model, "exam-model")
                 with Horizontal(classes="field"):
                     yield Label("Seed", classes="field-label")
                     yield Input(placeholder="random", type="integer", id="seed", compact=True)
