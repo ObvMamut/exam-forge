@@ -451,10 +451,17 @@ written under `scope:` in `spec.yaml` and checked by `forge verify`; the report 
 each instruction was applied, or why not.
 
 `forge run exam [args]` runs the exam skill headless with `claude -p`, in the current
-folder. The run may use `forge` and `pdftoppm` commands and Claude's file tools, and may
-not run `forge run` again. `forge run` takes only `exam`: the other skills also run
-`python3`, `node`, `grep` or `ffmpeg` for their checks, so run ingest, lecture and video
-inside Claude Code.
+folder; `forge run ingest [args]` runs the ingest skill. The run may use `forge` and
+`pdftoppm` commands and Claude's file tools (ingest: only the `forge` commands its skill
+runs), and may not run `forge run` again. It prints one line per step (`→ forge verify
+…`, then `✓` or `✗`), the skill's report, and what the run used:
+`tokens: 41.2k input (35.0k cached), 6.1k output · 12 min 47 s`, also saved in
+`run.json` in the exam folder (ingest: `course/run-ingest.json`) and in the exam's
+history entry. `--model sonnet` (or `opus`, or a full model name) picks the model;
+without it, your Claude Code default. Ctrl-C stops the run, writes no `run.json`, and
+cancels the exam folder it reserved unless the exam was already recorded. The lecture
+and video skills run `node`, `python3` or `ffmpeg` for their checks, so run them inside
+Claude Code.
 
 ### Difficulty
 
@@ -492,13 +499,14 @@ The skills call these commands. You can also run them yourself.
 | `forge nb2txt <notebook.ipynb>` | a notebook as text, outputs dropped |
 | `forge course check <course>` | validate `course.yaml`, the manifest and `blueprint.json` |
 | `forge blueprint md <course>` | write `blueprint.md`, the readable version of the blueprint |
+| `forge blueprint inventory <tsv> [--course DIR]` | check the ingest skill's item inventory (doc, item, points, kind): points and missing numbers per exercise; with `--course`, that each item is exactly one occurrence of a pattern of its kind |
 | `forge exam stats <kind> [-d N] [--chapters 1,2] [--sources exams,slides,td]` | with `-d`, first the course's definition of difficulty N; then the real papers of that kind (with `--chapters` or `--sources`: the patterns of those chapters from the papers of every kind, with their frequency per kind): structure, written/code mix, themes, pattern frequencies, and the patterns the last 3 exams use (exams being written included) |
 | `forge exam selfcheck <exam>` | static checks of an exam's `spec.yaml` and `exam.py`, before verify; with `--course`, also no out-of-scope pattern, and warnings about a past paper's wording or function names and library functions the course never shows |
 | `forge verify <exam>` | run every check, write `verify.log`, exit 1 on errors |
 | `forge exam sit <exam>` | a fresh `claude -p` sits the blank paper with only Read and Glob, outside the workspace; its answers are scored into `sit.json` and `sit.log`, each run kept as `sit-<k>.json` and `sit-<k>.log` (`--reply FILE` re-scores a saved reply) |
 | `forge render <exam>` | compile `sujet.pdf`, `corrige.pdf` and `indices.pdf`; refuses an exam unless the last `forge verify` passed on the same sources, course and values |
 | `forge history reserve <exam> ... -d N [--scale 10]`, `forge history cancel <exam>`, `forge history add <exam>`, `forge history recent` | reserve the directory and the plan of an exam being written, drop a plan, record generated exams, list the recent ones |
-| `forge run exam [args]` | run the exam skill headless with `claude -p` |
+| `forge run [--model NAME] exam\|ingest [args]` | run the exam or ingest skill headless with `claude -p`; progress, tokens and time (`run.json`) |
 | `forge lecture build <dir>` | build `index.html` from `lecture.json` |
 | `forge lecture gallery <outdir> [--lang en\|fr]` | a page showing every widget with its defaults (default: English) |
 | `forge lecture check <dir> [--course DIR] [--people FILE] [--shots DIR] [--size WxH]` | the checks of a built lecture, one line each: `widgets` (each viz step's params, an unknown one included), `sources` (no person of the course named), `refs` (every slide reference is a page the course pack keeps), `links` (nothing loaded from the network), `page` (steps through the page in headless Chromium at 1280×900 and 1024×700, or each `--size` given: blocks too wide, widget text crossing its drawing's edge or under 10 px, steps over two screens tall); `--shots` keeps a screenshot of every state, one folder per size |

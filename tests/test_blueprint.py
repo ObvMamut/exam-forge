@@ -447,3 +447,65 @@ def test_course_check_old_map_warns_new_map_clean_other_errors(course_dir, capsy
         _set_course(course_dir, difficulty=keys)
         errors = check_course(load_course(course_dir))
         assert any(e.startswith("difficulty: levels") for e in errors), keys
+
+
+# --- forge blueprint inventory -------------------------------------------------------
+
+
+def _inventory(tmp_path: Path, *rows: str) -> Path:
+    path = tmp_path / "inventory.tsv"
+    path.write_text("".join(row.replace(" ", "\t") + "\n" for row in rows), encoding="utf-8")
+    return path
+
+
+def test_inventory_prints_points_and_gaps_per_exercise(tmp_path, capsys):
+    inv = _inventory(tmp_path, "final-2023-corr 1.2 2 question", "final-2022-corr 3.1 3 code",
+                     "final-2022-corr 1.1 1,5 question", "final-2023-corr 1.4 1 question", "final-2022-corr 10.1 1 code")
+
+    assert main(["blueprint", "inventory", str(inv)]) == 0
+
+    assert capsys.readouterr().out.splitlines() == [
+        "final-2022-corr exercise 1: 1 item, 1.5 pt",
+        "final-2022-corr exercise 3: 1 item, 3 pt",
+        "final-2022-corr exercise 10: 1 item, 1 pt",
+        "final-2023-corr exercise 1: 2 items, 3 pt, missing: 1.1, 1.3",
+    ]
+
+
+@pytest.mark.parametrize("rows, message", [
+    (["final-2022-corr 1.1 2"], "expected 4 tab-separated fields"),
+    (["final-2022-corr 1.1 two question"], "points 'two' is not a number"),
+    (["final-2022-corr 1.1 2 essay"], "kind 'essay' is not question or code"),
+    (["final-2022-corr 1.1 2 question", "final-2022-corr 1.1 1 question"], "given twice: final-2022-corr 1.1"),
+    ([], "no item"),
+])
+def test_inventory_refuses_a_bad_inventory(tmp_path, capsys, rows, message):
+    assert main(["blueprint", "inventory", str(_inventory(tmp_path, *rows))]) == 1
+    assert message in capsys.readouterr().err
+
+
+def test_inventory_coverage_against_the_blueprint(tmp_path, course_dir, capsys):
+    full = ["final-2022-corr 1.1 2 question", "final-2022-corr 3.1 3 code", "final-2023-corr 1.2 2 question",
+            "final-2023-corr 2.1 2 question", "midterm-2023-corr 1.1 2 question"]
+    assert main(["blueprint", "inventory", str(_inventory(tmp_path, *full)), "--course", str(course_dir)]) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "coverage OK: 5 items, each one occurrence of a pattern of its kind")
+
+    bad = ["final-2022-corr 1.1 2 question", "final-2022-corr 3.1 3 question", "final-2023-corr 1.2 2 question",
+           "final-2023-corr 2.1 2 question", "final-2023-corr 2.2 1 question"]
+    path = course_dir / "blueprint.json"
+    path.write_text(path.read_text(encoding="utf-8").replace('"item": "2.1"', '"item": "1.2"'), encoding="utf-8")
+    assert main(["blueprint", "inventory", str(_inventory(tmp_path, *bad)), "--course", str(course_dir)]) == 1
+    err = capsys.readouterr().err.splitlines()
+    assert err == [
+        "error: missing from the blueprint: final-2023-corr 2.1, final-2023-corr 2.2",
+        "error: not in the inventory: midterm-2023-corr 1.1",
+        "error: in more than one occurrence: final-2023-corr 1.2",
+        "error: of another kind than in the inventory: final-2022-corr 3.1",
+    ]
+
+
+def test_inventory_without_a_blueprint_fails(tmp_path, capsys):
+    inv = _inventory(tmp_path, "final-2022-corr 1.1 2 question")
+    assert main(["blueprint", "inventory", str(inv), "--course", str(tmp_path / "nowhere")]) == 1
+    assert "blueprint.json" in capsys.readouterr().err

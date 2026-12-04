@@ -1,27 +1,88 @@
 import fnmatch
+import json
+import os
 import re
+import signal
 import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
 
 import pytest
 
+from forge import run
 from forge.cli import main
-from forge.run import ALLOWED_TOOLS, DISALLOWED_TOOLS, run_skill
+from forge.exam import history
+from forge.run import ALLOWED_TOOLS, DISALLOWED_TOOLS, Progress, run_skill, summary_line
+
+FIXTURES = Path(__file__).parent / "fixtures"
+SAMPLE = FIXTURES / "stream_sample.jsonl"
+SKILLS = Path(__file__).parents[1] / "skills"
+EXAM = "exams/2026-12-04_final_d8"  # the folder the sample stream reserves
+RESERVED = 7  # the sample's lines up to the result of its forge history reserve
+
+
+def init(model="claude-sonnet-4-5"):
+    return {"type": "system", "subtype": "init", "model": model, "session_id": "s"}
+
+
+def result(is_error=False, **fields):
+    return {"type": "result", "subtype": "success", "is_error": is_error, "duration_ms": 1500, "num_turns": 1,
+            "result": "done", "usage": {"input_tokens": 10, "output_tokens": 5}, **fields}
 
 
 @pytest.fixture
-def calls(monkeypatch):
-    """Record every ``subprocess.call`` instead of starting ``claude``."""
-    seen = []
+def claude(tmp_path, monkeypatch):
+    """A fake ``claude`` first on PATH (``fixtures/fake_claude.py``); ``claude.calls()``
+    lists what each run received (argv, cwd, env); ``claude.stream(*events)`` sets what it prints."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    exe = bin_dir / "claude"
+    exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{FIXTURES / "fake_claude.py"}" "$@"\n', encoding="utf-8")
+    exe.chmod(0o755)
+    log = tmp_path / "claude-calls.jsonl"
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_CLAUDE_LOG", str(log))
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
 
-    def fake_call(argv, **kwargs):
-        seen.append((argv, kwargs))
-        return 3
+    class Claude:
+        dir = work
 
-    monkeypatch.setattr(subprocess, "call", fake_call)
-    return seen
+        @staticmethod
+        def calls():
+            return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+        @staticmethod
+        def stream(*events):
+            path = tmp_path / "stream.jsonl"
+            path.write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+            monkeypatch.setenv("FAKE_CLAUDE_STREAM", str(path))
+
+    return Claude
 
 
-def test_run_builds_claude_command(calls, monkeypatch, tmp_path):
+def _gone(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def _wait_for(path: Path, timeout: float = 60.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not path.exists():
+        assert time.monotonic() < deadline, f"{path} never appeared"
+        time.sleep(0.05)
+
+
+# --- the claude command ---------------------------------------------------------------------
+
+
+def test_run_builds_claude_command(claude, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
     monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "token-test")
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://proxy.invalid")
@@ -37,76 +98,88 @@ def test_run_builds_claude_command(calls, monkeypatch, tmp_path):
         monkeypatch.setenv(name, "1")
     monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "subscription")
     monkeypatch.setenv("FORGE_TEST_KEEP", "kept")
+    claude.stream(init(), result())
 
-    code = run_skill("exam", ["final", "-d", "3"], tmp_path)
+    assert run_skill("exam", ["final", "-d", "3"], claude.dir) == 0
 
-    assert code == 3
-    [(argv, kwargs)] = calls
-    assert argv[0] == "claude"
-    assert "-p" in argv
-    prompt = argv[argv.index("-p") + 1]
-    assert prompt.startswith("/exam-forge:exam final -d 3")
+    [call] = claude.calls()
+    argv = call["argv"]
+    assert argv[0] == "-p"
+    assert argv[1].startswith("/exam-forge:exam final -d 3")
+    assert argv[argv.index("--output-format") + 1] == "stream-json"
+    assert "--verbose" in argv
     assert argv[argv.index("--permission-mode") + 1] == "acceptEdits"
     allowed = argv[argv.index("--allowedTools") + 1 : argv.index("--disallowedTools")]
     assert {"Bash(forge *)", "Read", "Write", "Edit"} <= set(allowed)
     assert not [t for t in allowed if t.startswith("Bash(uv")]
     denied = argv[argv.index("--disallowedTools") + 1 :]
     assert {"Bash(forge run *)", "Bash(forge render *--n*)"} <= set(denied)
-    env = kwargs["env"]
+    env = call["env"]
     assert "ANTHROPIC_API_KEY" not in env
     assert "ANTHROPIC_AUTH_TOKEN" not in env
     assert "ANTHROPIC_BASE_URL" not in env
     assert not [k for k in env if k.startswith(("ANTHROPIC_", "CLAUDE_CODE_USE_", "CLAUDE_CODE_API_KEY_"))]
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "subscription"
     assert env["FORGE_TEST_KEEP"] == "kept"
-    assert kwargs["cwd"] == tmp_path
+    assert call["cwd"] == str(claude.dir)
 
 
-def test_run_without_args_has_bare_prompt(calls, tmp_path):
-    run_skill("exam", [], tmp_path)
-    [(argv, _)] = calls
-    assert argv[argv.index("-p") + 1] == "/exam-forge:exam"
+def test_run_without_args_has_bare_prompt(claude):
+    claude.stream(init(), result())
+    run_skill("exam", [], claude.dir)
+    assert claude.calls()[0]["argv"][1] == "/exam-forge:exam"
 
 
-def test_cli_run_passes_options_through(calls, monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
+def test_cli_run_passes_options_through(claude):
+    claude.stream(init(), result())
 
-    assert main(["run", "exam", "final", "-d", "5", "--seed", "12"]) == 3
+    assert main(["run", "exam", "final", "-d", "5", "--seed", "12"]) == 0
 
-    [(argv, kwargs)] = calls
-    assert argv[argv.index("-p") + 1] == "/exam-forge:exam final -d 5 --seed 12"
-    assert kwargs["cwd"] == tmp_path
+    [call] = claude.calls()
+    assert call["argv"][1] == "/exam-forge:exam final -d 5 --seed 12"
+    assert call["cwd"] == str(claude.dir)
+
+
+def test_model_flag_passed_only_when_given(claude):
+    claude.stream(init(), result())
+
+    assert main(["run", "exam", "final"]) == 0
+    assert main(["run", "--model", "opus", "exam", "final", "-d", "4"]) == 0
+
+    default, chosen = (call["argv"] for call in claude.calls())
+    assert "--model" not in default
+    assert chosen[chosen.index("--model") + 1] == "opus"
+    assert chosen.count("--model") == 1
+    assert chosen[1] == "/exam-forge:exam final -d 4"
 
 
 def test_cli_run_without_claude_fails(monkeypatch, tmp_path, capsys):
-    def missing(argv, **kwargs):
-        raise FileNotFoundError(argv[0])
-
-    monkeypatch.setattr(subprocess, "call", missing)
+    monkeypatch.setenv("PATH", str(tmp_path))  # no claude there
     monkeypatch.chdir(tmp_path)
 
     assert main(["run", "exam", "final"]) == 127
     assert "claude" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("skill", ["ingest", "lecture", "video", "exma"])
-def test_cli_run_accepts_only_exam(calls, capsys, skill):
-    """The headless allow-list fits the exam skill only: the others' checks would not run."""
+@pytest.mark.parametrize("skill", ["lecture", "video", "exma"])
+def test_cli_run_accepts_only_exam_and_ingest(claude, capsys, skill):
+    """The headless allow-lists fit the exam and ingest skills only: the others' checks would not run."""
     with pytest.raises(SystemExit) as exc:
         main(["run", skill, "2"])
     assert exc.value.code == 2
     err = capsys.readouterr().err
-    assert "forge run takes only exam" in err
-    assert "run ingest, lecture and video inside Claude Code" in err
-    assert calls == []
+    assert "forge run takes exam or ingest" in err
+    assert "run lecture and video inside Claude Code" in err
+    assert not (claude.dir.parent / "claude-calls.jsonl").exists()
 
 
-def test_cli_run_help_names_only_exam(capsys):
+def test_cli_run_help_names_exam_and_ingest(capsys):
     with pytest.raises(SystemExit):
         main(["run", "--help"])
     out = " ".join(capsys.readouterr().out.split())
-    assert "{exam}" in out
-    assert "run ingest, lecture and video inside Claude Code" in out
+    assert "{exam,ingest}" in out
+    assert "--model NAME" in out
+    assert "run lecture and video inside Claude Code" in out
 
 
 def _matches(rule: str, command: str) -> bool:
@@ -117,10 +190,260 @@ def _matches(rule: str, command: str) -> bool:
 
 def test_headless_lists_let_the_exam_skill_sit_its_paper():
     """``forge exam sit`` runs under the unchanged lists; the denials still hold."""
-    assert ALLOWED_TOOLS == ("Bash(forge *)", "Bash(pdftoppm *)", "Read", "Write", "Edit", "Glob", "Grep")
+    assert ALLOWED_TOOLS["exam"] == ("Bash(forge *)", "Bash(pdftoppm *)", "Read", "Write", "Edit", "Glob", "Grep")
     assert DISALLOWED_TOOLS == ("Bash(forge run *)", "Bash(forge render *--n*)")
     for command in ("forge exam sit exams/2026-12-03_final_d3 --course course", "forge exam sit exams/x"):
-        assert any(_matches(rule, command) for rule in ALLOWED_TOOLS)
+        assert any(_matches(rule, command) for rule in ALLOWED_TOOLS["exam"])
         assert not any(_matches(rule, command) for rule in DISALLOWED_TOOLS)
     assert any(_matches(rule, "forge run exam final") for rule in DISALLOWED_TOOLS)
     assert any(_matches(rule, "forge render exams/x --no-verify") for rule in DISALLOWED_TOOLS)
+
+
+def skill_commands(text: str) -> list[str]:
+    """Every shell command a SKILL.md gives: the lines of its bash blocks (continuations
+    joined, comments left out) and its inline `forge ...` spans but `forge run`, which
+    starts the headless run itself."""
+    commands = []
+    for lang, body in re.findall(r"^[ \t]*```(\w*)\n(.*?)^[ \t]*```", text, re.S | re.M):
+        assert lang in ("", "bash", "yaml", "json", "tex", "latex"), f"a {lang} block: the headless run cannot run it"
+        if lang == "bash":
+            lines = body.replace("\\\n", " ").splitlines()
+            commands += [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")]
+    return commands + [span for span in re.findall(r"`(forge [^`]+)`", text) if not span.startswith("forge run ")]
+
+
+def test_ingest_allowlist_is_minimal():
+    """The ingest list allows every command skills/ingest/SKILL.md runs, and nothing it does not."""
+    commands = skill_commands((SKILLS / "ingest" / "SKILL.md").read_text(encoding="utf-8"))
+    rules = [rule for rule in ALLOWED_TOOLS["ingest"] if rule.startswith("Bash(")]
+    assert set(ALLOWED_TOOLS["ingest"]) - set(rules) == {"Read", "Write", "Edit", "Glob", "Grep"}
+    assert commands
+    for command in commands:
+        shell = re.sub(r"<[\w.-]+>", "x", command)  # placeholders such as <course> are not redirections
+        assert not re.search(r"[|;&<>`]|\$\(", shell), f"a compound command a rule cannot allow: {command}"
+        # a bare mention (`forge split`) is the command with its arguments to come
+        assert any(_matches(rule, command) or _matches(rule, f"{command} x") for rule in rules), (
+            f"not allowed headless: {command}")
+        assert not any(_matches(rule, command) for rule in DISALLOWED_TOOLS)
+    for rule in rules:
+        assert any(_matches(rule, command) for command in commands), f"{rule} allows what the skill never runs"
+    for program in ("python3", "jupyter", "find", "grep", "perl", "sort", "ls", "pdftotext"):
+        assert not any(_matches(rule, f"{program} x") for rule in rules)
+
+
+# --- the stream -----------------------------------------------------------------------------
+
+
+def test_stream_progress_lines():
+    progress = Progress(Path("/home/student/toy-course"))
+    lines = [out for line in SAMPLE.read_text(encoding="utf-8").splitlines() for out in progress.feed(line)]
+    assert lines == [
+        "→ forge exam stats final --course course",
+        "  ✓",
+        "→ forge history reserve exams/2026-12-04_final_d8 --kind final -d 8 --seed 4242 --patterns mean-varia…",
+        "  ✓",
+        "→ Write exam.py",
+        "  ✓",
+        "→ Write spec.yaml",
+        "  ✓",
+        "→ forge exam selfcheck exams/2026-12-04_final_d8 --course course",
+        "  ✗ error: 2.1: pattern 'histogram-cod' is not in the blueprint",
+        "→ Edit spec.yaml",
+        "  ✓",
+        "→ forge verify exams/2026-12-04_final_d8",
+        "  ✓",
+        "→ Glob exams/2026-12-04_final_d8/build/*.png",
+        "→ Read build/sujet-1.png",
+        "  ✓ Glob exams/2026-12-04_final_d8/build/*.png",
+        "  ✗ Read build/sujet-1.png: File does not exist.",
+        "→ TodoWrite",
+        "  ✓",
+        "→ forge history add exams/2026-12-04_final_d8",
+        "  ✓",
+    ]
+    assert progress.exam_dir == EXAM
+    assert progress.model == "claude-sonnet-4-5"
+    assert progress.result["num_turns"] == 31
+
+
+def test_stream_skips_what_it_does_not_know():
+    progress = Progress(Path("/w"))
+    for line in ("", "[1, 2]", '{"type": "stream_event", "event": {}}', '{"type": "assistant", "message": "x"}',
+                 '{"type": "user", "message": {"content": "plain text"}}',
+                 '{"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "nope"}]}}',
+                 '{"type": "assistant", "message": {"content": [{"type": "server_tool_use", "id": "s"}, 7]}}'):
+        assert progress.feed(line) == []
+    assert progress.feed('{"type": "assistant", "new": 1, "message": {"content": [{"type": "tool_use", "id": "t", '
+                         '"name": "Bash", "input": {"command": "forge exam stats final"}, "extra": 1}]}}') == [
+        "→ forge exam stats final"]
+    assert progress.feed("Error: not logged in") == ["Error: not logged in"]
+    assert progress.result is None and progress.exam_dir is None
+
+
+def test_a_cancelled_or_refused_reservation_is_not_the_exam_folder():
+    def call(n, command):
+        return json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": f"t{n}", "name": "Bash", "input": {"command": command}}]}})
+
+    def done(n, is_error=False):
+        return json.dumps({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": f"t{n}", "is_error": is_error, "content": "x"}]}})
+
+    progress = Progress(Path("/w"))
+    for line in (call(1, "forge history reserve exams/a --kind final -d 3 --seed 1 --patterns p"), done(1, True)):
+        progress.feed(line)
+    assert progress.exam_dir is None
+    for line in (call(2, "forge history reserve exams/b --kind final -d 3 --seed 1 --patterns p --history h.json"),
+                 done(2)):
+        progress.feed(line)
+    assert (progress.exam_dir, progress.history) == ("exams/b", "h.json")
+    for line in (call(3, "forge history cancel exams/b/"), done(3)):
+        progress.feed(line)
+    assert progress.exam_dir is None
+
+
+@pytest.mark.parametrize("tokens, seconds, line", [
+    ({"input": 2150, "output": 6100, "cache_read": 35000, "cache_creation": 4050}, 767.0,
+     "tokens: 41.2k input (35.0k cached), 6.1k output · 12 min 47 s"),
+    ({"input": 12, "output": 999, "cache_read": 0, "cache_creation": 0}, 47.4, "tokens: 12 input (0 cached), 999 output · 47 s"),
+    ({"input": 900, "output": 52_000, "cache_read": 3_400_000, "cache_creation": 99_100}, 3725.0,
+     "tokens: 3.5M input (3.4M cached), 52.0k output · 1 h 2 min"),
+    ({}, None, "tokens: 0 input (0 cached), 0 output"),
+])
+def test_summary_line(tokens, seconds, line):
+    assert summary_line(tokens, seconds) == line
+
+
+# --- a whole run ----------------------------------------------------------------------------
+
+
+def test_run_json_and_history_tokens(claude, capsys):
+    assert main(["run", "exam", "final", "-d", "8"]) == 0
+
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == "→ forge exam stats final --course course"
+    assert "  ✗ error: 2.1: pattern 'histogram-cod' is not in the blueprint" in out
+    assert out[-2].startswith("Exam written: exams/2026-12-04_final_d8/sujet.pdf")
+    assert out[-1] == "tokens: 41.2k input (35.0k cached), 6.1k output · 12 min 47 s"
+    record = json.loads((claude.dir / EXAM / "run.json").read_text(encoding="utf-8"))
+    started = record.pop("started")
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d", started)
+    assert record == {
+        "skill": "exam", "args": ["final", "-d", "8"], "model": "claude-sonnet-4-5", "seconds": 767.0, "turns": 31,
+        "tokens": {"input": 2150, "output": 6100, "cache_read": 35000, "cache_creation": 4050}, "is_error": False,
+    }
+    [entry] = history.load_entries(claude.dir / "exams" / "history.json")
+    assert (entry.dir, entry.planned) == ("2026-12-04_final_d8", False)
+    assert (entry.tokens, entry.seconds, entry.model) == (record["tokens"], 767.0, "claude-sonnet-4-5")
+    assert not list((claude.dir / "exams").glob(".*.tmp"))
+
+
+def test_ingest_run_writes_run_ingest_json_in_the_course(claude, capsys):
+    (claude.dir / "pack").mkdir()
+    claude.stream(init("claude-opus-4-5"), result())
+
+    assert main(["run", "--model", "opus", "ingest", "notes.pdf", "--course", "pack"]) == 0
+
+    [call] = claude.calls()
+    assert call["argv"][1] == "/exam-forge:ingest notes.pdf --course pack"
+    allowed = call["argv"][call["argv"].index("--allowedTools") + 1 : call["argv"].index("--disallowedTools")]
+    assert tuple(allowed) == ALLOWED_TOOLS["ingest"]
+    record = json.loads((claude.dir / "pack" / "run-ingest.json").read_text(encoding="utf-8"))
+    assert (record["skill"], record["args"], record["model"]) == ("ingest", ["notes.pdf", "--course", "pack"],
+                                                                   "claude-opus-4-5")
+    assert (record["seconds"], record["turns"], record["is_error"]) == (1.5, 1, False)
+    assert capsys.readouterr().out.splitlines()[-2:] == ["done", "tokens: 10 input (0 cached), 5 output · 2 s"]
+
+
+def test_is_error_exit_1(claude, capsys):
+    claude.stream(init(), result(is_error=True, subtype="error_during_execution", result="API Error: overloaded"))
+
+    assert main(["run", "exam", "final"]) == 1
+
+    captured = capsys.readouterr()
+    assert captured.out.splitlines()[-2:] == ["API Error: overloaded", "tokens: 10 input (0 cached), 5 output · 2 s"]
+    assert "error_during_execution" in captured.err
+
+
+def test_the_exit_code_is_claudes(claude, monkeypatch, capsys):
+    claude.stream(init(), result())
+    monkeypatch.setenv("FAKE_CLAUDE_EXIT", "3")
+    assert main(["run", "exam", "final"]) == 3
+    claude.stream(init())  # no result event: an error, nothing recorded
+    monkeypatch.setenv("FAKE_CLAUDE_EXIT", "0")
+    assert main(["run", "exam", "final"]) == 1
+    assert "claude ended without a result" in capsys.readouterr().err
+
+
+def test_cancel_terminates_child_and_cancels_reservation(claude, tmp_path):
+    """SIGTERM mid-run (the TUI's Cancel): claude stopped, the plan cancelled, nothing written, 130."""
+    pidfile = tmp_path / "claude.pid"
+    env = {**os.environ, "FAKE_CLAUDE_STOP_AFTER": str(RESERVED), "FAKE_CLAUDE_PIDFILE": str(pidfile)}
+    proc = subprocess.Popen([sys.executable, "-m", "forge.cli", "run", "exam", "final", "-d", "8"], cwd=claude.dir,
+                            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        _wait_for(pidfile)
+        [entry] = history.load_entries(claude.dir / "exams" / "history.json")
+        assert entry.planned and (claude.dir / EXAM).is_dir()
+        proc.send_signal(signal.SIGTERM)
+        out, err = proc.communicate(timeout=60)
+    finally:
+        proc.kill()
+    assert proc.returncode == 130
+    assert _gone(int(pidfile.read_text(encoding="utf-8")))
+    assert f"cancelled {EXAM}: its plan and its empty directory are removed" in out
+    assert "cancelled" in err
+    assert history.load_entries(claude.dir / "exams" / "history.json") == []
+    assert not (claude.dir / EXAM).exists()
+    assert not list(claude.dir.rglob("run*.json"))
+
+
+def test_cancel_kills_a_child_that_ignores_sigterm(claude, tmp_path, monkeypatch, capsys):
+    """Ctrl-C in the terminal; claude ignores SIGTERM, so it is killed ``KILL_AFTER`` later."""
+    pidfile = tmp_path / "claude.pid"
+    monkeypatch.setenv("FAKE_CLAUDE_STOP_AFTER", str(RESERVED))
+    monkeypatch.setenv("FAKE_CLAUDE_PIDFILE", str(pidfile))
+    monkeypatch.setenv("FAKE_CLAUDE_IGNORE_TERM", "1")
+    monkeypatch.setattr(run, "KILL_AFTER", 0.5)
+    finished = threading.Event()
+
+    def interrupt():
+        while not pidfile.exists():
+            if finished.wait(0.05):
+                return
+        os.kill(os.getpid(), signal.SIGINT)
+
+    threading.Thread(target=interrupt, daemon=True).start()
+    try:
+        assert main(["run", "exam", "final"]) == 130
+    finally:
+        finished.set()
+    assert _gone(int(pidfile.read_text(encoding="utf-8")))
+    assert f"cancelled {EXAM}" in capsys.readouterr().out
+    assert history.load_entries(claude.dir / "exams" / "history.json") == []
+    assert not list(claude.dir.rglob("run*.json"))
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+
+
+# --- the history entry --------------------------------------------------------------------
+
+
+def test_history_entry_without_tokens_loads(tmp_path, capsys):
+    path = tmp_path / "exams" / "history.json"
+    path.parent.mkdir()
+    old = {"dir": "a", "kind": "final", "difficulty": 3, "seed": 1, "context_summary": "c",
+           "patterns": ["p"], "created": "2026-01-01T10:00:00+01:00", "sat": True}
+    path.write_text(json.dumps([old, {**old, "dir": "b"}]), encoding="utf-8")
+
+    entries = history.load_entries(path)
+    assert [(e.tokens, e.seconds, e.model) for e in entries] == [({}, None, "")] * 2
+    assert main(["history", "recent", "--history", str(path)]) == 0
+    assert json.loads(capsys.readouterr().out)[0]["dir"] == "b"
+
+    history.set_run(path, tmp_path / "exams" / "b", {"tokens": {"input": 1, "output": 2}, "seconds": 3.5,
+                                                    "model": "m", "turns": 9})
+    a, b = history.load_entries(path)
+    assert a == entries[0]
+    assert (b.tokens, b.seconds, b.model, b.sat, b.created) == ({"input": 1, "output": 2}, 3.5, "m", True, old["created"])
+    with pytest.raises(ValueError, match="is not in"):
+        history.set_run(path, tmp_path / "exams" / "c", {})
