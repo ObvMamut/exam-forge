@@ -250,7 +250,8 @@ class Progress:
 # --- what a run used ------------------------------------------------------------------
 
 
-def _count(n: int) -> str:
+def short_count(n: int) -> str:
+    """A token count as the tokens line writes it: ``999``, ``41.2k``, ``3.5M``."""
     if n >= 1_000_000:
         return f"{n / 1_000_000:.1f}M"
     return f"{n / 1000:.1f}k" if n >= 1000 else str(n)
@@ -271,8 +272,8 @@ def summary_line(tokens: Mapping[str, int], seconds: float | None) -> str:
     """``tokens: 41.2k input (35.0k cached), 6.1k output · 12 min 47 s``: input counts the
     cached tokens, read and written."""
     total = tokens.get("input", 0) + tokens.get("cache_read", 0) + tokens.get("cache_creation", 0)
-    line = (f"tokens: {_count(total)} input ({_count(tokens.get('cache_read', 0))} cached), "
-            f"{_count(tokens.get('output', 0))} output")
+    line = (f"tokens: {short_count(total)} input ({short_count(tokens.get('cache_read', 0))} cached), "
+            f"{short_count(tokens.get('output', 0))} output")
     return line + (f" · {_duration(seconds)}" if seconds is not None else "")
 
 

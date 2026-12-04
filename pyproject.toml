@@ -23,9 +23,11 @@ dependencies = [
 
 [project.optional-dependencies]
 video = ["manim"]
+tui = ["textual>=8.2,<9"]
 
 [project.scripts]
 forge = "forge.cli:main"
+exam-forge = "forge.tui:main"
 
 [dependency-groups]
 dev = ["pytest"]
