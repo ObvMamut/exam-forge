@@ -79,6 +79,15 @@ def exam_command(form: ExamForm) -> list[str]:
     return command
 
 
+def failed_title(code: int, log: list[str]) -> str:
+    """The title of a run that wrote no ``run.json``: when claude ended well (exit 0), that no
+    exam was written; else why the run failed, from forge run's last ``error:`` line."""
+    if code == 0:
+        return "No exam was written: the skill's report above says why."
+    errors = [line[len("error: "):] for line in log if line.startswith("error: ")]
+    return f"The run failed: {errors[-1]}" if errors else f"The run failed (exit {code}): see the log."
+
+
 def first_line(path: Path) -> str | None:
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -324,7 +333,7 @@ class ExamsPane(Vertical):
             title.update("Cancelled: claude was stopped. The log says what forge run removed.")
             return
         if run.run_file is None:
-            title.update(f"The run failed (exit {code}): see the log.")
+            title.update(failed_title(code, self.query_one("#exam-log", OutputLog).output))
             return
         self.result_folder = run.run_file.parent
         title.update("The exam is ready." if code == 0 else f"claude ended with an error (exit {code}): see the log.")

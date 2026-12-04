@@ -312,10 +312,33 @@ def test_a_scope_too_thin_is_refused_in_the_log(ws):
             await pilot.press("ctrl+g")
             await until(pilot, lambda: not app.running and len(app.query_one("#exam-log").output) > 1)
             assert app.query_one("#exam-log").output[1].startswith("error: scope too thin for a final: 0 code patterns")
+            assert text_of(app.query_one("#run-title")).startswith("The run failed: scope too thin for a final: ")
             assert not app.query_one("#result-card").display
 
     asyncio.run(main())
     assert not (ws.parent / "claude-calls.jsonl").exists()
+
+
+@needs_textual
+def test_a_run_that_wrote_no_exam_says_so(ws, monkeypatch, tmp_path):
+    """claude ended well (exit 0) but reserved nothing (the skill stopped): not "failed (exit 0)"."""
+    stream = tmp_path / "stopped.jsonl"
+    stream.write_text(json.dumps({"type": "result", "subtype": "success", "is_error": False, "num_turns": 2,
+                                  "result": "Stopped: the course pack has no final paper.", "usage": {}}) + "\n",
+                      encoding="utf-8")
+    monkeypatch.setenv("FAKE_CLAUDE_STREAM", str(stream))
+
+    async def main():
+        app = make_app(ws)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            await pilot.press("ctrl+g")
+            title = app.query_one("#run-title")
+            await until(pilot, lambda: text_of(title).strip() and not text_of(title).startswith("Writing"))
+            assert text_of(title) == "No exam was written: the skill's report above says why."
+            assert "Stopped: the course pack has no final paper." in app.query_one("#exam-log").output
+
+    asyncio.run(main())
 
 
 @needs_textual
@@ -480,7 +503,9 @@ def test_a_run_ending_in_error_shows_failed_and_leaves_no_plan(ws, monkeypatch, 
             await pilot.press("ctrl+g")
             title = app.query_one("#run-title")
             await until(pilot, lambda: text_of(title).strip() and not text_of(title).startswith("Writing"))
-            assert text_of(title).startswith("The run failed")
+            assert text_of(title) == (  # the reason, from forge run's error line
+                "The run failed: claude ended the run with an error (error_during_execution): the exam was not "
+                "recorded, its plan is cancelled and no run.json is written")
             assert not app.query_one("#result-card").display
             await pilot.press("f3")
             await pilot.pause()
