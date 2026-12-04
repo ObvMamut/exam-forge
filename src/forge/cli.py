@@ -43,7 +43,9 @@ COMMANDS: tuple[tuple[str, str, str], ...] = (
     ),
     ("history", "forge.exam.history", "record generated exams and list the recent ones"),
     ("run", "forge.run", "run the exam or ingest skill headless with claude -p (e.g. forge run exam final -d 3)"),
-    ("exam", "forge.exam.commands", "helpers of the exam skill: stats of the real papers, selfcheck, sit"),
+    ("exam", "forge.exam.commands", "helpers of the exam skill: brief, stats of the real papers, selfcheck, sit"),
+    ("index", "forge.index", "build the course pack's search index (for forge search)"),
+    ("search", "forge.index", "search the course pack's text (BM25 over the index of forge index build)"),
 )
 
 

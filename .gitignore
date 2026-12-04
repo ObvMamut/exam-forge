@@ -3,6 +3,8 @@ __pycache__/
 .pytest_cache/
 dist/
 /course/
+# the search index forge index build writes into a course pack
+examples/*/course/index/
 /exams/
 /lectures/
 /videos/
