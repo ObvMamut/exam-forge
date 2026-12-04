@@ -83,6 +83,15 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _is_file(path: Path) -> bool:
+    """``Path.is_file()``, but a path under a folder that cannot be read is no file (it raises
+    PermissionError otherwise): such a folder is skipped, as the walk always did."""
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
 def generated(folder: Path, course_dir: Path) -> str | None:
     """What exam-forge wrote ``folder`` as, if it did: the course pack (``course_dir``), the
     generated exams (a folder holding ``history.json``) or one generated exam (``spec.yaml`` and
@@ -90,9 +99,9 @@ def generated(folder: Path, course_dir: Path) -> str | None:
     folder = Path(folder).resolve()
     if folder == Path(course_dir).resolve():
         return "the course pack"
-    if (folder / "history.json").is_file():
+    if _is_file(folder / "history.json"):
         return "the generated exams (it holds history.json)"
-    if (folder / "spec.yaml").is_file() and (folder / "exam.py").is_file():
+    if _is_file(folder / "spec.yaml") and _is_file(folder / "exam.py"):
         return "a generated exam (spec.yaml and exam.py)"
     return None
 

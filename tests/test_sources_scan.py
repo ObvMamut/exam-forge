@@ -2,6 +2,7 @@
 ``<course>/sources/inputs.json``."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -68,6 +69,20 @@ def test_sources_scan_statuses(ws, capsys):
         "td/td1.pdf": ("td", "changed"),
         "td/labs/lab1.ipynb": ("td", "unchanged"),
     }
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any folder")
+def test_a_locked_subfolder_is_skipped_not_fatal(ws, capsys):
+    """A folder the user cannot read (generated() stats inside it) must not break the scan."""
+    locked = ws / "td" / "locked"
+    (locked / "inner").mkdir(parents=True)
+    (locked / "inner" / "hidden.pdf").write_bytes(b"unreadable")
+    locked.chmod(0)
+    try:
+        assert scan_json(capsys, ws, "td") == {
+            "td/td1.pdf": ("td", "new"), "td/labs/lab1.ipynb": ("td", "new")}
+    finally:
+        locked.chmod(0o755)
 
 
 def test_scan_only_judges_the_roles_it_is_given(ws, capsys):
