@@ -14,7 +14,8 @@ an edit it could not see, a solution or a page break, keeps the sit.
 written: it creates the exam directory (refusing one that exists, so two runs never
 share one) and records a ``planned`` entry with the planned patterns and Code function
 names, so that exams written at the same time see each other's choices; it prints
-what the plan shares with the last 3 other entries. ``forge history add`` replaces it;
+what the plan shares with the last 3 other entries. ``forge history add`` replaces it (and
+warns when the spec's ``scale`` is not the plan's: a forgotten ``scale: 10``);
 ``forge history cancel <exam_dir>`` removes it (and the directory, when still empty).
 A planned entry older than ``ABANDONED`` was never written: ``recent``, ``reserve``,
 ``forge exam stats`` and selfcheck's function names ignore it, and say so.
@@ -301,11 +302,17 @@ def _cmd_add(args: argparse.Namespace) -> int:
     try:
         state = check_verified(exam_dir)  # only verified exams enter the history
         sat = sit_matches(exam_dir, Path(state["course_dir"]))
-        record(history, load_spec(exam_dir / "spec.yaml"), exam_dir, sat=sat)
+        spec = load_spec(exam_dir / "spec.yaml")
+        plan = find_entry(history, exam_dir)
+        record(history, spec, exam_dir, sat=sat)
     except (OSError, ValueError, yaml.YAMLError, RenderError, BuildError, SitError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(history)
+    if plan is not None and plan.planned and plan.scale != spec.scale:  # a forgotten `scale: 10`, say
+        print(f"warning: {exam_dir / 'spec.yaml'} is on scale {spec.scale}, its plan on scale {plan.scale}: the "
+              f"exam is recorded as d{spec.difficulty}/{spec.scale}; if it was meant on {plan.scale}, write "
+              f"`scale: {plan.scale}` in spec.yaml, then forge verify and forge history add again", file=sys.stderr)
     return 0
 
 

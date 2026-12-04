@@ -292,6 +292,35 @@ def test_reserve_records_a_planned_entry_that_add_replaces(tmp_path, capsys):
     capsys.readouterr()
 
 
+def test_add_warns_when_the_spec_scale_is_not_the_plans(tmp_path, capsys):
+    """A spec that forgot ``scale: 10`` would be recorded on the old 1-5 scale (d3/5): add warns."""
+    exams = tmp_path / "exams"
+    assert reserve_cli(exams, "x", ["mean-variance"], []) == 0  # planned on scale 10, d3
+    shutil.rmtree(exams / "x")
+    verified_exam(exams / "x")  # its spec.yaml has no scale: 5
+    capsys.readouterr()
+    assert main(["history", "add", str(exams / "x")]) == 0
+    err = capsys.readouterr().err
+    assert err == (f"warning: {exams / 'x' / 'spec.yaml'} is on scale 5, its plan on scale 10: "
+                   "the exam is recorded as d3/5; if it was meant on 10, write `scale: 10` in spec.yaml, then "
+                   "forge verify and forge history add again\n")
+    [entry] = history.load_entries(exams / "history.json")
+    assert (entry.planned, entry.difficulty, entry.scale) == (False, 3, 5)
+    # same scale, or no plan before: no warning
+    assert main(["history", "add", str(exams / "x")]) == 0
+    assert capsys.readouterr().err == ""
+    assert reserve_cli(exams, "y", ["mean-variance"], []) == 0
+    shutil.rmtree(exams / "y")
+    verified_exam(exams / "y")
+    spec = exams / "y" / "spec.yaml"
+    spec.write_text(spec.read_text(encoding="utf-8").replace("difficulty: 3", "difficulty: 3\nscale: 10"),
+                    encoding="utf-8")
+    assert verify_exam(exams / "y", load_course(FIXTURES / "course_min")).ok
+    capsys.readouterr()
+    assert main(["history", "add", str(exams / "y")]) == 0
+    assert capsys.readouterr().err == ""
+
+
 def test_reserve_refuses_a_directory_another_run_took(tmp_path, capsys):
     exams = tmp_path / "exams"
     (exams / "taken").mkdir(parents=True)
