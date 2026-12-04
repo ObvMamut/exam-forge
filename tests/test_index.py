@@ -292,14 +292,14 @@ def test_index_build_on_toy_course(tmp_path, capsys):
     shutil.copytree(TOY.parent, tmp_path / "toy")
     course = tmp_path / "toy" / "course"
     code, out, _ = run(capsys, "index", "build", "--course", str(course))
-    assert code == 0 and out.startswith(f"{course / 'index'}: 51 chunks in ")
+    assert code == 0 and out.startswith(f"{course / 'index'}: 75 chunks in ")
     meta = json.loads((course / "index" / "meta.json").read_text(encoding="utf-8"))
-    assert meta["version"] == 2 and meta["chunks"] == 51 and meta["chapters"] == [1, 2, 3]
+    assert meta["version"] == 2 and meta["chunks"] == 75 and meta["chapters"] == [1, 2, 3]
     assert set(meta["sha256"]) == {f"sources/docs/{p.name}" for p in (course / "sources" / "docs").glob("*.txt")} | {
         "blueprint.json", "sources/manifest.yaml"}
     assert meta["avgdl"] > 0 and meta["df"]["variance"] >= 2
     rows = [json.loads(line) for line in (course / "index" / "chunks.jsonl").read_text(encoding="utf-8").splitlines()]
-    assert len(rows) == 51 and set(rows[0]) == {"id", "doc", "kind", "chapters", "loc", "text"}
+    assert len(rows) == 75 and set(rows[0]) == {"id", "doc", "kind", "chapters", "loc", "text"}
     assert {(r["doc"], r["loc"]) for r in rows} >= {("2024-final-correction", "Exercise 1"),
                                                     ("2025-final-subject", "Question 1.4")}
     # Up to date: nothing written.
@@ -308,7 +308,7 @@ def test_index_build_on_toy_course(tmp_path, capsys):
     assert (code, out) == (0, f"{course / 'index'}: up to date\n")
     assert (course / "index" / "chunks.jsonl").stat().st_mtime_ns == stamp
     _, out, _ = run(capsys, "search", "margin of error surveyed", "--course", str(course), "-k", "1")
-    assert out.startswith("== 2025-final-subject Question 1.4 (exam_subject, ch. 3) score 9.60\nQuestion 1.4 (3 pts).")
+    assert out.startswith("== 2025-final-subject Question 1.4 (exam_subject, ch. 3) score 9.34\nQuestion 1.4 (3 pts).")
     # The index is generated output: course check ignores it, git ignores it in the toy course.
     assert run(capsys, "course", "check", str(course))[:2] == (0, "course OK\n")
     ignored = subprocess.run(["git", "check-ignore", "-q", "examples/toy-course/course/index/chunks.jsonl"],

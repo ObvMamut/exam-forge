@@ -18,15 +18,23 @@ themes (papers with it / papers, points range, chapters):
   estimate-a-proportion        1/2  points 10-10  chapters 3
 
 patterns (papers with it / papers, kind, chapter, id, items, mean points):
-  2/2  code      ch2   code-linear-fit                              2 items  ~3 pt
-  2/2  question  ch2   least-squares-coefficients                   2 items  ~3 pt
-  2/2  question  ch2   r-squared                                    2 items  ~2 pt
+  2/2  code      ch2   code-linear-fit                              2 items  ~3 pt  TD: 1
+  2/2  question  ch2   least-squares-coefficients                   2 items  ~3 pt  TD: 1
+  2/2  question  ch2   r-squared                                    2 items  ~2 pt  TD: 1
   2/2  question  ch2   slope-interpretation-prediction              2 items  ~2 pt
-  1/2  code      ch1   code-groupby-statistics                      1 items  ~3 pt
+  1/2  code      ch1   code-groupby-statistics                      1 items  ~3 pt  TD: 1
   1/2  code      ch1   code-numpy-mean-variance                     1 items  ~2 pt
-  1/2  question  ch1   sample-mean                                  1 items  ~2 pt
-  1/2  question  ch1   sample-variance-sd                           1 items  ~3 pt
+  1/2  question  ch1   sample-mean                                  1 items  ~2 pt  TD: 1
+  1/2  question  ch1   sample-variance-sd                           1 items  ~3 pt  TD: 1
   1/2  code      ch3   code-proportion-interval                     1 items  ~2 pt
-  1/2  question  ch3   proportion-confidence-interval               1 items  ~3 pt
-  1/2  question  ch3   proportion-estimate-se                       1 items  ~2 pt
-  1/2  question  ch3   sample-size-margin                           1 items  ~3 pt
+  1/2  question  ch3   proportion-confidence-interval               1 items  ~3 pt  TD: 1
+  1/2  question  ch3   proportion-estimate-se                       1 items  ~2 pt  TD: 1
+  1/2  question  ch3   sample-size-margin                           1 items  ~3 pt  TD: 1
+
+slides, per chapter of these themes:
+  ch1 Mean and variance
+    only in the TDs: scale-change-effect
+  ch2 Simple linear regression
+    only in the TDs: line-through-mean-point
+  ch3 Estimating a proportion
+    only in the TDs: margin-level-and-n

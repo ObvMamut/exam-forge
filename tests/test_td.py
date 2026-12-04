@@ -30,15 +30,32 @@ TD_DOCS = """\
 """
 
 
-@pytest.fixture
-def toy(tmp_path: Path) -> Path:
-    """A copy of the toy course with a TD sheet (and its correction) on chapter 2, a TD-only
-    pattern, and a TD exercise mapped to an existing exam pattern."""
-    root = tmp_path / "toy"
-    shutil.copytree(TOY.parent, root)
+def without_td(root: Path, extra_docs: list[dict] = ()) -> Path:
+    """``root`` (a copy of the toy course) as it was before it had TD sheets: no sheet, no
+    ``td_ref``, no ``td`` pattern, plus ``extra_docs``. Returns its pack folder."""
     course = root / "course"
     manifest = course / "sources" / "manifest.yaml"
-    manifest.write_text(manifest.read_text(encoding="utf-8") + TD_DOCS, encoding="utf-8")
+    data = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+    data["docs"] = [d for d in data["docs"] if d["kind"] not in ("td", "td_correction")] + list(extra_docs)
+    manifest.write_text(yaml.safe_dump(data, sort_keys=False, default_flow_style=None), encoding="utf-8")
+    config = course / "course.yaml"
+    config.write_text(config.read_text(encoding="utf-8").replace("  - ../td.pdf\n", ""), encoding="utf-8")
+    path = course / "blueprint.json"
+    bp = json.loads(path.read_text(encoding="utf-8"))
+    bp["patterns"] = [p for p in bp["patterns"] if p.get("source") != "td"]
+    for p in bp["patterns"]:
+        p.pop("td_refs", None)
+    path.write_text(json.dumps(bp), encoding="utf-8")
+    return course
+
+
+@pytest.fixture
+def toy(tmp_path: Path) -> Path:
+    """A copy of the toy course without its own TD sheets, given a sheet (and its correction) on
+    chapter 2, a TD-only pattern, and a TD exercise mapped to an existing exam pattern."""
+    root = tmp_path / "toy"
+    shutil.copytree(TOY.parent, root)
+    course = without_td(root, yaml.safe_load("docs:\n" + TD_DOCS)["docs"])
     path = course / "blueprint.json"
     bp = json.loads(path.read_text(encoding="utf-8"))
     for p in bp["patterns"]:
@@ -82,10 +99,29 @@ def test_td_correction_needs_existing_sheet():
         SourceManifest(**_manifest(chapter, {**corr, "meta": {"chapter": 1, "sheet": "ch1"}}))
 
 
-def test_old_manifest_and_blueprint_still_load():
+def test_old_manifest_and_blueprint_still_load(tmp_path):
+    shutil.copytree(TOY.parent, tmp_path / "old")
+    old = without_td(tmp_path / "old")
+    course = load_course(old)
+    assert check_course(course) == []
+    assert all(p.td_refs == [] and p.source == "exams" for p in course.blueprint.patterns)
+    assert "### Taught, never asked" not in render_markdown(course.blueprint, course)
+
+
+def test_toy_course_has_td_sheets_and_patterns():
     course = load_course(TOY)
     assert check_course(course) == []
-    assert all(p.td_refs == [] for p in course.blueprint.patterns)
+    docs = {d.id: d for d in course.manifest.docs}
+    sheets = [d for d in docs.values() if d.kind == "td"]
+    assert [d.meta["chapter"] for d in sheets] == ["1", "2", "3"]
+    for d in docs.values():
+        if d.kind == "td_correction":
+            assert docs[d.meta["sheet"]].meta["chapter"] == d.meta["chapter"]
+    by_id = {p.id: p for p in course.blueprint.patterns}
+    assert by_id["least-squares-coefficients"].td_refs == ["td-02#1"]
+    td_only = [p.id for p in course.blueprint.patterns if p.source == "td"]
+    assert td_only == ["scale-change-effect", "line-through-mean-point", "margin-level-and-n"]
+    assert all(by_id[i].occurrences == [] and by_id[i].td_refs for i in td_only)
     assert (TOY / "blueprint.md").read_text(encoding="utf-8") == render_markdown(course.blueprint, course)
 
 
@@ -149,8 +185,6 @@ def test_markdown_marks_td_patterns_and_td_practice(toy):
     assert "· ~2 pt · TD: 2 — Giving r instead of R^2" in r2
     taught = lines.index("### Taught, never asked")
     assert lines[taught + 2] == "- **Read a residual plot** (Question) · td · TD: 1"
-    # the toy course alone, without TD, has no such section
-    assert "### Taught, never asked" not in (TOY / "blueprint.md").read_text(encoding="utf-8")
 
 
 def stats(capsys, course: Path, *extra: str) -> tuple[int, str, str]:

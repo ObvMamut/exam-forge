@@ -100,6 +100,9 @@
       ],
       "refs": [
         "Chapter 1"
+      ],
+      "td_refs": [
+        "td-01#1"
       ]
     },
     {
@@ -124,6 +127,9 @@
       ],
       "refs": [
         "Chapter 1, sample variance"
+      ],
+      "td_refs": [
+        "td-01#1"
       ]
     },
     {
@@ -171,6 +177,31 @@
       ],
       "refs": [
         "Chapter 1, In Python"
+      ],
+      "td_refs": [
+        "td-01#3"
+      ]
+    },
+    {
+      "id": "scale-change-effect",
+      "kind": "question",
+      "chapter": 1,
+      "title": "Effect of a change of scale or unit",
+      "description": "Given the mean and variance of a sample, give the mean, variance and standard deviation of y = a x + b: the mean becomes a mean + b, the variance is multiplied by a squared and the constant b does not change the spread.",
+      "examples": [
+        "Mean and spread of temperatures in degrees Fahrenheit from those in degrees Celsius."
+      ],
+      "occurrences": [],
+      "pitfalls": [
+        "Multiplying the variance by a instead of a squared",
+        "Adding the constant b to the standard deviation"
+      ],
+      "refs": [
+        "Chapter 1, effect of a change of scale"
+      ],
+      "source": "td",
+      "td_refs": [
+        "td-01#2"
       ]
     },
     {
@@ -202,6 +233,9 @@
       ],
       "refs": [
         "Chapter 2, least-squares line"
+      ],
+      "td_refs": [
+        "td-02#1"
       ]
     },
     {
@@ -262,6 +296,9 @@
       ],
       "refs": [
         "Chapter 2, correlation and R^2"
+      ],
+      "td_refs": [
+        "td-02#1"
       ]
     },
     {
@@ -293,6 +330,31 @@
       ],
       "refs": [
         "Chapter 2, In Python"
+      ],
+      "td_refs": [
+        "td-02#3"
+      ]
+    },
+    {
+      "id": "line-through-mean-point",
+      "kind": "question",
+      "chapter": 2,
+      "title": "The line passes through the mean point",
+      "description": "Use the fact that the least-squares line passes through (x-bar, y-bar) to find a mean or the intercept from the equation of the line, and that the fitted values have the mean of the observations.",
+      "examples": [
+        "Mean of y from a fitted equation and the mean of x, without the data."
+      ],
+      "occurrences": [],
+      "pitfalls": [
+        "Using the intercept a as the mean of y",
+        "Looking for the mean of the fitted values in the residuals"
+      ],
+      "refs": [
+        "Chapter 2, least-squares line"
+      ],
+      "source": "td",
+      "td_refs": [
+        "td-02#2"
       ]
     },
     {
@@ -317,6 +379,9 @@
       ],
       "refs": [
         "Chapter 3"
+      ],
+      "td_refs": [
+        "td-03#1"
       ]
     },
     {
@@ -341,6 +406,9 @@
       ],
       "refs": [
         "Chapter 3, confidence interval"
+      ],
+      "td_refs": [
+        "td-03#1"
       ]
     },
     {
@@ -389,6 +457,31 @@
       ],
       "refs": [
         "Chapter 3, sample size"
+      ],
+      "td_refs": [
+        "td-03#3"
+      ]
+    },
+    {
+      "id": "margin-level-and-n",
+      "kind": "question",
+      "chapter": 3,
+      "title": "Margin of error against level and sample size",
+      "description": "Compare intervals for the same data at two confidence levels, and see how the margin changes with n: it shrinks like one over the square root of n, so four times more units halve it.",
+      "examples": [
+        "99% interval against 95% for the same poll, then the same estimate on four times more voters."
+      ],
+      "occurrences": [],
+      "pitfalls": [
+        "Believing a higher level gives a narrower interval",
+        "Dividing the margin by 4 when n is multiplied by 4"
+      ],
+      "refs": [
+        "Chapter 3, confidence interval"
+      ],
+      "source": "td",
+      "td_refs": [
+        "td-03#2"
       ]
     }
   ]

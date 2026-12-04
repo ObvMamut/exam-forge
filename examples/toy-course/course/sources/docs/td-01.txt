@@ -1,0 +1,24 @@
+                               STAT101 – Basic Statistics
+                             Exercise sheet 1 – Mean and variance
+
+Exercise 1 – Library loans
+A library lends 12, 15, 9, 14 and 10 books on five consecutive days.
+
+ (a) Compute the mean number of books lent per day.
+ (b) Compute the sample variance and the sample standard deviation, with their units.
+ (c) What would the variance be if you divided by n instead of n − 1? Why do we divide by
+     n − 1?
+
+Exercise 2 – Changing the unit
+The daily temperatures of a city, in degrees Celsius, have mean c̄ = 20 and sample variance s2c = 9.
+A weather site shows them in degrees Fahrenheit, f = 1.8c + 32.
+
+ (a) Give the mean, the sample variance and the sample standard deviation of the Fahrenheit
+     temperatures.
+ (b) A shop adds a flat 2 euros to every price on its list. What happens to the mean and to the
+     standard deviation of the prices?
+
+Exercise 3 – Scores by group
+The scores of a test are in a DataFrame df with columns group and score. Write code that
+computes the mean and the standard deviation of the scores in each group, and prints the name
+of the group whose scores are the most spread out.

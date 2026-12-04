@@ -69,9 +69,9 @@ def test_brief_scope_lists_only_scoped_patterns(toy, capsys):
     lines = out.splitlines()
     assert "scope: chapters 1" in lines
     assert ids(out) == ["sample-mean", "code-groupby-statistics", "code-numpy-mean-variance",
-                        "sample-variance-sd", "trimmed-mean"]  # by chapter, then frequency in finals
+                        "sample-variance-sd", "scale-change-effect", "trimmed-mean"]  # by chapter, then frequency in finals
     # One line each: its frequency in every kind of paper, or its source.
-    assert "  ch1 sample-mean (question) Mean of a small series · final 1/2, midterm 1/1 · 2 items ~3 pt" in lines
+    assert "  ch1 sample-mean (question) Mean of a small series · final 1/2, midterm 1/1 · 2 items ~3 pt · TD: 1" in lines
     assert "  ch1 trimmed-mean (question) Trimmed mean · slides" in lines
     # Themes and chapters of the scope only; no out-of-scope pattern.
     assert "describe-a-sample" in out and "regression-bike-share" not in out
@@ -82,8 +82,10 @@ def test_brief_scope_lists_only_scoped_patterns(toy, capsys):
 
     _, out, _ = run(capsys, toy, "--sources", "slides")
     assert ids(out) == ["trimmed-mean"] and "scope: sources: slides" in out
+    _, out, _ = run(capsys, toy, "--sources", "td")  # the toy's TD-only patterns
+    assert ids(out) == ["scale-change-effect", "line-through-mean-point", "margin-level-and-n"]
     _, out, _ = run(capsys, toy)  # unscoped: the chapters of the final's themes, every pattern but the dropped one
-    assert "scope: the whole course" in out and len(ids(out)) == 13 and "geometric-mean" not in out
+    assert "scope: the whole course" in out and len(ids(out)) == 16 and "geometric-mean" not in out
 
 
 def test_brief_list_has_no_details(toy, capsys):
@@ -188,7 +190,7 @@ def test_brief_marks_patterns_used_by_the_last_exams(toy):
     out = brief(load_course(toy), "final", recent=[entry])
     lines = out.splitlines()
     assert "  ch2 r-squared (question) Coefficient of determination · final 2/2, midterm 1/1 · 3 items ~2.66667 pt" \
-           " · used: 2026-12-01_final_d5" in lines
+           " · TD: 1 · used: 2026-12-01_final_d5" in lines
     assert "  last exams (newest first): 2026-12-01_final_d5" in lines
 
 
