@@ -380,8 +380,9 @@ def chunk_course(course: Course) -> tuple[list[Chunk], list[str]]:
 
 
 def _write(path: Path, text: str) -> None:
-    """Write ``text`` to ``path`` through a temporary file: a reader never sees half of it."""
-    tmp = path.with_name(f".{path.name}.tmp")
+    """Write ``text`` to ``path`` through a temporary file of this process: a reader never sees
+    half of it, and two builds at once (exams written in parallel) never mix their writes."""
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.write_text(text, encoding="utf-8")
     os.replace(tmp, path)
 
