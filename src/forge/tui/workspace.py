@@ -3,8 +3,9 @@
 It says where the course's inputs are, by role (``lectures``, ``exams``, ``td``: each a list
 of folders or files, relative to the workspace when inside it), where the course pack is
 (``course``, default ``course``) and which model ``forge run`` asks for (``model``: ``""`` for
-the Claude Code default, ``sonnet`` or ``opus``). The app creates it on its first save. A
-hand-written file may give a role as one path or null.
+the Claude Code default, ``sonnet``, ``opus``, or any model name ``claude --model`` takes, such
+as a full one written by hand). The app creates it on its first save. A hand-written file may
+give a role as one path or null.
 """
 
 from __future__ import annotations
@@ -18,8 +19,15 @@ import yaml
 
 FILE = "exam-forge.yaml"
 ROLES = ("lectures", "exams", "td")  # as forge sources scan names them
-MODELS = ("", "sonnet", "opus")
+MODELS = ("", "sonnet", "opus")  # the presets of the model selects; "" is Claude Code's default
 DEFAULT_COURSE = "course"
+
+
+def model_options(model: str) -> list[tuple[str, str]]:
+    """The model select's (label, value) pairs: the presets, then ``model`` itself when it is
+    another name (a full model name from the file), so the select can show it."""
+    names = [*MODELS, *([model] if model not in MODELS else [])]
+    return [(name or "default", name) for name in names]
 
 
 def _paths(value: object, key: str) -> list[str]:
@@ -65,8 +73,10 @@ class Workspace:
             raise ValueError(f"{FILE}: expected a mapping of lectures, exams, td, course, model")
         course = data.get("course") or DEFAULT_COURSE
         model = data.get("model") or ""
-        if not isinstance(course, str) or not isinstance(model, str):
-            raise ValueError(f"{FILE}: course and model must be text")
+        if not isinstance(course, str):
+            raise ValueError(f"{FILE}: course must be a folder name")
+        if not isinstance(model, str) or any(c.isspace() for c in model):
+            raise ValueError(f"{FILE}: model must be one name (sonnet, opus or a full model name), not {model!r}")
         return cls(root, *(_paths(data.get(role), role) for role in ROLES), course=course, model=model)
 
     def save(self) -> Path:

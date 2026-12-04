@@ -23,7 +23,7 @@ from forge.blueprint import Blueprint
 from forge.run import summary_line
 from forge.sources.scan import inputs_file
 from forge.tui import runner
-from forge.tui.widgets import BrowseScreen, ConfirmScreen, OutputLog, live
+from forge.tui.widgets import BrowseScreen, ConfirmScreen, OutputLog, live, model_select
 from forge.tui.workspace import ROLES
 
 if TYPE_CHECKING:
@@ -37,7 +37,6 @@ ROLE_HINTS = {
 }
 SOURCE_NAMES = {"exams": "past exams", "slides": "lectures", "td": "TD sheets"}  # Pattern.source
 SEPARATOR = ";"
-MODEL_OPTIONS = [("default", ""), ("sonnet", "sonnet"), ("opus", "opus")]  # "": Claude Code's default
 
 
 def split_paths(text: str) -> list[str]:
@@ -100,8 +99,7 @@ class SourcesPane(Vertical):
             yield Static(id="pack-line", classes="grow")
         with Horizontal(classes="field"):
             yield Label("Model", classes="field-label")
-            yield Select(MODEL_OPTIONS, value=ws.model, allow_blank=False, id="sources-model", classes="model",
-                         compact=True)
+            yield model_select(ws.model, "sources-model")
             yield Static("the model Build course index runs on", classes="dim grow note")
         yield Static(id="scan-status")
         with Horizontal(classes="buttons"):

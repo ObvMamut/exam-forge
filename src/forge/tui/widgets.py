@@ -12,9 +12,21 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widget import Widget
-from textual.widgets import Button, DirectoryTree, Label, RichLog, Static
+from textual.widgets import Button, DirectoryTree, Label, RichLog, Select, Static
 
 from forge.sources.scan import SUFFIXES
+from forge.tui.workspace import model_options
+
+
+def model_select(model: str, id: str) -> Select[str]:
+    """The model select: the presets, and ``model`` itself when it is another name (a full
+    model name from the workspace file), wide enough to show it."""
+    options = model_options(model)
+    select: Select[str] = Select(options, value=model, allow_blank=False, id=id, classes="model", compact=True)
+    longest = max(len(label) for label, _ in options)
+    if longest > 8:  # the CSS width (14) fits "default" and the arrow
+        select.styles.width = longest + 6
+    return select
 
 
 def live(widget: Widget) -> bool:

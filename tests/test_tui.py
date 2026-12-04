@@ -211,13 +211,42 @@ def test_workspace_created_and_reloaded(tmp_path):
 
 
 @needs_textual
-def test_a_workspace_file_that_is_not_one_is_refused(tmp_path, capsys):
+@pytest.mark.parametrize("text, message", [
+    ("lectures: {a: 1}", "lectures must be a path or a list of paths"),
+    ("model: [opus, sonnet]", "model must be one name (sonnet, opus or a full model name), not ['opus', 'sonnet']"),
+    ("model: claude opus", "model must be one name (sonnet, opus or a full model name), not 'claude opus'"),
+])
+def test_a_workspace_file_that_is_not_one_is_refused(tmp_path, capsys, text, message):
     from forge.tui.app import run
     from forge.tui.workspace import FILE
 
-    (tmp_path / FILE).write_text("lectures: {a: 1}\n", encoding="utf-8")
+    (tmp_path / FILE).write_text(f"{text}\n", encoding="utf-8")
+    before = (tmp_path / FILE).read_bytes()
     assert run(tmp_path) == 1
-    assert capsys.readouterr().err == f"error: {FILE}: lectures must be a path or a list of paths\n"
+    assert capsys.readouterr().err == f"error: {FILE}: {message}\n"
+    assert (tmp_path / FILE).read_bytes() == before
+
+
+@needs_textual
+def test_a_full_model_name_from_the_file_is_kept(ws, monkeypatch):
+    """forge run --model takes any model name: one written by hand is shown and passed on."""
+    from forge.tui.workspace import FILE
+
+    (ws / FILE).write_text("model: claude-opus-4-5\n", encoding="utf-8")
+
+    async def main():
+        app = make_app(ws)
+        async with app.run_test(size=(80, 24)) as pilot:
+            await pilot.pause()
+            for select in ("#exam-model", "#sources-model"):
+                assert app.query_one(select).value == "claude-opus-4-5"
+            assert text_of(app.query_one("#command")) == "$ forge run --model claude-opus-4-5 exam final -d 5"
+            await pilot.press("ctrl+g")
+            await until(pilot, lambda: app.query_one("#result-card").display)
+
+    asyncio.run(main())
+    [call] = claude_calls(ws)
+    assert call["argv"][call["argv"].index("--model") + 1] == "claude-opus-4-5"
 
 
 # --- the Exams tab ----------------------------------------------------------------------------
