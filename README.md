@@ -498,8 +498,8 @@ points and the written/code mix stay the same at every level. Only the questions
 | 10 | Challenge: longer chained problems, a short proof not done in class, edge-case code. |
 
 These definitions live in `course.yaml` under `difficulty`, so each course can word them
-its own way (in its own language). `forge exam stats <kind> -d 8` prints the course's
-definition of a level. A course pack that still has the older five-level map keeps working:
+its own way (in its own language). `forge exam brief <kind> -d 8` and `forge exam stats
+<kind> -d 8` print the course's definition of a level. A course pack that still has the older five-level map keeps working:
 `forge course check` warns, and each level of 1 to 10 is read from the nearest old entry.
 Exams written on the older 1-5 scale keep their level: `spec.yaml` has `scale: 10` for the
 new scale and no `scale` for the old one.
@@ -518,6 +518,9 @@ The skills call these commands. You can also run them yourself.
 | `forge sources scan [--course DIR] [--lectures DIR] [--exams DIR] [--td DIR] [--json]` | every PDF and notebook under the folders with its role and its status against `sources/inputs.json`: `new`, `changed`, `unchanged`, or `removed` (recorded, gone from a folder given now) |
 | `forge sources record [--course DIR] [--lectures DIR] [--exams DIR] [--td DIR]` | write `sources/inputs.json` (path, role, sha256) from the folders; the ingest skill's last step; the roles not given keep their entries |
 | `forge blueprint inventory <tsv> [--course DIR]` | check the ingest skill's item inventory (doc, item, points, kind): points and missing numbers per exercise; with `--course`, that each item is exactly one occurrence of a pattern of its kind |
+| `forge exam brief <kind> [-d N] [--chapters 1,2] [--sources exams,slides,td]` | everything the exam skill plans from, in one printout: the course's language, the definition of difficulty N, the structure of the real papers of that kind (as `forge exam stats`), the scope and its themes, the candidate patterns with their frequency per kind, description, first three pitfalls and refs, each chapter's notation and out-of-scope topics, and the docs to read whole; it reads the blueprint, never the search index |
+| `forge index build [--course DIR] [--force]` | cut every document of the course pack into chunks (a slide page, a past paper's or a TD sheet's exercise or item, a block of a lab) with their chapters and write the search index, `course/index/`; it says `up to date` and writes nothing when no document, `blueprint.json` or manifest changed |
+| `forge search "<words>" [--chapters 1,2] [--kinds slides,td,exams,chapter,lab] [-k 6] [--max-chars 6000]` | the chunks that best match the words (BM25, accents and stop words ignored, French and English), each under `== <doc> <loc> (<kind>, ch. N) score S`; local and deterministic, no model and no network; refuses (`index missing or stale: run forge index build`) when a document changed since the index was built |
 | `forge exam stats <kind> [-d N] [--chapters 1,2] [--sources exams,slides,td]` | with `-d`, first the course's definition of difficulty N; then the real papers of that kind (with `--chapters` or `--sources`: the patterns of those chapters from the papers of every kind, with their frequency per kind): structure, written/code mix, themes, pattern frequencies, and the patterns the last 3 exams use (exams being written included) |
 | `forge exam selfcheck <exam>` | static checks of an exam's `spec.yaml` and `exam.py`, before verify; with `--course`, also no out-of-scope pattern, and warnings about a past paper's wording or function names and library functions the course never shows |
 | `forge verify <exam>` | run every check, write `verify.log`, exit 1 on errors |
@@ -533,8 +536,8 @@ The skills call these commands. You can also run them yourself.
 | `forge video kit [module\|block]` | the animation kit's blocks: constructors, trackers, methods, docstrings |
 | `forge setup-video` | check the video toolchain, install the voice engine and the transcriber, download the voice |
 
-`forge exam stats`, `forge verify`, `forge exam sit` and `forge render` take
-`--course <dir>`; the default is `./course`.
+`forge exam brief`, `forge exam stats`, `forge index build`, `forge search`, `forge verify`,
+`forge exam sit` and `forge render` take `--course <dir>`; the default is `./course`.
 
 ## The course pack
 
@@ -551,6 +554,7 @@ course/
   refcard.pdf               # only if the exams come with a reference card
   blueprint.json            # chapters, exercise themes, question patterns
   blueprint.md              # the same, for people to read
+  index/                    # the search index of forge index build: rebuilt, never edited
 ```
 
 Each document has a kind: `chapter`, `slides`, `exam_subject`, `exam_correction`,
@@ -574,6 +578,13 @@ teaches this year. From the TD sheets, a pattern lists the sheet exercises that 
 it in `td_refs` (`"td03#2"`: exercise 2 of sheet `td03`), and a skill only the sheets
 practise is a pattern with `source: td`. `blueprint.md` and `forge exam stats` show the
 count as `TD: n`; the sheets never count in how often a paper asks a skill.
+
+The exam skill does not read the whole pack. `forge exam brief` gives it the structure,
+the themes and the patterns it may draw, with their details and each chapter's notation;
+once it has chosen the patterns, `forge search` finds the slide pages and TD exercises
+that taught each one, and the code of the labs. It reads one past paper in full, for the
+style. The index behind `forge search` is a plain file in `course/index/`, built in
+seconds by `forge index build`, which the skill runs first.
 
 `course.yaml` of the toy course, shortened:
 

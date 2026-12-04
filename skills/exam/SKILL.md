@@ -27,9 +27,9 @@ the code computed, a claim about a figure that nothing tested.
 - `-d`: difficulty, 1 to 10, default `5` (5 = like the real papers). Papers made before the
   ten levels have `difficulty` 1 to 5 and no `scale`: they stay on that scale.
 - `--seed`: the data seed, default random (step 4).
-- `--course`: the course pack, default `course/`. Pass it on to `forge exam stats`,
-  `forge exam selfcheck`, `forge exam sit` and every `forge verify` and `forge render`
-  (`--course <dir>`).
+- `--course`: the course pack, default `course/`. Pass it on to `forge index build`,
+  `forge exam brief`, every `forge search`, `forge exam selfcheck`, `forge exam sit` and
+  every `forge verify` and `forge render` (`--course <dir>`).
 - `--no-sit`: skip the sit (step 9). The report says it was skipped.
 - `--chapters 1,2`: only these chapters of the blueprint. Absent or empty: all of them.
 - `--sources exams,slides,td`: only the patterns from these sources (`exams`: asked by the
@@ -54,6 +54,7 @@ Everything below uses only those: the Write tool creates directories, Glob lists
 <course>/                        # the course pack, written by /ingest: read only
   course.yaml  blueprint.json  blueprint.md  refcard.pdf
   sources/manifest.yaml  sources/docs/<id>.txt
+  index/                         # the search index: forge index build (step 2)
 exams/                           # in the current directory
   history.json                   # forge history reserve, then forge history add
   <YYYY-MM-DD>_<kind>_d<N>[_k]/
@@ -89,13 +90,15 @@ exams/                           # in the current directory
    yourself.
 6. **Write only inside the new exam directory**, plus `exams/history.json` through
    `forge history reserve`, `forge history cancel` and `forge history add`. Never modify
-   the course pack.
+   the course pack: its search index (`<course>/index/`) is the one exception, and only
+   `forge index build` writes it.
 7. **Never quote personal data** (names, student numbers, e-mails) from lab docs: student
    notebooks contain some. A past paper gives the pattern, never the wording, the names
    or the data: no context, dataset, question wording or function name of a past paper
    or of a recent exam (3f). Same skills, new material.
-8. **All exam text is in `course.yaml` `language`**: titles, prompts, solutions, refs,
-   traps, captions, figure axis labels, and the Python names the statement introduces.
+8. **All exam text is in `course.yaml` `language`** (the brief's first line): titles,
+   prompts, solutions, refs, traps, captions, figure axis labels, and the Python names the
+   statement introduces.
 
 ## Procedure
 
@@ -118,58 +121,98 @@ question wordings are off limits (step 3f).
 
 ### 2. Read the course pack
 
-1. **`course.yaml`**: `language`, `formats.<kind>` (exercises, total points, duration),
-   `difficulty`, `labels`.
-2. **The statistics of the real papers of this kind:**
+Read the pack through `forge`, never whole: not `course.yaml`, `blueprint.md`,
+`blueprint.json` or the manifest, and no slide deck, TD sheet or lab in full. The brief
+holds what the plan needs, and the search finds the pages that taught each item, for a
+fraction of the tokens.
+
+1. **The search index**, first:
 
    ```bash
-   forge exam stats <kind> --course <course> -d <N> [--chapters <1,2>] [--sources <exams,slides,td>]
+   forge index build --course <course>
    ```
 
-   With `-d`, its first line is `difficulty N/10: <the course's definition of level N>`: that
-   line is the definition to apply in 3e. When `course.yaml` still holds the old 5-level
-   map, the line gives the old level that stands for N (and, for 9 and 10, what goes beyond
-   it); say so in the report, and that `forge course check` warns about the old map. It prints each real paper's structure
-   (items, points, Question/Code split and chapters per exercise), the **code share** to
-   match with its accepted range, the items per paper, then the themes and the patterns
-   with their frequency `k/n` (papers containing it / papers of this kind). A pattern
-   that one of the last 3 exams of `exams/history.json` uses ends with `used: <dir>`,
-   `(planned)` for an exam being written.
+   It prints `up to date` (nothing written) or rebuilds `<course>/index/` in a few seconds,
+   the one part of the pack you may write (hard rule 6). Whenever `forge search` says
+   `index missing or stale: run forge index build`, run this again, then the search.
+2. **The brief:**
+
+   ```bash
+   forge exam brief <kind> --course <course> -d <N> [--chapters <1,2>] [--sources <exams,slides,td>]
+   ```
+
+   It prints, in this order:
+   - `course <code> (<name>), language <language>`: the `course` of `spec.yaml`, and the
+     language of every word of the exam (hard rule 8);
+   - `difficulty N/10: <the course's definition of level N>`: the definition to apply in 3e.
+     When `course.yaml` still holds the old 5-level map, the line gives the old level that
+     stands for N (and, for 9 and 10, what goes beyond it); say so in the report, and that
+     `forge course check` warns about the old map;
+   - the real papers of this kind: the format (exercises, total points, duration), each
+     paper's structure (items, points, Question/Code split and chapters per exercise), the
+     **code share** to match with its accepted range, the items per paper;
+   - the scope (`scope: chapters 1, 2; sources: exams, slides`, or `scope: the whole
+     course`), then the themes with their frequency `k/n` (papers of this kind with it /
+     papers of this kind), points range and chapters;
+   - the **candidate patterns**: those of the chapters in scope (the `--chapters`, else the
+     chapters of the kind's themes) and of the `--sources`, `out_of_scope` ones left out.
+     Each gives its chapter, id, kind and title; its frequency per kind of paper, this kind
+     first (`final 2/3, midterm 1/4`: papers with it / papers of the kind; `no paper` when
+     no paper of a known kind has it), or `slides` or `td` for a pattern no paper asks; its
+     items and mean points; `TD: n (td-03#2, ...)` when n sheet exercises practise it;
+     `not in this year's slides` when no slide teaches it (`in_slides: false`); `used:
+     <dir>` when one of the last 3 exams of `exams/history.json` uses it (`(planned)` for
+     an exam being written); then its `description` (what a full answer contains), its first
+     three `pitfalls` and its `refs`;
+   - per chapter in scope: its title, its `notation` (the symbols the slides use) and its
+     `out of scope` list (topics the slides put outside the syllabus, then the patterns
+     marked `out_of_scope`);
+   - the docs to read: the latest paper of this kind (subject and correction), the reference
+     card, the labs by `meta.variant`.
 
    With `--chapters` or `--sources` (a scoped exam), the structure section and the code
-   share are those of the kind, unchanged. After them comes a line `scope: chapters 1, 2;
-   sources: exams, slides`, then only the themes that share a chapter with the scope, then
-   the patterns of the scoped chapters and sources **from the papers of every kind**, each
-   with its frequency per kind (`final 2/3, midterm 1/4`), plus the `slides` and `td`
-   patterns of those chapters (marked with their source instead of a frequency). An unknown
+   share are those of the kind, unchanged; the themes are only those that share a chapter
+   with the scope, and the patterns those of the scoped chapters and sources **from the
+   papers of every kind**, plus the `slides` and `td` patterns of those chapters. An unknown
    chapter or source is an error: stop and tell the user, nothing is written.
-3. **`blueprint.md`**, then in `blueprint.json` the entry of every pattern you may use:
-   `description` (what a full answer contains), `examples`, `pitfalls`, `refs`, `source`,
-   `in_slides`, `out_of_scope`; and of every chapter you will test: `notation` (the symbols
-   the slides use) and `out_of_scope` (topics the slides put outside the syllabus).
-4. **The slides**, when the manifest has `slides` docs: the decks of the chapters you will
-   test, `sources/docs/<id>.txt` (pages under `--- page N ---` markers, transcripts
-   included). They are this year's teaching: its notation, its worked examples, what it
-   leaves out. The papers show how a skill is asked; the slides show how it was taught.
-   **The TD sheets**, when the manifest has `td` docs (and `td_correction` docs, the sheet's
-   solutions): the sheets of the chapters you will test, `sources/docs/<id>.txt`. A pattern's
-   `td_refs` (`"td-03#2"`: sheet `td-03`, exercise 2) name the exercises that practise it;
-   read them for what students trained on, and keep each item at least as hard as the
-   sheet's exercise on the same skill. A sheet's exercise is practice: never copy its
-   wording or its numbers into the paper.
-5. **The style example**: the most recent paper of this kind (manifest `meta.exam_kind`,
-   highest `meta.year`). Read **both** `sources/docs/<id>.txt`, its `exam_subject` and its
-   `exam_correction`, in full. Note how an exercise opens (objective, reminders, data
+3. **How each item was taught.** Once the plan has chosen its patterns (step 3), and before
+   writing (step 5), search the slides and the TD sheets for each item, with the pattern's
+   title or its topic, in the item's chapter:
+
+   ```bash
+   forge search "<pattern title or topic>" --course <course> --chapters <the item's chapter> --kinds slides,td -k 4
+   ```
+
+   Each hit is a line `== <doc> <loc> (<kind>, ch. N) score S`, then its text: a slide page
+   (`p. 12`, transcripts included) or one exercise or item of a sheet. The slides are this
+   year's teaching: its notation, its worked examples, what it leaves out. The papers show
+   how a skill is asked; the slides show how it was taught. A `td` hit (`td_correction`:
+   the sheet's solutions) is an exercise students trained on: keep each item at least as
+   hard as the sheet's exercise on the same skill. A sheet's exercise is practice: never
+   copy its wording or its numbers into the paper. When nothing relevant comes, search again
+   with other words (a `TD:` reference such as `td-03#2` names the sheet and the exercise to
+   look for); a pack with no slides and no sheets says `no match` every time: search its
+   course notes, `--kinds chapter`. The output stops at 6000 characters (`--max-chars`): ask
+   for fewer hits rather than reading a doc whole.
+4. **The style example**: the latest paper of this kind, which the brief names. Read
+   **both** `sources/docs/<id>.txt`, its `exam_subject` and its `exam_correction`, in full:
+   the one past paper you read whole. Note how an exercise opens (objective, reminders, data
    description), how prompts are worded and how long they are, how figures and data tables
    are introduced, how solutions are written.
-6. **Code style**: the lab docs (`kind: lab`) whose `meta.variant` is `solution` or
-   `student`, for the chapters you will test. A `statement` lab doc is an exercise
-   statement: it shows how tasks are worded, not how code is written. The code in the
-   real corrections comes first, the labs second.
-7. **The reference card**, if the manifest has a `refcard` doc: read its
-   `sources/docs/<id>.txt`. Students have it during the exam, so questions may rely on it.
-   `forge render` appends `<course>/refcard.pdf` to the paper and the correction: never
-   write a card.
+5. **Code style**: the code in that paper's correction first; then, for each Code item, the
+   labs:
+
+   ```bash
+   forge search "def <topic>" --course <course> --kinds lab -k 3
+   ```
+
+   Take the code style from the hits of labs whose variant (the brief's labs line) is
+   `solution` or `student`. A `statement` lab is an exercise statement: it shows how tasks
+   are worded, not how code is written. The code in the real corrections comes first, the
+   labs second.
+6. **The reference card**, when the brief names one: read its `sources/docs/<id>.txt`.
+   Students have it during the exam, so questions may rely on it. `forge render` appends
+   `<course>/refcard.pdf` to the paper and the correction: never write a card.
 
 ### 3. Plan
 
@@ -180,7 +223,7 @@ line, and the difficulty device. Then check it against a-g.
 **Scope.** With a scope, the structure (exercises, points, duration, item count, code
 share) still comes from the kind (a-d below), while the themes and the patterns come only
 from the scoped chapters and sources: draw them from the papers of **every** kind and from
-the slides and TD patterns that `forge exam stats --chapters` lists, weighting each by its
+the slides and TD patterns that the brief lists, weighting each by its
 frequency in the kind being made (a pattern only a midterm asks is a rare draw for a final,
 not an excluded one). When the scoped themes are fewer than the kind's exercises, build one
 exercise per scoped chapter group (a group of neighbouring chapters), drawing its items
@@ -194,8 +237,8 @@ every real item is worth 1 point, every item is worth 1 point), exercise order a
 real papers.
 
 **b. Themes.** One theme per exercise, drawn in proportion to `k/n` from the themes
-`forge exam stats` lists: a theme found in every paper (`n/n`) is always there. Its
-points stay within its `points_range`. The structure section of `forge exam stats` maps
+the brief lists: a theme found in every paper (`n/n`) is always there. Its
+points stay within its `points_range`. The brief's structure section maps
 themes to exercises through their chapters.
 
 **c. Patterns.** An exercise's candidates are the patterns of its theme's chapters that
@@ -205,27 +248,27 @@ preference: a `1/3` pattern shows up about one exam in three. One pattern fills 
 two items. A `code` pattern is a Code item, a `question` pattern a Question item.
 
 - **Slides patterns.** When the theme's chapters have `slides` patterns (`source:
-  "slides"`, which `forge exam stats` lists as "taught this year, never asked"), each
+  "slides"`, which the brief marks `slides` in place of a frequency), each
   exercise takes one item from them at levels 1-5 and two at levels 6-10, in place of
   weighted-draw items (the item count does not change): the papers lag behind the
   teaching, and students are examined on this year's course.
 - **TD patterns** (`source: "td"`: practised on an exercise sheet, never asked by a paper
   or taught by a slide as an example) count with the slides patterns: they share that
   quota (one item at levels 1-5, two at levels 6-10, slides and TD patterns together). The `TD: n` that
-  `forge exam stats` prints after a pattern says n sheet exercises practise it: a skill
+  the brief prints for a pattern says n sheet exercises practise it: a skill
   with a TD is one students have trained, which is a reason to prefer it among equals,
   never a reason to drop a frequent one.
-- **`in_slides: false` patterns** (the papers ask them, this year's slides do not teach
-  them) stay out of the paper but for one sub-part of one exercise at most: students may
+- **`in_slides: false` patterns** (marked `not in this year's slides`: the papers ask
+  them, this year's slides do not teach them) stay out of the paper but for one sub-part of one exercise at most: students may
   never have seen them.
 - **Never** an `out_of_scope` pattern, and nothing on a topic in a chapter's
   `out_of_scope` list: the course no longer teaches it. selfcheck (with `--course`) and
   verify refuse such a pattern; the topics are yours to keep out.
 
 **d. Question/Code mix.** The code share (Code items / all items) lies in the range
-`forge exam stats` prints (the real mean ±25%). Rebalance by swapping patterns.
+the brief prints (the real mean ±25%). Rebalance by swapping patterns.
 
-**e. Difficulty.** The first line of `forge exam stats <kind> -d <N>` is the definition of level
+**e. Difficulty.** The brief's `difficulty N/10:` line is the definition of level
 `N`, in the course's own words (`course.yaml` `difficulty.<N>`); the table makes it concrete.
 Structure, item count, points and the Question/Code mix never change with the level. Only
 the questions do. 5 is the level of the real papers; 1 to 4 are easier, 6 to 10 harder.
@@ -250,7 +293,7 @@ the prompt of the item they belong to.
 - function names, variable names, question wordings: never the same;
 - patterns: `n/n` patterns stay, from a new angle (another data shape, another function,
   another question on the same skill). Any other pattern used in the last 3 exams
-  (`used:` in `forge exam stats`, planned exams included) is replaced by an unused
+  (`used:` in the brief, planned exams included) is replaced by an unused
   candidate of similar frequency when there is one.
 
 **g. Context.** One fresh, plausible real-world context per exercise: a domain, units,
@@ -260,6 +303,10 @@ light context saying what the variable measures. A data exercise shows a figure 
 real papers do: boxplots of each variable by class, a scatter plot with one marker per
 class, a histogram. `context_summary` is one line naming each exercise's context and
 figure.
+
+With the plan checked, run the searches of 2.3 and 2.5 for its items. When a hit shows that
+an item cannot be asked as planned (another notation, a method the slides never show), change
+the plan now, against a-g again.
 
 ### 4. Create the exam directory
 
@@ -347,7 +394,7 @@ Questions only, `code`, `data_checks` and `values` on Code items only, and
 
 | key | content |
 |---|---|
-| `course`, `kind`, `difficulty`, `scale`, `seed` | the course code from `course.yaml`, the exam kind, the level (1 to 10), `scale: 10` (always, in a new spec: without it the spec is read on the old 1-5 scale), `SEED` |
+| `course`, `kind`, `difficulty`, `scale`, `seed` | the course code from `course.yaml` (the brief's first line), the exam kind, the level (1 to 10), `scale: 10` (always, in a new spec: without it the spec is read on the old 1-5 scale), `SEED` |
 | `scope` | only for a scoped exam: `chapters: [1, 2]`, `sources: [exams, slides]`, `instructions: "..."` (each optional, an empty list means no restriction; leave the whole key out when none of the three arguments was given) |
 | `context_summary` | one line: each exercise's context and figure (the history keeps it) |
 | `exercises[]` | `title`, `points` (= the sum of its items), `intro`, `body` |
@@ -562,8 +609,8 @@ bar heights, `[p.get_height() for p in plt.gca().patches]`; an axis label,
 
 - Item labels come out as `Question n.m (k pt.)` and `Code n.m (k pt.)`: write items in
   that spirit, one skill each, as long as the real ones.
-- Write the course's notation: each chapter's `notation` in the blueprint, the slides'
-  own symbols, not another textbook's.
+- Write the course's notation: each chapter's `notation` in the brief, the slides'
+  own symbols (2.3), not another textbook's.
 - Open each exercise like the style example: a short objective, reminders (more at
   low levels), the data with the names of its Python variables, the figure introduced in the
   text. Sub-parts within an exercise get a run-in heading in a text item, as the real
