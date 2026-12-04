@@ -9,3 +9,9 @@ dist/
 *.pdf
 !examples/**/*.pdf
 .leak-terms
+
+# manim cache and output when a scene renders from the repository root
+media/
+# personal notes for Claude Code on this machine
+CLAUDE.local.md
+.ruff_cache/
