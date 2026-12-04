@@ -12,11 +12,14 @@ def _cmd_stats(args: argparse.Namespace) -> int:
 
     from forge.course import level_text, load_course
     from forge.exam.history import abandoned_line, live_entries, recent
+    from forge.exam.spec import parse_chapters, parse_sources
     from forge.exam.stats import RECENT, report
 
     try:
+        chapters = parse_chapters(args.chapters) if args.chapters is not None else None
+        sources = parse_sources(args.sources) if args.sources is not None else None
         course = load_course(Path(args.course))
-        text = report(course, args.kind, recent(Path(args.history), RECENT))
+        text = report(course, args.kind, recent(Path(args.history), RECENT), chapters, sources)
         if args.d is not None:
             text = f"difficulty {args.d}/10: {level_text(course.config, args.d)}\n" + text
         line = abandoned_line(live_entries(Path(args.history))[1])
@@ -70,6 +73,15 @@ def register(sub: argparse._SubParsersAction) -> None:
     stats.add_argument(
         "-d", type=int, metavar="N",
         help="difficulty 1..10: first print the course's definition of that level (default: not printed)",
+    )
+    stats.add_argument(
+        "--chapters", metavar="N,N",
+        help="restrict to these chapters, e.g. 1,2: their themes and their patterns from the papers "
+        "of every kind, with the frequency per kind (default: all chapters)",
+    )
+    stats.add_argument(
+        "--sources", metavar="S,S",
+        help="restrict the patterns to these sources among exams, slides, td (default: all)",
     )
     stats.set_defaults(func=_cmd_stats)
 

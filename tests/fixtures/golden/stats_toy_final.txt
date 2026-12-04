@@ -1,0 +1,32 @@
+2 final papers: 2024-final-correction, 2025-final-correction
+format: 2 exercises, 20 points, 1h
+
+structure (per exercise: items, points on the format's scale, Q/C, chapters):
+  2024-final-correction: 8 items, 3 code
+    exercise 1: 4 items, 10 pt, 2 Q / 2 C, chapters 1
+    exercise 2: 4 items, 10 pt, 3 Q / 1 C, chapters 2
+  2025-final-correction: 8 items, 2 code
+    exercise 1: 4 items, 10 pt, 3 Q / 1 C, chapters 3
+    exercise 2: 4 items, 10 pt, 3 Q / 1 C, chapters 2
+
+code share (code items / items): 0.38, 0.25 -> mean 0.31, accepted 0.23-0.39
+items per paper: 8, 8 -> mean 8.0
+
+themes (papers with it / papers, points range, chapters):
+  regression-bike-share        2/2  points 10-10  chapters 2
+  describe-a-sample            1/2  points 10-10  chapters 1
+  estimate-a-proportion        1/2  points 10-10  chapters 3
+
+patterns (papers with it / papers, kind, chapter, id, items, mean points):
+  2/2  code      ch2   code-linear-fit                              2 items  ~3 pt
+  2/2  question  ch2   least-squares-coefficients                   2 items  ~3 pt
+  2/2  question  ch2   r-squared                                    2 items  ~2 pt
+  2/2  question  ch2   slope-interpretation-prediction              2 items  ~2 pt
+  1/2  code      ch1   code-groupby-statistics                      1 items  ~3 pt
+  1/2  code      ch1   code-numpy-mean-variance                     1 items  ~2 pt
+  1/2  question  ch1   sample-mean                                  1 items  ~2 pt
+  1/2  question  ch1   sample-variance-sd                           1 items  ~3 pt
+  1/2  code      ch3   code-proportion-interval                     1 items  ~2 pt
+  1/2  question  ch3   proportion-confidence-interval               1 items  ~3 pt
+  1/2  question  ch3   proportion-estimate-se                       1 items  ~2 pt
+  1/2  question  ch3   sample-size-margin                           1 items  ~3 pt

@@ -612,6 +612,7 @@ def check_spec(spec: ExamSpec, blueprint: Blueprint | None = None, *, presence: 
             for label, _, it in labelled
             if it.pattern in dropped
         ]
+        problems += _scope_problems(spec, blueprint, labelled)
     code_funcs: dict[str, str] = {}  # function name -> the Code item defining it
     for label, _, it in labelled:
         if isinstance(it, Code):
@@ -647,6 +648,36 @@ def check_spec(spec: ExamSpec, blueprint: Blueprint | None = None, *, presence: 
             missing = printed(text) - covered[i]
             if missing:
                 problems.append(f"{where}: printed {_fmt(missing)} not covered by any check of exercise {i}")
+    return problems
+
+
+def _scope_problems(spec: ExamSpec, blueprint: Blueprint, labelled: list) -> list[str]:
+    """The rules of ``spec.scope`` (none without one): each scope chapter is in the blueprint,
+    and each item's pattern is from a scoped chapter and a scoped source."""
+    scope = spec.scope
+    if scope is None:
+        return []
+    known = sorted({c.n for c in blueprint.chapters})
+    problems = [
+        f"scope: chapter {n} is not in the blueprint (chapters: {', '.join(map(str, known))})"
+        for n in dict.fromkeys(scope.chapters)
+        if n not in known
+    ]
+    patterns = {p.id: p for p in blueprint.patterns}
+    for label, _, it in labelled:
+        pattern = patterns.get(it.pattern)
+        if pattern is None:
+            continue
+        if scope.chapters and pattern.chapter not in scope.chapters:
+            problems.append(
+                f"{label}: pattern {it.pattern!r} is from chapter {pattern.chapter}, outside the scope "
+                f"(chapters {', '.join(map(str, scope.chapters))})"
+            )
+        if scope.sources and pattern.source not in scope.sources:
+            problems.append(
+                f"{label}: pattern {it.pattern!r} is from source {pattern.source}, outside the scope "
+                f"(sources {', '.join(scope.sources)})"
+            )
     return problems
 
 

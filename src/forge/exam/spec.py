@@ -166,6 +166,43 @@ class Exercise(_Strict):
     body: list[BodyItem]
 
 
+SOURCES = ("exams", "slides", "td")  # where a pattern comes from (``Pattern.source``)
+
+
+class Scope(_Strict):
+    """What the exam is restricted to: the chapters and the kinds of source its patterns
+    come from, and the user's free-text instructions. An empty list means no restriction."""
+
+    chapters: list[int] = Field(default_factory=list)
+    sources: list[Literal["exams", "slides", "td"]] = Field(default_factory=list)
+    instructions: str = ""
+
+
+def parse_chapters(text: str) -> list[int]:
+    """``"1,2"`` -> ``[1, 2]``, order kept, duplicates dropped; ValueError naming the bad entry."""
+    out: list[int] = []
+    for part in text.split(","):
+        part = part.strip()
+        if not part.isdecimal():
+            raise ValueError(f"chapters: {part!r} is not a chapter number (write them like 1,2)")
+        if int(part) not in out:
+            out.append(int(part))
+    return out
+
+
+def parse_sources(text: str) -> list[str]:
+    """``"exams,slides"`` -> ``["exams", "slides"]``, order kept, duplicates dropped; ValueError
+    naming the unknown source."""
+    out: list[str] = []
+    for part in text.split(","):
+        part = part.strip()
+        if part not in SOURCES:
+            raise ValueError(f"unknown source {part!r} (sources: {', '.join(SOURCES)})")
+        if part not in out:
+            out.append(part)
+    return out
+
+
 class ExamSpec(_Strict):
     course: str
     kind: str
@@ -174,6 +211,7 @@ class ExamSpec(_Strict):
     seed: int
     context_summary: str
     exercises: list[Exercise]
+    scope: Scope | None = None  # absent: the whole course
 
     @model_validator(mode="after")
     def _difficulty_fits_scale(self) -> ExamSpec:

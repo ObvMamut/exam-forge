@@ -7,12 +7,18 @@ papers of that kind), then, per chapter of those themes, what this year's slides
 change: skills taught but never asked, skills no slide teaches, topics out of scope.
 All from the course pack. Given the history's last entries, each pattern they use is
 marked with the exams using it, planned ones (``forge history reserve``) included.
+
+With ``chapters`` and/or ``sources`` (a scoped exam) the kind's structure stays, and the
+themes and patterns are those of the scoped chapters, from the papers of every kind plus the
+patterns the slides and the TDs add, each with its frequency per kind.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
 from typing import TYPE_CHECKING
+
+from forge.exam.spec import SOURCES
 
 if TYPE_CHECKING:
     from forge.course import Course
@@ -22,14 +28,31 @@ MIX_TOLERANCE = 0.25  # accepted code share: the real mean ±25 %
 RECENT = 3  # history entries whose patterns count as used
 
 
-def report(course: Course, kind: str, recent: list[HistoryEntry] | None = None) -> str:
-    """The text ``forge exam stats`` prints; ValueError if no paper of ``kind`` exists.
+def report(
+    course: Course,
+    kind: str,
+    recent: list[HistoryEntry] | None = None,
+    chapters: list[int] | None = None,
+    sources: list[str] | None = None,
+) -> str:
+    """The text ``forge exam stats`` prints; ValueError if no paper of ``kind`` exists, or a
+    chapter or source of the scope is unknown.
 
     ``recent``: the history's last entries, newest first (``RECENT`` of them are read).
+    ``chapters``, ``sources``: the scope of the exam (none or empty: no restriction on it);
+    without either, the output is the unscoped one.
     """
     bp = course.blueprint
     if bp is None:
         raise ValueError(f"{course.dir / 'blueprint.json'} not found (the ingest step writes it)")
+    known = sorted({c.n for c in bp.chapters})
+    for n in chapters or []:
+        if n not in known:
+            raise ValueError(f"chapter {n} is not in the blueprint (chapters: {', '.join(map(str, known))})")
+    for src in sources or []:
+        if src not in SOURCES:
+            raise ValueError(f"unknown source {src!r} (sources: {', '.join(SOURCES)})")
+    scoped = bool(chapters or sources)
     papers = {
         d.id: d.meta
         for d in course.manifest.docs
@@ -65,10 +88,10 @@ def report(course: Course, kind: str, recent: list[HistoryEntry] | None = None) 
         for ex in sorted(items[doc]):
             ex_rows = items[doc][ex]
             q = sum(1 for row in ex_rows if row[0] == "question")
-            chapters = ",".join(str(c) for c in sorted({row[2] for row in ex_rows}))
+            chs = ",".join(str(c) for c in sorted({row[2] for row in ex_rows}))
             out.append(
                 f"    exercise {ex}: {len(ex_rows)} items, {sum(r[1] for r in ex_rows) * scale:g} pt, "
-                f"{q} Q / {len(ex_rows) - q} C, chapters {chapters}"
+                f"{q} Q / {len(ex_rows) - q} C, chapters {chs}"
             )
     mean = sum(shares) / n
     out += [
@@ -78,9 +101,19 @@ def report(course: Course, kind: str, recent: list[HistoryEntry] | None = None) 
         + f" -> mean {mean:.2f}, accepted {(1 - MIX_TOLERANCE) * mean:.2f}-{(1 + MIX_TOLERANCE) * mean:.2f}",
         f"items per paper: {', '.join(map(str, counts))} -> mean {sum(counts) / n:.1f}",
         "",
-        "themes (papers with it / papers, points range, chapters):",
     ]
+    if scoped:
+        out += [
+            "scope: " + "; ".join(
+                ([f"chapters {', '.join(map(str, chapters))}"] if chapters else [])
+                + ([f"sources: {', '.join(sources)}"] if sources else [])
+            ),
+            "",
+        ]
+    out.append("themes (papers with it / papers, points range, chapters):")
     themes = [(len(set(t.occurrences) & set(papers)), t) for t in bp.exercise_themes]
+    if chapters:  # only the themes touching the scope
+        themes = [(k, t) for k, t in themes if set(t.chapters) & set(chapters)]
     for k, t in sorted((row for row in themes if row[0]), key=lambda row: -row[0]):
         lo, hi = t.points_range
         out.append(f"  {t.id:<28} {k}/{n}  points {lo:g}-{hi:g}  chapters {','.join(map(str, t.chapters))}")
@@ -90,25 +123,28 @@ def report(course: Course, kind: str, recent: list[HistoryEntry] | None = None) 
     for e in last:
         for pid in dict.fromkeys(e.patterns):
             used[pid].append(e.dir + (" (planned)" if e.planned else ""))
-    out += ["", "patterns (papers with it / papers, kind, chapter, id, items, mean points"
-            + (", used by the last exams" if last else "") + "):"]
-    rows = []
-    for p in bp.patterns:
-        occ = [o for o in p.occurrences if o.doc in papers]
-        if occ:
-            mean_pts = sum(o.points for o in occ) / len(occ)
-            rows.append((len({o.doc for o in occ}), p.kind, p.chapter, p.id, len(occ), mean_pts))
-    for k, pkind, chapter, pid, count, mean_pts in sorted(rows, key=lambda r: (-r[0], r[2], r[3])):
-        mark = f"  used: {', '.join(used[pid])}" if used.get(pid) else ""
-        out.append(f"  {k}/{n}  {pkind:<8}  ch{chapter:<3} {pid:<44} {count} items  ~{mean_pts:g} pt{mark}")
-    if last:
-        out.append("  last exams (newest first): " + ", ".join(
-            e.dir + (" (planned)" if e.planned else "") for e in last))
+    if scoped:
+        out += _scoped_patterns(course, kind, chapters, sources, used, last)
+    else:
+        out += ["", "patterns (papers with it / papers, kind, chapter, id, items, mean points"
+                + (", used by the last exams" if last else "") + "):"]
+        rows = []
+        for p in bp.patterns:
+            occ = [o for o in p.occurrences if o.doc in papers]
+            if occ:
+                mean_pts = sum(o.points for o in occ) / len(occ)
+                rows.append((len({o.doc for o in occ}), p.kind, p.chapter, p.id, len(occ), mean_pts))
+        for k, pkind, chapter, pid, count, mean_pts in sorted(rows, key=lambda r: (-r[0], r[2], r[3])):
+            mark = f"  used: {', '.join(used[pid])}" if used.get(pid) else ""
+            out.append(f"  {k}/{n}  {pkind:<8}  ch{chapter:<3} {pid:<44} {count} items  ~{mean_pts:g} pt{mark}")
+        if last:
+            out.append("  last exams (newest first): " + ", ".join(
+                e.dir + (" (planned)" if e.planned else "") for e in last))
 
-    chapters = {c.n: c for c in bp.chapters}
+    info_of = {c.n: c for c in bp.chapters}
     slides: list[str] = []
-    for ch in sorted({c for k, t in themes if k for c in t.chapters}):
-        info = chapters.get(ch)
+    for ch in sorted(set(chapters) if chapters else {c for k, t in themes if k for c in t.chapters}):
+        info = info_of.get(ch)
         patterns = [p for p in bp.patterns if p.chapter == ch]
         taught = [p.id for p in patterns if p.source == "slides" and not p.out_of_scope]
         unslid = [p.id for p in patterns if not p.in_slides]
@@ -124,3 +160,48 @@ def report(course: Course, kind: str, recent: list[HistoryEntry] | None = None) 
     if slides:
         out += ["", "slides, per chapter of these themes:", *slides]
     return "\n".join(out) + "\n"
+
+
+def _scoped_patterns(
+    course: Course,
+    kind: str,
+    chapters: list[int] | None,
+    sources: list[str] | None,
+    used: dict[str, list[str]],
+    last: list[HistoryEntry],
+) -> list[str]:
+    """The patterns section of a scoped exam: the patterns of the scoped chapters and sources,
+    from the papers of every kind, each with its frequency per kind (``final 2/3, midterm 1/4``);
+    the patterns the slides or the TDs add carry their source in place of a frequency."""
+    bp = course.blueprint
+    assert bp is not None
+    docs: dict[str, str] = {
+        d.id: str(d.meta["exam_kind"])
+        for d in course.manifest.docs
+        if d.kind == "exam_correction" and d.meta.get("exam_kind")
+    }
+    kinds = sorted(set(docs.values()), key=lambda k: (k != kind, k))  # the exam's own kind first
+    papers = {k: sum(1 for v in docs.values() if v == k) for k in kinds}
+    rows = []
+    for p in bp.patterns:
+        if (chapters and p.chapter not in chapters) or (sources and p.source not in sources):
+            continue
+        hits = {k: len({o.doc for o in p.occurrences if docs.get(o.doc) == k}) for k in kinds}
+        rows.append((p, hits))
+    rows.sort(key=lambda r: (r[0].chapter, -r[1].get(kind, 0), -sum(r[1].values()), r[0].id))
+    out = ["", "patterns of the scope (chapter, kind, id, frequency per kind of paper: papers with it / "
+           "papers of the kind, items, mean points" + (", used by the last exams" if last else "") + "):"]
+    for p, hits in rows:
+        freq = ", ".join(f"{k} {hits[k]}/{papers[k]}" for k in kinds if hits[k])
+        if p.source != "exams":
+            freq = p.source
+        elif not freq:
+            freq = "no paper"
+        occ = p.occurrences
+        extra = f"  {len(occ)} items  ~{sum(o.points for o in occ) / len(occ):g} pt" if occ else ""
+        mark = f"  used: {', '.join(used[p.id])}" if used.get(p.id) else ""
+        out.append(f"  ch{p.chapter:<3} {p.kind:<8}  {p.id:<44} {freq}{extra}{mark}")
+    if last:
+        out.append("  last exams (newest first): " + ", ".join(
+            e.dir + (" (planned)" if e.planned else "") for e in last))
+    return out

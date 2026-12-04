@@ -35,7 +35,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from forge.exam.spec import ExamSpec, item_numbers, load_spec
+from forge.exam.spec import ExamSpec, item_numbers, load_spec, parse_chapters, parse_sources
 
 DEFAULT_HISTORY = Path("exams") / "history.json"
 ABANDONED = timedelta(hours=24)  # a plan older than this was never written
@@ -48,6 +48,9 @@ class HistoryEntry(BaseModel):
     kind: str
     difficulty: int
     scale: int = 5  # the scale ``difficulty`` is on, 5 or 10 (older entries: 5)
+    chapters: list[int] = []  # the scope's chapters (older entries: none = the whole course)
+    sources: list[str] = []  # the scope's sources, among exams, slides, td (older entries: none)
+    instructions: str = ""  # the user's instructions to the exam skill (older entries: none)
     seed: int
     context_summary: str
     patterns: list[str]  # one pattern id per gradable item, in exam order
@@ -126,11 +129,15 @@ def record(history_path: Path, spec: ExamSpec, exam_dir: Path, *, sat: bool = Fa
     from forge.exam.selfcheck import code_functions
 
     history_path = Path(history_path)
+    scope = spec.scope
     entry = HistoryEntry(
         dir=_where(history_path, exam_dir),
         kind=spec.kind,
         difficulty=spec.difficulty,
         scale=spec.scale,
+        chapters=list(scope.chapters) if scope else [],
+        sources=list(scope.sources) if scope else [],
+        instructions=scope.instructions if scope else "",
         seed=spec.seed,
         context_summary=spec.context_summary,
         patterns=[item.pattern for _, item in item_numbers(spec)],
@@ -153,6 +160,8 @@ def reserve(
     functions: list[str],
     context: str = "",
     scale: int = 10,
+    chapters: list[int] | None = None,
+    sources: list[str] | None = None,
 ) -> list[str]:
     """Create ``exam_dir`` and record its planned entry; what the plan shares with the last
     3 other entries, one line each.
@@ -169,6 +178,8 @@ def reserve(
         kind=kind,
         difficulty=difficulty,
         scale=scale,
+        chapters=list(chapters or []),
+        sources=list(sources or []),
         seed=seed,
         context_summary=context,
         patterns=patterns,
@@ -276,6 +287,8 @@ def _cmd_reserve(args: argparse.Namespace) -> int:
         shared = reserve(
             history, exam_dir, kind=args.kind, difficulty=args.d, scale=args.scale, seed=args.seed,
             patterns=args.patterns, functions=args.functions, context=args.context,
+            chapters=parse_chapters(args.chapters) if args.chapters is not None else None,
+            sources=parse_sources(args.sources) if args.sources is not None else None,
         )
     except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -340,6 +353,10 @@ def register(sub: argparse._SubParsersAction) -> None:
     res.add_argument("--patterns", nargs="+", required=True, metavar="ID", help="planned pattern ids, in exam order")
     res.add_argument("--functions", nargs="*", default=[], metavar="NAME", help="planned Code function names")
     res.add_argument("--context", default="", help="one line: the planned contexts")
+    res.add_argument("--chapters", metavar="N,N", help="the scope's chapters, e.g. 1,2 (default: the whole course)")
+    res.add_argument(
+        "--sources", metavar="S,S", help="the scope's sources among exams, slides, td (default: all)"
+    )
     res.add_argument(
         "--history", help="history file (default: history.json next to the exam directory)"
     )
