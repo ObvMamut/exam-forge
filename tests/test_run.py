@@ -571,6 +571,53 @@ def test_a_failed_run_keeps_what_it_wrote_but_not_its_plan(claude, monkeypatch, 
     assert sorted(p.name for p in (claude.dir / EXAM).iterdir()) == ["exam.py"]
 
 
+def _verified_exam(tmp_path: Path, monkeypatch) -> Path:
+    """An exam whose verify.log is current, which the fake claude copies into the sample's exam folder
+    just before the run ends (verify.state is binary; the folder must not exist when it is reserved)."""
+    from forge.course import load_course
+    from forge.exam.verify import verify_exam
+
+    exam = tmp_path / "verified"
+    shutil.copytree(FIXTURES / "exam_ok", exam)
+    assert verify_exam(exam, load_course(FIXTURES / "course_min")).ok
+    assert (exam / "verify.log").is_file()
+    monkeypatch.setenv("FAKE_CLAUDE_COPY", f"{exam}:{EXAM}")
+    return exam
+
+
+def _cut_off(claude):
+    claude.stream(*_reserved_then(result(is_error=True, subtype="error_during_execution", result="usage limit")))
+    return main(["run", "exam", "final", "-d", "8"])
+
+
+def test_a_verified_exam_cut_off_before_it_is_recorded_says_how_to_record_it(claude, tmp_path, monkeypatch, capsys):
+    """The usage limit hit during the blind sit: the plan goes, the verified exam stays and the run says so."""
+    _verified_exam(tmp_path, monkeypatch)
+
+    assert _cut_off(claude) == 1
+
+    captured = capsys.readouterr()
+    assert (f"the exam in {EXAM} is verified: forge history add {EXAM} records it (local, free)"
+            in captured.out.splitlines())
+    assert captured.err.splitlines()[-1].startswith("error: claude ended the run with an error")
+    assert history.load_entries(claude.dir / "exams" / "history.json") == []  # the plan is cancelled all the same
+    assert (claude.dir / EXAM / "spec.yaml").is_file()
+
+
+@pytest.mark.parametrize("change", ["never verified", "edited after verify"])
+def test_an_exam_that_is_not_verified_gets_no_recovery_line(claude, tmp_path, monkeypatch, capsys, change):
+    exam = _verified_exam(tmp_path, monkeypatch)
+    if change == "never verified":
+        (exam / "verify.log").unlink()
+    else:
+        with (exam / "spec.yaml").open("a", encoding="utf-8") as f:
+            f.write("\n# edited after verify\n")
+
+    assert _cut_off(claude) == 1
+
+    assert "is verified" not in capsys.readouterr().out
+
+
 def test_a_signal_before_the_reserve_result_still_cancels_the_plan(claude, tmp_path):
     """The reserve ran (its tool_use was issued) but its result had not streamed when SIGTERM
     came: the pending reserve names the folder, and its plan is cancelled."""

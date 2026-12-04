@@ -81,11 +81,14 @@ def exam_command(form: ExamForm) -> list[str]:
 
 def failed_title(code: int, log: list[str]) -> str:
     """The title of a run that wrote no ``run.json``: when claude ended well (exit 0), that no
-    exam was written; else why the run failed, from forge run's last ``error:`` line."""
+    exam was written; else why the run failed, from forge run's last ``error:`` line, and
+    its line on recovering a verified exam (``forge history add``) when it printed one."""
     if code == 0:
         return "No exam was written: the skill's report above says why."
     errors = [line[len("error: "):] for line in log if line.startswith("error: ")]
-    return f"The run failed: {errors[-1]}" if errors else f"The run failed (exit {code}): see the log."
+    title = f"The run failed: {errors[-1]}" if errors else f"The run failed (exit {code}): see the log."
+    recovery = [line for line in log if line.startswith("the exam in ") and " is verified: " in line]
+    return f"{title}\n{recovery[-1]}" if recovery else title
 
 
 def first_line(path: Path) -> str | None:

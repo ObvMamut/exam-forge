@@ -12,11 +12,14 @@ and sleep (a run cancelled mid-way); ``$FAKE_CLAUDE_IGNORE_TERM=1`` ignores SIGT
 ``$FAKE_CLAUDE_EXIT``: the exit code (default 0).
 ``$FAKE_CLAUDE_FILES``: a JSON file of ``{path: text}`` written (relative to the current
 directory) just before the ``result`` event: the files a real run leaves in the exam folder.
+``$FAKE_CLAUDE_COPY=<source>:<dest>``: a folder copied to ``<dest>`` (relative to the current
+directory) at the same moment, for what a text file cannot hold (a verified exam's verify.state).
 """
 
 import json
 import os
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -74,6 +77,9 @@ def main() -> int:
             act(words)
         if os.environ.get("FAKE_CLAUDE_FILES") and event.get("type") == "result":
             write_files(Path(os.environ["FAKE_CLAUDE_FILES"]))
+        if os.environ.get("FAKE_CLAUDE_COPY") and event.get("type") == "result":
+            source, dest = os.environ["FAKE_CLAUDE_COPY"].rsplit(":", 1)
+            shutil.copytree(source, dest, dirs_exist_ok=True)
         sys.stdout.write(line + "\n")
         sys.stdout.flush()
         if n == stop_after:

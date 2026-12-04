@@ -541,6 +541,46 @@ def test_a_run_ending_in_error_shows_failed_and_leaves_no_plan(ws, monkeypatch, 
 
 
 @needs_textual
+def test_a_verified_exam_cut_off_says_how_to_record_it(ws, monkeypatch, tmp_path):
+    """The usage limit during the blind sit: the failure title carries forge run's recovery line."""
+    from forge.exam.verify import verify_exam
+
+    exam = tmp_path / "verified"
+    shutil.copytree(FIXTURES / "exam_ok", exam)
+    assert verify_exam(exam, load_course(FIXTURES / "course_min")).ok
+    monkeypatch.setenv("FAKE_CLAUDE_COPY", f"{exam}:{EXAM}")
+    lines = (FIXTURES / "stream_sample.jsonl").read_text(encoding="utf-8").splitlines()[:RESERVED]
+    error = {"type": "result", "subtype": "error_during_execution", "is_error": True, "duration_ms": 1500,
+             "num_turns": 3, "result": "API Error: usage limit reached", "usage": {"input_tokens": 10}}
+    stream = tmp_path / "error.jsonl"
+    stream.write_text("\n".join([*lines, json.dumps(error)]) + "\n", encoding="utf-8")
+    monkeypatch.setenv("FAKE_CLAUDE_STREAM", str(stream))
+
+    async def main():
+        app = make_app(ws)
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            await pilot.press("ctrl+g")
+            title = app.query_one("#run-title")
+            await until(pilot, lambda: text_of(title).strip() and not text_of(title).startswith("Writing"))
+            shown = text_of(title)
+            assert shown.startswith("The run failed: claude ended the run with an error")
+            assert shown.endswith(f"the exam in {EXAM} is verified: forge history add {EXAM} records it "
+                                  "(local, free)")
+
+    asyncio.run(main())
+    assert history.load_entries(ws / "exams" / "history.json") == []  # the plan is cancelled all the same
+
+
+def test_failed_title_adds_the_recovery_line_when_the_log_has_one():
+    from forge.tui.exams import failed_title
+
+    log = ["error: x: why", "the exam in e is verified: forge history add e records it (local, free)"]
+    assert failed_title(1, log) == f"The run failed: x: why\n{log[1]}"
+    assert failed_title(1, log[:1]) == "The run failed: x: why"
+
+
+@needs_textual
 def test_quitting_during_a_run_cancels_it_first(ws, monkeypatch, tmp_path):
     from forge.tui.widgets import ConfirmScreen
 

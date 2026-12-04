@@ -28,7 +28,9 @@ the file, the last line is ``run: <its absolute path>`` (the terminal app reads 
 from there). An exam run whose reservation is still ``planned`` at the end (an error, the
 usage limit, claude stopping before ``forge history add``) failed: its plan is cancelled
 (``forge history cancel``: the folder goes only when empty), no ``run.json`` is written and
-the history gets nothing; the error line says why, the exit code is non-zero. Exit code:
+the history gets nothing; the error line says why, the exit code is non-zero. When the exam
+folder still holds a verified exam (``verify.log`` current), one more line says so and names
+``forge history add <dir>`` to record it. Exit code:
 claude's, 1 when the result says ``is_error``. SIGTERM, SIGINT or SIGHUP stops claude (its
 process group gets SIGTERM, then SIGKILL after ``KILL_AFTER`` seconds), writes nothing,
 cancels the exam's reservation if it is still only ``planned`` (``Progress.reservation``: a
@@ -391,6 +393,22 @@ def _cancel(cwd: Path, progress: Progress) -> bool:
     return False
 
 
+def _recovery_line(cwd: Path, progress: Progress) -> str | None:
+    """For an exam run cut off after its exam was verified (the folder still holds a spec whose
+    verify.log is current): the one line saying how to record it; else None."""
+    from forge.exam.render import RenderError, check_verified
+
+    reserved = progress.reservation()
+    if reserved is None:
+        return None
+    exam_dir = reserved[0]
+    try:
+        check_verified(cwd / exam_dir)
+    except (RenderError, OSError, ValueError):
+        return None
+    return f"the exam in {exam_dir} is verified: forge history add {exam_dir} records it (local, free)"
+
+
 # --- the child ------------------------------------------------------------------------
 
 
@@ -505,6 +523,9 @@ def run_skill(skill: str, args: list[str], cwd: Path, model: str | None = None) 
         if run is not None:
             print(summary_line(run["tokens"], run["seconds"]), flush=True)
         why = failure or (f"claude exited with code {code}" if code else "claude stopped before forge history add")
+        recovery = _recovery_line(cwd, progress)
+        if recovery:
+            print(recovery, flush=True)
         print(f"error: {why}: the exam was not recorded, its plan is cancelled and no run.json is written",
               file=sys.stderr)
         return exit_code or 1
