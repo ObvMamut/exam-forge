@@ -1,4 +1,4 @@
-"""``forge exam``: the exam skill's helpers, ``stats``, ``selfcheck`` and ``sit``."""
+"""``forge exam``: the exam skill's helpers, ``brief``, ``stats``, ``selfcheck`` and ``sit``."""
 
 from __future__ import annotations
 
@@ -22,6 +22,30 @@ def _cmd_stats(args: argparse.Namespace) -> int:
         text = report(course, args.kind, recent(Path(args.history), RECENT), chapters, sources)
         if args.d is not None:
             text = f"difficulty {args.d}/10: {level_text(course.config, args.d)}\n" + text
+        line = abandoned_line(live_entries(Path(args.history))[1])
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(text, end="")
+    if line:
+        print(line)
+    return 0
+
+
+def _cmd_brief(args: argparse.Namespace) -> int:
+    import yaml
+
+    from forge.course import load_course
+    from forge.exam.brief import brief
+    from forge.exam.history import abandoned_line, live_entries, recent
+    from forge.exam.spec import parse_chapters, parse_sources
+    from forge.exam.stats import RECENT
+
+    try:
+        chapters = parse_chapters(args.chapters) if args.chapters is not None else None
+        sources = parse_sources(args.sources) if args.sources is not None else None
+        course = load_course(Path(args.course))
+        text = brief(course, args.kind, args.d, recent(Path(args.history), RECENT), chapters, sources)
         line = abandoned_line(live_entries(Path(args.history))[1])
     except (OSError, ValueError, yaml.YAMLError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -56,7 +80,7 @@ def _cmd_sit(args: argparse.Namespace) -> int:
 
 
 def register(sub: argparse._SubParsersAction) -> None:
-    p = sub.add_parser("exam", help="helpers of the exam skill: stats of the real papers, selfcheck, sit")
+    p = sub.add_parser("exam", help="helpers of the exam skill: brief, stats of the real papers, selfcheck, sit")
     esub = p.add_subparsers(dest="exam_command", metavar="<subcommand>", required=True)
 
     stats = esub.add_parser(
@@ -84,6 +108,32 @@ def register(sub: argparse._SubParsersAction) -> None:
         help="restrict the patterns to these sources among exams, slides, td (default: all)",
     )
     stats.set_defaults(func=_cmd_stats)
+
+    br = esub.add_parser(
+        "brief",
+        help="everything the exam skill plans from, in one printout: the course's language, the level's "
+        "definition, the kind's structure, the scope, the themes, the candidate patterns with their "
+        "description, pitfalls and refs, each chapter's notation and out-of-scope topics, the docs to read",
+    )
+    br.add_argument("kind", help="exam kind, a key of formats in course.yaml (e.g. final)")
+    br.add_argument("--course", default="course", help="course directory (default: ./course)")
+    br.add_argument(
+        "--history",
+        default=str(Path("exams") / "history.json"),
+        help="history file whose last 3 exams, planned ones included, mark patterns as used "
+        "(default: exams/history.json; none: no marks)",
+    )
+    br.add_argument("-d", type=int, metavar="N", help="difficulty 1..10: print the course's definition of it")
+    br.add_argument(
+        "--chapters", metavar="N,N",
+        help="only these chapters, e.g. 1,2: their themes, their patterns from the papers of every "
+        "kind and the slides and TDs, their notation (default: the chapters of the kind's themes)",
+    )
+    br.add_argument(
+        "--sources", metavar="S,S",
+        help="only the patterns from these sources among exams, slides, td (default: all)",
+    )
+    br.set_defaults(func=_cmd_brief)
 
     check = esub.add_parser(
         "selfcheck", help="static checks of an exam's spec.yaml and exam.py, before forge verify"

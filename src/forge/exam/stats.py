@@ -12,6 +12,9 @@ With ``chapters`` and/or ``sources`` (a scoped exam) the kind's structure stays,
 themes and patterns are those of the scoped chapters, from the papers of every kind plus the
 patterns the slides and the TDs add, each with its frequency per kind. A pattern that exercise
 sheets practise (``td_refs``) ends its line with ``TD: n``; the TDs never count in a frequency.
+
+``forge exam brief`` (``brief.py``) prints the same sections through the same functions:
+``structure``, ``scope_line``, ``scoped_themes`` and ``theme_lines``, ``scope_patterns``.
 """
 
 from __future__ import annotations
@@ -22,7 +25,7 @@ from typing import TYPE_CHECKING
 from forge.exam.spec import SOURCES
 
 if TYPE_CHECKING:
-    from forge.blueprint import Theme
+    from forge.blueprint import Pattern, Theme
     from forge.course import Course
     from forge.exam.history import HistoryEntry
 
@@ -232,6 +235,26 @@ def _scoped_patterns(
     """The patterns section of a scoped exam: the patterns of the scoped chapters and sources,
     from the papers of every kind, each with its frequency per kind (``final 2/3, midterm 1/4``);
     the patterns the slides or the TDs add carry their source in place of a frequency."""
+    out = ["", "patterns of the scope (chapter, kind, id, frequency per kind of paper: papers with it / "
+           "papers of the kind, items, mean points" + (", used by the last exams" if last else "") + "):"]
+    for p, freq in scope_patterns(course, kind, chapters, sources):
+        occ = p.occurrences
+        extra = f"  {len(occ)} items  ~{sum(o.points for o in occ) / len(occ):g} pt" if occ else ""
+        td = f"  TD: {len(p.td_refs)}" if p.td_refs else ""
+        mark = f"  used: {', '.join(used[p.id])}" if used.get(p.id) else ""
+        out.append(f"  ch{p.chapter:<3} {p.kind:<8}  {p.id:<44} {freq}{extra}{td}{mark}")
+    if last:
+        out.append(last_line(last))
+    return out
+
+
+def scope_patterns(
+    course: Course, kind: str, chapters: list[int] | None, sources: list[str] | None
+) -> list[tuple[Pattern, str]]:
+    """The patterns of ``chapters`` and ``sources`` (none: no restriction), by chapter, then the
+    most frequent in the papers of ``kind`` first, then in all papers, then by id; each with its
+    frequency per kind of paper, ``kind`` first (``final 2/3, midterm 1/4``), ``no paper``, or its
+    source (``slides``, ``td``) for a pattern no paper asks."""
     bp = course.blueprint
     assert bp is not None
     docs: dict[str, str] = {
@@ -248,19 +271,12 @@ def _scoped_patterns(
         hits = {k: len({o.doc for o in p.occurrences if docs.get(o.doc) == k}) for k in kinds}
         rows.append((p, hits))
     rows.sort(key=lambda r: (r[0].chapter, -r[1].get(kind, 0), -sum(r[1].values()), r[0].id))
-    out = ["", "patterns of the scope (chapter, kind, id, frequency per kind of paper: papers with it / "
-           "papers of the kind, items, mean points" + (", used by the last exams" if last else "") + "):"]
+    out = []
     for p, hits in rows:
         freq = ", ".join(f"{k} {hits[k]}/{papers[k]}" for k in kinds if hits[k])
         if p.source != "exams":
             freq = p.source
         elif not freq:
             freq = "no paper"
-        occ = p.occurrences
-        extra = f"  {len(occ)} items  ~{sum(o.points for o in occ) / len(occ):g} pt" if occ else ""
-        td = f"  TD: {len(p.td_refs)}" if p.td_refs else ""
-        mark = f"  used: {', '.join(used[p.id])}" if used.get(p.id) else ""
-        out.append(f"  ch{p.chapter:<3} {p.kind:<8}  {p.id:<44} {freq}{extra}{td}{mark}")
-    if last:
-        out.append(last_line(last))
+        out.append((p, freq))
     return out
