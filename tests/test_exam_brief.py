@@ -173,6 +173,21 @@ def test_brief_refuses_a_scope_too_thin(capsys, scope, reason):
     assert any(line.startswith("capacity: ") for line in out.splitlines())
 
 
+@pytest.mark.parametrize("sources_given, hint", [
+    (True, "widen the scope (more chapters or sources)"),
+    (False, "widen the scope (more chapters)"),  # adding sources cannot help when none narrowed it
+])
+def test_a_scope_too_thin_suggests_sources_only_when_some_were_given(sources_given, hint):
+    from forge.exam.stats import Capacity, scope_capacity
+
+    cap = Capacity("final", 1, 0, 6, 2, sources_given)
+    assert cap.short() == ("scope too thin for a final: 1 candidate pattern fill at most 2 items, it needs 6; "
+                           f"0 code patterns fill at most 0 Code items, it needs 2: {hint}")
+    course = load_course(TOY)
+    assert scope_capacity(course, "final", [3], None).sources_given is False
+    assert scope_capacity(course, "final", [3], ["td"]).sources_given is True
+
+
 @pytest.mark.parametrize(
     "option, message",
     [

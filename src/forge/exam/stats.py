@@ -320,6 +320,7 @@ class Capacity(NamedTuple):
     code: int  # of them, code patterns
     items: int  # the fewest items the kind takes: the real papers' mean - ITEM_SLACK
     code_items: int  # the fewest Code items those take: the lower bound of the code share
+    sources_given: bool = True  # False: no ``--sources`` narrowed the scope, so more sources cannot help
 
     def line(self) -> str:
         """``capacity: 4 candidate patterns (1 code) fill at most 8 items (2 Code); a final needs
@@ -339,8 +340,8 @@ class Capacity(NamedTuple):
                            f"items, it needs {self.code_items}")
         if not reasons:
             return None
-        return (f"scope too thin for a {self.kind}: {'; '.join(reasons)}: widen the scope (more chapters or "
-                "sources)")
+        more = "more chapters or sources" if self.sources_given else "more chapters"
+        return f"scope too thin for a {self.kind}: {'; '.join(reasons)}: widen the scope ({more})"
 
 
 def _count(n: int, noun: str) -> str:
@@ -359,4 +360,5 @@ def scope_capacity(course: Course, kind: str, chapters: list[int] | None, source
     code_items = max(0, math.ceil((1 - MIX_TOLERANCE) * sum(shares) / len(shares) * items - 1e-9))
     chosen = [p for p, _ in candidates(course, kind, chapters_in_scope(scoped_themes(course, kind, chapters),
                                                                         chapters), sources)]
-    return Capacity(kind, len(chosen), sum(1 for p in chosen if p.kind == "code"), items, code_items)
+    return Capacity(kind, len(chosen), sum(1 for p in chosen if p.kind == "code"), items, code_items,
+                    sources is not None)
